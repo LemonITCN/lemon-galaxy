@@ -5,7 +5,7 @@ import CoreGraphics
 ///
 /// 位置以本机为准，手指一动立即更新（跟手）。被控端回报的位置只在本机 `quietInterval` 内没发过移动时才采用：
 /// 那是被控端那边有人动了鼠标；本机刚动过时收到的回报多半是自己发出去的移动隔着网络绕回来的旧位置，
-/// 采用了光标会往回跳。是否显示一律听被控端的（对面隐藏了光标，这里也不画）。
+/// 采用了光标会往回跳。`visible` 记被控端报的是否显示；鼠标模式下指针是唯一的位置参照，隐藏时照样画（半透明，见 `PointerLook`）。
 public struct LocalPointer: Equatable {
     /// 本机停手多久之后才采用被控端回报的位置（秒）
     public static let quietInterval: TimeInterval = 0.5
@@ -55,7 +55,7 @@ public struct LocalPointer: Equatable {
     }
 }
 
-/// 标准箭头光标的外形（尖端在原点，单位约等于 1 视图点的 1/1.3）：白色填充、黑色描边。与安卓端 LocalPointer.kt 同一组顶点。
+/// 内置箭头的外形（尖端在原点，单位约等于 1 视图点的 1/1.3）：白色填充、黑色描边。与安卓端 LocalPointer.kt 同一组顶点。
 public enum PointerArrow {
     public static let points: [CGPoint] = [
         CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 16.5), CGPoint(x: 4, y: 12.8), CGPoint(x: 6.6, y: 18.8),

@@ -112,6 +112,11 @@ final class DaemonPlatform: HostPlatform, @unchecked Sendable {
             guard let c = try? m.decode(ACursor.self) else { return }
             let sink = lock.locked { activeId == id && captures[c.display]?.cursorInVideo == false ? captures[c.display]?.sink : nil }
             sink?.setCursor(x: c.x, y: c.y, visible: c.visible)
+        case IPCMethod.agentCursorShape:
+            // 光标形状：画面里画不画光标都转给内核（内核记着最近的，主控端要形状时补发）
+            guard let c = try? m.decode(ACursorShape.self) else { return }
+            let sink = lock.locked { activeId == id ? captures[c.display]?.sink : nil }
+            sink?.setCursorShape(width: c.width, height: c.height, hotX: c.hotX, hotY: c.hotY, rgba: m.blob)
         case IPCMethod.agentAudio:
             guard let a = try? m.decode(AAudio.self) else { return }
             let sink = lock.locked { activeId == id ? audioSink : nil }

@@ -122,7 +122,10 @@ enum MockData {
 
     static func capabilities(for d: DeviceInfo) -> [String] {
         var c = ["terminal", "files", "exec", "port_forward"]
-        if d.platform == .windows || d.platform == .macos { c += ["display", "input", "clipboard", "screenshot", "ui_tree", "privacy"] }
+        // 与新版被控端一致：本机画光标、报光标形状（docs/protocol.md 8.3.1）
+        if d.platform == .windows || d.platform == .macos {
+            c += ["display", "input", "clipboard", "screenshot", "ui_tree", "privacy", "client_cursor", "cursor_shape"]
+        }
         // 与内核一致：对方给了听声音的权限才有 "audio"
         if (d.platform == .windows || d.platform == .macos) && permissions(for: d).audio { c.append("audio") }
         // 与内核一致：装了虚拟屏驱动（前台那台 Windows 10 没装）且有控制权限才有，最多加 3 块

@@ -41,11 +41,14 @@ public final class VideoSinkAdapter: VideoSink, @unchecked Sendable {
     public var onConfigure: ((VideoCodec, UInt32, UInt32) -> Void)?
     public var onData: ((Data, UInt64, Bool) -> Void)?
     public var onCursorMove: ((Int32, Int32, Bool) -> Void)?
+    /// 远端光标形状（只在 DisplayChannel.setCursorShapes(true) 之后；打开时先来一次当前形状）
+    public var onShape: ((CursorShapeInfo) -> Void)?
     public var onClose: ((String) -> Void)?
     public init() {}
     public func onConfig(codec: VideoCodec, width: UInt32, height: UInt32) { onConfigure?(codec, width, height) }
     public func onFrame(data: Data, ptsUs: UInt64, keyframe: Bool) { onData?(data, ptsUs, keyframe) }
     public func onCursor(x: Int32, y: Int32, visible: Bool) { onCursorMove?(x, y, visible) }
+    public func onCursorShape(shape: CursorShapeInfo) { onShape?(shape) }
     public func onClosed(reason: String) { onClose?(reason) }
 }
 

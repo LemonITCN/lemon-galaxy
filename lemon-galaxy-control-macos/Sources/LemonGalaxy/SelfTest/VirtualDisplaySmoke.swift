@@ -202,6 +202,7 @@ private final class DecodeSink: VideoSink, @unchecked Sendable {
     func onFrame(data: Data, ptsUs: UInt64, keyframe: Bool) { decoder.decode(data, ptsUs: ptsUs, keyframe: keyframe) }
     func onClosed(reason: String) { lock.locked { _closed = reason } }
     func onCursor(x: Int32, y: Int32, visible: Bool) {}
+    func onCursorShape(shape: CursorShapeInfo) {}
 }
 
 private struct VDControllerRunner {

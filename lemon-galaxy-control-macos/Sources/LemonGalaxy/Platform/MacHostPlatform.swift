@@ -11,7 +11,8 @@ import Carbon.HIToolbox
 ///   - 截图、辅助功能控件树（JSON）、剪贴板（文字 / 图片 / 文件）
 ///   - 系统声音：ScreenCaptureKit 只采声音（画面部分最小化后丢弃）→ 交错浮点 PCM → AudioPcmSink
 ///   - 隐私屏：每块屏幕盖一个黑色无边框窗口（从截屏里排除）+ 会话级事件拦截丢掉本地键鼠，只放行自己注入的事件
-///   - 主控端自己画光标：画面里不画光标（只是不录进去，本机照常看到），改为约 30 次/秒上报光标位置（CursorReporter）
+///   - 主控端自己画光标：画面里不画光标（只是不录进去，本机照常看到），改为约 30 次/秒上报光标位置（CursorReporter）；
+///     采集期间另每 100 毫秒取一次系统当前光标的形状，变了才报（CursorShapeReporter，主控端把本机光标换成这个形状）
 /// 内核在自己的线程上调用这些方法；需要「屏幕录制」「辅助功能」授权，见 Permissions。
 final class MacHostPlatform: HostPlatform, @unchecked Sendable {
     private let lock = NSLock()
@@ -54,8 +55,9 @@ final class MacHostPlatform: HostPlatform, @unchecked Sendable {
         let screen = SystemPermissions.screenRecordingGranted
         let ax = SystemPermissions.accessibilityGranted
         // 系统声音也走 ScreenCaptureKit，只要「屏幕录制」授权
-        // client_cursor：画面里可以不画光标、单独报位置（主控端在本地画，跟手）
-        if screen { caps += ["display", "screenshot", "audio", "client_cursor"] }
+        // client_cursor：画面里可以不画光标、单独报位置（主控端在本地画，跟手）；
+        // cursor_shape：另报光标形状，主控端把本机光标换成远端的形状（docs/protocol.md 8.3.1，CursorShapeReporter）
+        if screen { caps += ["display", "screenshot", "audio", "client_cursor", "cursor_shape"] }
         // computer_use：AI 在后台操作某个应用（docs/computer-use.md），控件树与后台事件只要「辅助功能」，窗口截图另要「屏幕录制」
         if ax { caps += ["input", "ui_tree", "computer_use"] }
         // 隐私屏：拦截本地键鼠要「辅助功能」；没有画面时开隐私屏没有意义
@@ -322,6 +324,8 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var cursorApplied = true
     private var config: SCStreamConfiguration?
     private var reporter: CursorReporter?
+    /// 光标形状：采集期间一直报（画面里画不画光标都报，内核记着最近的，主控端要形状时补发）
+    private var shapeReporter: CursorShapeReporter?
     private var stopped = false
     private let cfgQueue = DispatchQueue(label: "galaxy.capture.cfg")
 
@@ -369,11 +373,16 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             try await s.startCapture()
             stream = s
             let r = CursorReporter(displayId: displayId, width: w, height: h, sink: sink)
-            cursorLock.locked {
+            let shapes = CursorShapeReporter(displayId: displayId, sink: sink)
+            let go = cursorLock.locked { () -> Bool in
                 config = cfg
                 cursorApplied = showCursor
                 reporter = r
+                guard !stopped else { return false }
+                shapeReporter = shapes
+                return true
             }
+            if go { shapes.start() }
             // 启动期间要求改过：补上
             applyCursor()
             return CaptureStarted(width: UInt32(w), height: UInt32(h), codec: codec)
@@ -408,12 +417,13 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     func stop() {
         let s = stream
         stream = nil
-        let r = cursorLock.locked { () -> CursorReporter? in
+        let (r, shapes) = cursorLock.locked { () -> (CursorReporter?, CursorShapeReporter?) in
             stopped = true
-            defer { reporter = nil }
-            return reporter
+            defer { reporter = nil; shapeReporter = nil }
+            return (reporter, shapeReporter)
         }
         r?.stop()
+        shapes?.stop()
         Task { try? await s?.stopCapture() }
         encoder?.invalidate()
         encoder = nil

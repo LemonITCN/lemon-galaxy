@@ -134,6 +134,8 @@ enum MockData {
         var c = ["terminal", "files", "exec", "port_forward"]
         if d.platform == .windows || d.platform == .macos {
             c += ["display", "input", "clipboard", "screenshot", "ui_tree", "privacy"]
+            // 画面里可以不画光标、单独报位置，并报光标形状（主控端本机光标按远端形状显示，docs/protocol.md 8.3.1）
+            c += ["client_cursor", "cursor_shape"]
             // 被控端按账号权限过滤能力：没给声音权限时不报 audio
             if permissions(for: d).audio { c.append("audio") }
             // 有控制权限才报虚拟屏（与被控端一致：上限 3 块）

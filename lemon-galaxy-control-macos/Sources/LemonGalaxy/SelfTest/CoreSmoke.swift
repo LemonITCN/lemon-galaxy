@@ -473,6 +473,7 @@ private final class SmokeVideoSink: VideoSink, @unchecked Sendable {
     func onFrame(data: Data, ptsUs: UInt64, keyframe: Bool) { lock.locked { _frames += 1; if keyframe { _keyframes += 1 } } }
     func onClosed(reason: String) { log("  [画面] 关闭：\(reason)") }
     func onCursor(x: Int32, y: Int32, visible: Bool) {}
+    func onCursorShape(shape: CursorShapeInfo) {}
 }
 
 /// 打开第一块屏 → 等到帧 → 录 3 秒（不带声音）→ 停止，检查文件存在且非空 → 关画面

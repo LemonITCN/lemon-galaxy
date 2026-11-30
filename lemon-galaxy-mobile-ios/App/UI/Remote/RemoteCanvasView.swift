@@ -9,7 +9,8 @@ import GalaxyKit
 /// 两种模式都能双指捏合缩放（以双指中心为准，画面始终保持被控屏幕比例），双指双击在适应屏幕与放大之间切换；
 /// 放大后触控模式双指拖动平移，鼠标模式画面跟随光标。单指双击不拦截，照常发两次单击（被控端收到的就是双击）。
 /// 光标位置由本机记（LocalPointer，手指一动立即更新）。鼠标模式且被控端支持 "client_cursor" 时，
-/// 被控端画面里不画光标，箭头在这里本地画（跟手）；其余情况光标在画面里，这里不再叠加。
+/// 被控端画面里不画光标，指针在这里本地画（跟手）：被控端还报光标形状（"cursor_shape"）时按远端形状画（文字上 I 形、链接上手形……），
+/// 还没收到形状或被控端不报形状时画内置箭头；其余情况光标在画面里，这里不再叠加。规则与安卓端 LocalPointer.kt 一致。
 final class RemoteCanvasView: UIView, UIKeyInput {
     /// 画面摆放变化的原因：捏合 / 双指双击要提示倍数，其余（布局、菜单里的适应屏幕等）不提示
     enum ViewportChange { case gesture, other }
@@ -24,6 +25,10 @@ final class RemoteCanvasView: UIView, UIKeyInput {
     var mouseMode = false { didSet { updatePointerLayer() } }
     /// 被控端支持 "client_cursor"（鼠标模式下画面里不画光标，由这里画）
     var clientCursor = false { didSet { updatePointerLayer() } }
+    /// 远端当前的光标形状（只在鼠标模式且被控端报形状时有）；nil 时画内置箭头
+    var cursorShape: PointerShape? { didSet { if cursorShape !== oldValue { updatePointerLayer() } } }
+    /// 这块屏的 DisplayInfo.scale（远端形状缩得很小时的下限按被控端逻辑像素算）
+    var displayScale: Float = 1 { didSet { if displayScale != oldValue { updatePointerLayer() } } }
     /// 画面在出图（连接中、断开时不画箭头）
     var streaming = false { didSet { updatePointerLayer() } }
     var viewOnly = false
@@ -31,8 +36,12 @@ final class RemoteCanvasView: UIView, UIKeyInput {
     private(set) var viewport = Viewport(containerW: 1, containerH: 1, remoteW: 1, remoteH: 1)
     private var pointer = LocalPointer()
     private var cursor: (Int32, Int32) { (pointer.x, pointer.y) }
-    /// 本地画的箭头（尖端 = 热点）。大小固定、不随画面缩放
+    /// 本地画的内置箭头（尖端 = 热点）。大小固定、不随画面缩放，和电脑上的光标一样始终清晰好找
     private let pointerLayer = CAShapeLayer()
+    /// 本地画的远端形状：大小与远端画面里一致、随画面缩放（见 PointerGeometry），热点对准光标
+    private let shapeLayer = CALayer()
+    /// shapeLayer 里现在放的是哪个形状
+    private var shownShapeId: UInt64?
 
     // 键盘上方特殊键的粘滞修饰键
     private var mods: [String: Bool] = [:]
@@ -55,6 +64,12 @@ final class RemoteCanvasView: UIView, UIKeyInput {
         pointerLayer.bounds = .zero
         pointerLayer.isHidden = true
         layer.addSublayer(pointerLayer)
+        // 与画面一样线性插值（放大画面时光标跟着画面一起变大，不出锯齿块）
+        shapeLayer.contentsGravity = .resize
+        shapeLayer.magnificationFilter = .linear
+        shapeLayer.minificationFilter = .trilinear
+        shapeLayer.isHidden = true
+        layer.addSublayer(shapeLayer)
         // iPad 外接鼠标 / 触控板：悬停移动光标、右键、双指滚动
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         let right = UITapGestureRecognizer(target: self, action: #selector(secondaryClick(_:)))
@@ -132,14 +147,39 @@ final class RemoteCanvasView: UIView, UIKeyInput {
         updatePointerLayer()
     }
 
-    /// 摆放本地箭头：尖端对准光标所在被控像素的中心，随画面缩放平移换算
+    /// 摆放本地指针，对准光标所在被控像素的中心，随画面缩放平移换算：
+    /// 有远端形状时按形状画（热点对齐），否则画内置箭头（尖端 = 热点）。远端隐藏了光标（或形状整张透明）时画半透明的内置箭头：
+    /// 鼠标模式下手指是相对移动的，指针是这里唯一的位置参照，不能跟着远端消失（规则见 PointerLook）
     private func updatePointerLayer() {
-        let show = mouseMode && clientCursor && streaming && pointer.visible
+        let show = mouseMode && clientCursor && streaming
+        let look = PointerLook(visible: pointer.visible, shape: cursorShape)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        pointerLayer.isHidden = !show
-        if show { pointerLayer.position = viewport.toView(pointer.x, pointer.y) }
+        if show, look == .shape, let shape = cursorShape {
+            if shownShapeId != shape.id {
+                shapeLayer.contents = shape.image
+                shownShapeId = shape.id
+            }
+            let f = PointerGeometry.shapeFrame(viewport, x: pointer.x, y: pointer.y, width: shape.width, height: shape.height,
+                                               hotX: shape.hotX, hotY: shape.hotY, displayScale: displayScale)
+            shapeLayer.frame = pixelAligned(f)
+            shapeLayer.isHidden = false
+            pointerLayer.isHidden = true
+        } else {
+            shapeLayer.isHidden = true
+            pointerLayer.isHidden = !show
+            if show {
+                pointerLayer.opacity = look == .arrowHidden ? PointerGeometry.hiddenArrowOpacity : 1
+                pointerLayer.position = viewport.toView(pointer.x, pointer.y)
+            }
+        }
         CATransaction.commit()
+    }
+
+    /// 左上角对齐到屏幕物理像素（大小不变）：光标图不会因为落在半个像素上而发虚
+    private func pixelAligned(_ r: CGRect) -> CGRect {
+        let s = max(window?.screen.scale ?? contentScaleFactor, 1)
+        return CGRect(x: (r.minX * s).rounded() / s, y: (r.minY * s).rounded() / s, width: r.width, height: r.height)
     }
 
     // MARK: 输入事件

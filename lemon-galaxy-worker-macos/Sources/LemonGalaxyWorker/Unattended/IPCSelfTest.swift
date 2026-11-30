@@ -295,6 +295,7 @@ enum IPCSelfTest {
         check("码率与关键帧请求转给代理", wait { fa.bitrates == [2500] && fa.keyframes >= 1 })
         dp.setCursorInVideo(displayId: 1, show: false)
         check("画面里不画光标转给代理、光标位置回到内核", wait { fa.cursorInVideo[1] == false && sink.cursors.last == CursorReport(x: 0xA1, y: 7, visible: true) })
+        check("开始采集后的光标形状经代理回到内核（RGBA 原样）", wait { sink.shapes.last == FakePlatform.shape(tag: 0xA1) })
 
         var sent: [InputEvent] = []
         for i in 0..<300 { sent.append(.mouseMove(x: Int32(i), y: Int32(i * 2))) }
@@ -413,6 +414,7 @@ enum IPCSelfTest {
         check("换会话后告诉内核新分辨率", (dp.debugSink(1) as? TestSink)?.resolutions.contains { $0 == (2560, 1600) } == true)
         check("换会话后新代理同样不画光标、位置照常回来",
               wait { fb.cursorInVideo[1] == false && (dp.debugSink(1) as? TestSink)?.cursors.last == CursorReport(x: 0xB2, y: 7, visible: true) })
+        check("换会话后新代理报的光标形状回到同一个内核输出", wait { (dp.debugSink(1) as? TestSink)?.shapes.last == FakePlatform.shape(tag: 0xB2) })
         let before = fa.injected.count
         dp.inject(displayId: 1, event: .mouseMove(x: 5, y: 5))
         check("键鼠改发给用户会话", wait { fb.injected.last == .mouseMove(x: 5, y: 5) } && fa.injected.count == before)
@@ -746,8 +748,16 @@ final class FakePlatform: HostPlatform, @unchecked Sendable {
     func listDisplays() -> [DisplayInfo] { displays }
     func capabilities() -> [String] { caps }
 
+    /// 本代理报的光标形状（3×2，热点 (2, 1)，像素内容带本代理的标记）
+    static func shape(tag: UInt8) -> ShapeReport {
+        ShapeReport(width: 3, height: 2, hotX: 2, hotY: 1, rgba: Data((0..<24).map { UInt8(truncatingIfNeeded: Int(tag) &+ $0 * 7) }))
+    }
+
     func startCapture(displayId: UInt32, options: CaptureOptions, sink: EncodedFrameSink) -> CaptureStarted? {
         lock.locked { _sinks[displayId] = sink }
+        // 与真平台层一样：开始采集后报一次当前光标形状
+        let sh = Self.shape(tag: tag)
+        sink.setCursorShape(width: sh.width, height: sh.height, hotX: sh.hotX, hotY: sh.hotY, rgba: sh.rgba)
         let size: (UInt32, UInt32) = tag == 0xB2 ? (2560, 1600) : (1920, 1080)
         let t = Thread { [weak self] in
             var seq: UInt32 = 0
@@ -844,6 +854,7 @@ final class FakePlatform: HostPlatform, @unchecked Sendable {
 }
 
 struct CursorReport: Equatable { var x: Int32; var y: Int32; var visible: Bool }
+struct ShapeReport: Equatable { var width: UInt32; var height: UInt32; var hotX: UInt32; var hotY: UInt32; var rgba: Data }
 
 /// 内核那一侧的画面输出（记录帧、分辨率与光标位置）
 final class TestSink: EncodedFrameSink, @unchecked Sendable {
@@ -875,6 +886,11 @@ final class TestSink: EncodedFrameSink, @unchecked Sendable {
     override func setResolution(width: UInt32, height: UInt32) { lock.locked { res.append((width, height)) } }
     override func setCursor(x: Int32, y: Int32, visible: Bool) { lock.locked { cur.append(CursorReport(x: x, y: y, visible: visible)) } }
     var cursors: [CursorReport] { lock.locked { cur } }
+    private var shp: [ShapeReport] = []
+    override func setCursorShape(width: UInt32, height: UInt32, hotX: UInt32, hotY: UInt32, rgba: Data) {
+        lock.locked { shp.append(ShapeReport(width: width, height: height, hotX: hotX, hotY: hotY, rgba: rgba)) }
+    }
+    var shapes: [ShapeReport] { lock.locked { shp } }
 
     func count(tag: UInt8) -> Int { lock.locked { frames[tag]?.count ?? 0 } }
     func inOrder(tag: UInt8) -> Bool {

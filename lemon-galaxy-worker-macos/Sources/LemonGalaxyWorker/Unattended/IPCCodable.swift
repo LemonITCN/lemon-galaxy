@@ -389,6 +389,8 @@ struct AFrame: Codable { var display: UInt32; var pts: UInt64; var key: Bool }
 struct AResolution: Codable { var display: UInt32; var width: UInt32; var height: UInt32 }
 /// 光标热点位置（这块屏幕画面的像素）
 struct ACursor: Codable { var display: UInt32; var x: Int32; var y: Int32; var visible: Bool }
+/// 光标形状（docs/protocol.md 8.3.1）：RGBA（不预乘、行优先）在附带数据里
+struct ACursorShape: Codable { var display: UInt32; var width: UInt32; var height: UInt32; var hotX: UInt32; var hotY: UInt32 }
 struct AAudio: Codable { var rate: UInt32; var channels: UInt32 }
 struct ALog: Codable { var text: String; var error: Bool }
 
@@ -493,6 +495,7 @@ enum IPCMethod {
     static let agentFrame = "a.frame"
     static let agentResolution = "a.resolution"
     static let agentCursor = "a.cursor"
+    static let agentCursorShape = "a.cursorShape"
     static let agentAudio = "a.audio"
     static let agentLog = "a.log"
     static let agentClipOpen = "a.clipOpen"

@@ -12,7 +12,10 @@ final class RemoteDesktopModel: TabModel {
     enum Phase: Equatable { case connecting, streaming, reconnecting, failed(String) }
     enum ScaleMode: String { case fit, original }
 
-    @Published var phase: Phase = .connecting
+    @Published var phase: Phase = .connecting {
+        // 没在出画面（连接中、重连中、失败）时画面区域里的本机光标恢复正常（上面盖着重试按钮等）
+        didSet { if phase != oldValue { videoView.cursorStateChanged() } }
+    }
     @Published var peer: PeerConnection?
     @Published var displays: [DisplayInfo] = []
     @Published var displayId: UInt32 = 0
@@ -42,7 +45,8 @@ final class RemoteDesktopModel: TabModel {
     }
     @Published var measuredFps = 0
     @Published var measuredKbps = 0
-    @Published var remoteCursor: CGPoint?
+    /// 远端光标位置（画面像素；开了本机画光标才有）。约 30 次/秒，不发布（发布会让整个界面跟着重算）
+    private(set) var remoteCursor: CGPoint?
     @Published var focusMode = false
     /// 隐私屏：被控端本地屏幕黑掉、本地键鼠失效（对端能力里有 "privacy" 才显示开关）
     @Published var privacyOn = false
@@ -95,6 +99,24 @@ final class RemoteDesktopModel: TabModel {
     /// 本标签放进本机剪贴板的对方文件清单（等着在访达里粘贴）；关标签时撤回
     private(set) var remoteOfferId: UInt64?
     var framesDecoded = 0
+
+    // MARK: 本机光标（docs/protocol.md 8.3.1，规则见 RemoteCursor.swift 的 LocalCursorMode）
+
+    /// 本机光标在画面区域里的做法
+    private(set) var localCursor: LocalCursorMode = .system
+    /// 当前画面流上已经开了「本机画光标 + 要形状」（新画面流按被控端默认：画面里画光标、不报形状）
+    private var cursorSent = false
+    /// 录像要求画面里画光标（从开始录像那一刻起，录像结束或开始失败时清掉）
+    private var cursorForRecording = false
+    /// 远端光标的形状（已做成本机光标）；还没收到时为 nil，显示箭头
+    private(set) var remoteShapeCursor: NSCursor?
+    /// 最近收到的形状（这块屏的缩放变了时按新缩放重做）
+    private(set) var remoteShape: CursorShapeInfo?
+    /// 远端光标显示着（远端隐藏了光标时为假，本机光标在画面区域里也隐藏）
+    private(set) var remoteCursorVisible = true
+    private let cursorCache = RemoteCursorCache()
+    /// 本画面流上一次 on_config 的尺寸（再来一次且尺寸变了 = 被控端改了分辨率）
+    private var configuredSize: CGSize?
 
     init(app: AppModel, deviceId: String, title: String) {
         let s = app.settings
@@ -163,6 +185,9 @@ final class RemoteDesktopModel: TabModel {
         if recording != nil { stopRecording() }
         channel?.stop()
         channel = nil
+        cursorSent = false
+        configuredSize = nil
+        resetRemoteCursor()
         displayId = id
         if !reconnecting { phase = .connecting }
         let adapter = VideoSinkAdapter(model: self)
@@ -172,6 +197,8 @@ final class RemoteDesktopModel: TabModel {
             channel = try await peer.session.openDisplay(options: DisplayOptions(displayId: id, maxFps: UInt32(fps), bitrateKbps: UInt32(bitrateKbps), codecs: codecs, viewOnly: !(peer.info.permissions.control)),
                                                          sink: adapter)
             live = true
+            // 新的画面流：按能力、控制权限重新下发本机画光标与光标形状（换屏、重连、改帧率都走这里）
+            applyCursorMode()
             // 画面开起来之后再开声音（切屏、改帧率重开画面时声音不断）
             if audio == nil, audioSupported, app?.settings.remoteAudio == true { startAudio() }
             return true
@@ -189,9 +216,28 @@ final class RemoteDesktopModel: TabModel {
     // VideoSink 回调（已切到主线程或解码队列）
     func configured(codec: VideoCodec, width: UInt32, height: UInt32) {
         self.codec = codec
-        streamSize = CGSize(width: Int(width), height: Int(height))
+        let size = CGSize(width: Int(width), height: Int(height))
+        streamSize = size
         decoder.configure(codec: codec)
         videoView.needsLayout = true
+        let resized = configuredSize != nil && configuredSize != size
+        configuredSize = size
+        if resized { remoteResolutionChanged() }
+    }
+
+    /// 被控端改了分辨率（同一路画面）：屏幕列表重新取（坐标换算与光标大小用的宽高、缩放都可能变了），
+    /// 光标的两个开关重新下发、形状按新缩放重做
+    private func remoteResolutionChanged() {
+        cursorSent = false
+        applyCursorMode()
+        guard let peer else { return }
+        let channel = self.channel
+        Task {
+            guard let list = try? await peer.session.listDisplays(), self.channel === channel, !closed else { return }
+            displays = list
+            if let shape = remoteShape { remoteShapeChanged(shape) }
+            videoView.needsLayout = true
+        }
     }
 
     nonisolated func frameArrived(_ data: Data, pts: UInt64, keyframe: Bool) {
@@ -287,7 +333,66 @@ final class RemoteDesktopModel: TabModel {
 
     func cursorMoved(x: Int32, y: Int32, visible: Bool) {
         remoteCursor = visible ? CGPoint(x: Int(x), y: Int(y)) : nil
+        guard visible != remoteCursorVisible else { return }
+        remoteCursorVisible = visible
+        videoView.cursorStateChanged()
     }
+
+    /// 远端光标形状变了：做成本机光标（按 id 与缩放缓存）。不合法的丢掉，接着用之前的；不在要形状的模式时不用
+    func remoteShapeChanged(_ shape: CursorShapeInfo) {
+        guard localCursor == .remoteShape,
+              let cursor = cursorCache.cursor(for: shape, scale: display?.scale ?? 1) else { return }
+        remoteShape = shape
+        guard cursor !== remoteShapeCursor else { return }
+        remoteShapeCursor = cursor
+        videoView.cursorStateChanged()
+    }
+
+    /// 能控制（不是只看）
+    var canControl: Bool { peer?.info.permissions.control ?? false }
+
+    /// 被控端能报光标形状（"client_cursor" + "cursor_shape"）
+    var cursorShapesSupported: Bool { RemoteCursorImages.supportsShapes(peer?.info.capabilities ?? []) }
+
+    /// 画面区域里本机光标该用哪个：nil = 系统默认（不管）
+    var contentCursor: NSCursor? {
+        switch localCursor {
+        case .system: return nil
+        case .hidden: return RemoteCursorImages.invisible
+        case .remoteShape: return remoteCursorVisible ? (remoteShapeCursor ?? .arrow) : RemoteCursorImages.invisible
+        }
+    }
+
+    /// 按能力、控制权限、录像算出本机光标的做法，并把「本机画光标 + 要形状」下发到当前画面流（只发变了的）。
+    /// 开：先 setClientCursor(true) 再 setCursorShapes(true)；关：反过来。关掉时手上的形状作废（再开时被控端会先补发当前形状）
+    func applyCursorMode() {
+        let mode = LocalCursorMode.decide(capabilities: peer?.info.capabilities ?? [], canControl: canControl, recording: cursorForRecording)
+        localCursor = mode
+        let want = mode == .remoteShape
+        if let channel, want != cursorSent {
+            if want {
+                channel.setClientCursor(on: true)
+                channel.setCursorShapes(on: true)
+            } else {
+                channel.setCursorShapes(on: false)
+                channel.setClientCursor(on: false)
+            }
+            cursorSent = want
+        }
+        if !want { resetRemoteCursor() }
+        videoView.cursorStateChanged()
+    }
+
+    /// 形状、显隐回到初始（新画面流、关掉形状时）
+    private func resetRemoteCursor() {
+        remoteShape = nil
+        remoteShapeCursor = nil
+        remoteCursorVisible = true
+        remoteCursor = nil
+    }
+
+    /// 当前画面流（自检核对用）
+    var displayChannel: DisplayChannel? { channel }
 
     func send(_ e: InputEvent) {
         // 粘贴键在等本机剪贴板同步过去：后面的输入排在它后面，顺序不乱
@@ -479,6 +584,9 @@ final class RemoteDesktopModel: TabModel {
         let dir = Self.recordingDir
         let withAudio = audioOn
         let path = dir.appendingPathComponent(Self.recordingFileName(device: title, at: Clock.nowMs)).path
+        // 录下来的画面里要有光标：先让被控端把光标画回画面（内核从下一个关键帧开始写），本机光标在画面区域里隐藏
+        cursorForRecording = true
+        applyCursorMode()
         Task {
             defer { recordBusy = false }
             do {
@@ -492,14 +600,23 @@ final class RemoteDesktopModel: TabModel {
                 recording = Recording(channel: channel, path: path, startedMs: Clock.nowMs, withAudio: withAudio)
             } catch {
                 if !closed { app?.showToast(L("remote.record.failed", AppModel.describe(error)), error: true) }
+                recordingCursorDone()
             }
         }
+    }
+
+    /// 录像结束（或没开始成）：本机光标换回原来的做法
+    private func recordingCursorDone() {
+        guard cursorForRecording else { return }
+        cursorForRecording = false
+        if !closed { applyCursorMode() }
     }
 
     /// 停止录像并提示保存位置。画面已被内核关掉（断线、切屏）时内核已自动结束录像，stop_recording 会报「没在录」，按已知路径提示
     func stopRecording() {
         guard let rec = recording else { return }
         recording = nil
+        recordingCursorDone()
         var paths = [rec.path]
         var durationMs = UInt64(max(0, Clock.nowMs - rec.startedMs))
         var failure: String?
@@ -773,6 +890,9 @@ final class RemoteDesktopModel: TabModel {
         peerWatch = nil
         channel?.stop()
         channel = nil
+        // 鼠标还停在画面上时把本机光标换回正常
+        localCursor = .system
+        videoView.cursorStateChanged()
         decoder.invalidate()
         statsTimer?.invalidate()
         clipboardTimer?.invalidate()
@@ -805,7 +925,21 @@ final class VideoSinkAdapter: VideoSink, @unchecked Sendable {
         }
     }
     func onCursor(x: Int32, y: Int32, visible: Bool) {
-        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.model?.cursorMoved(x: x, y: y, visible: visible) } }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let m = self.model, m.sinkAdapter === self else { return }
+                m.cursorMoved(x: x, y: y, visible: visible)
+            }
+        }
+    }
+    /// 远端光标形状（形状只在变化时来，切到主线程做成本机光标；换屏后旧画面迟到的不要）
+    func onCursorShape(shape: CursorShapeInfo) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let m = self.model, m.sinkAdapter === self else { return }
+                m.remoteShapeChanged(shape)
+            }
+        }
     }
 }
 
@@ -866,6 +1000,11 @@ final class RemoteVideoNSView: NSView, NSTextInputClient {
     /// selftest 下把帧转成 CGImage 放进图层（离屏截图抓不到 IOSurface 内容）
     static var snapshotMode = false
     private(set) var lastImage: CGImage?
+    /// 我们设过本机光标（离开画面区域、失去前台时要换回箭头）
+    private var customCursorSet = false
+    /// selftest：离屏截图抓不到系统光标，把画面区域里的本机光标画进这个图层（位置是最后一次鼠标事件的位置）
+    private let cursorPreview = CALayer()
+    private(set) var lastMouse: NSPoint?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -875,6 +1014,10 @@ final class RemoteVideoNSView: NSView, NSTextInputClient {
         videoLayer.magnificationFilter = .linear
         videoLayer.minificationFilter = .trilinear
         layer?.addSublayer(videoLayer)
+        cursorPreview.isHidden = true
+        cursorPreview.contentsGravity = .resize
+        layer?.addSublayer(cursorPreview)
+        NotificationCenter.default.addObserver(self, selector: #selector(appLostFocus), name: NSApplication.didResignActiveNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -920,14 +1063,89 @@ final class RemoteVideoNSView: NSView, NSTextInputClient {
         CATransaction.setDisableActions(true)
         videoLayer.frame = contentRect
         CATransaction.commit()
+        // 画面区域可能变了（缩放方式、窗口大小、分辨率）：鼠标不动也按新位置重设
+        refreshCursor(at: nil)
+        updateCursorPreview()
     }
 
     override func updateTrackingAreas() {
         if let t = tracking { removeTrackingArea(t) }
-        let t = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        let t = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(t)
         tracking = t
         super.updateTrackingAreas()
+    }
+
+    // MARK: 本机光标（docs/protocol.md 8.3.1；做法见 RemoteCursor.swift）
+    // 画面区域（contentRect）里按模型给的光标显示：远端的形状，或全透明（隐藏）。用跟踪区域的正规做法：
+    //   1. cursorUpdate（跟踪区域带 .cursorUpdate）：鼠标进入视图、窗口回到前台时 AppKit 让我们设；
+    //   2. mouseMoved：移动时按位置设——进出画面区域（黑边）、移到盖在画面上的浮层（全屏时的退出按钮、复制文件进度条）上换回箭头；
+    //   3. 形状、显隐、画面区域在鼠标不动时变了（远端换了光标、改了缩放方式）：鼠标在画面区域里就立刻重设。
+    // 不用光标区域（addCursorRect）：它不认浮层，界面每次重新布局重建光标区域时会把浮层上的箭头又换掉。
+    // 离开视图、窗口不再是前台、应用切走、标签关掉时换回箭头，不会把系统光标留成透明的。不用 NSCursor.hide()（计数式，容易失衡）。
+
+    /// 视图里某点该用的本机光标；nil = 系统默认（不在画面区域、被浮层盖着、只看模式、没在出画面）
+    func cursorFor(viewPoint p: NSPoint) -> NSCursor? {
+        guard let m = model, m.phase == .streaming, let c = m.contentCursor else { return nil }
+        guard contentRect.contains(p), visibleRect.contains(p), !coveredByOverlay(p) else { return nil }
+        return c
+    }
+
+    /// 这一点上面盖着别的视图（SwiftUI 浮层按钮等）：命中测试落不到本视图
+    private func coveredByOverlay(_ p: NSPoint) -> Bool {
+        guard let root = window?.contentView else { return false }
+        // hitTest 要的是父视图坐标
+        let inParent = (root.superview ?? root).convert(p, from: self)
+        guard let hit = root.hitTest(inParent) else { return false }
+        return !(hit === self || hit.isDescendant(of: self))
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        refreshCursor(at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// 模型的光标状态变了（模式、形状、远端显隐、是否在出画面）
+    func cursorStateChanged() {
+        refreshCursor(at: nil)
+        updateCursorPreview()
+    }
+
+    /// 按鼠标位置设本机光标（p 为空时取当前鼠标位置）。只在本窗口是前台窗口、应用在前台时设，这时鼠标归我们
+    func refreshCursor(at p: NSPoint?) {
+        guard !Self.snapshotMode, let w = window, w.isKeyWindow, NSApp.isActive else { return }
+        let point = p ?? convert(w.mouseLocationOutsideOfEventStream, from: nil)
+        if let c = cursorFor(viewPoint: point) {
+            if NSCursor.current !== c { c.set() }
+            customCursorSet = true
+        } else if customCursorSet {
+            restoreCursor()
+        }
+    }
+
+    /// 换回箭头（只在我们设过时）
+    func restoreCursor() {
+        guard customCursorSet else { return }
+        customCursorSet = false
+        if !Self.snapshotMode { NSCursor.arrow.set() }
+    }
+
+    @objc private func appLostFocus() { restoreCursor() }
+
+    /// selftest：把画面区域里的本机光标画在最后一次鼠标位置（热点对齐），离屏截图里看得到形状
+    private func updateCursorPreview() {
+        guard Self.snapshotMode else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let p = lastMouse, let c = cursorFor(viewPoint: p), c !== RemoteCursorImages.invisible else {
+            cursorPreview.isHidden = true
+            return
+        }
+        let size = c.image.size
+        cursorPreview.contentsScale = window?.backingScaleFactor ?? 2
+        cursorPreview.contents = c.image
+        cursorPreview.frame = CGRect(x: p.x - c.hotSpot.x, y: p.y - c.hotSpot.y, width: size.width, height: size.height)
+        cursorPreview.isHidden = false
     }
 
     // 视图坐标 → 被控屏幕像素
@@ -942,7 +1160,16 @@ final class RemoteVideoNSView: NSView, NSTextInputClient {
     }
 
     override func mouseEntered(with event: NSEvent) { model?.pullRemoteClipboard() }
+    override func mouseExited(with event: NSEvent) {
+        lastMouse = nil
+        restoreCursor()
+        updateCursorPreview()
+    }
     override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        lastMouse = p
+        refreshCursor(at: p)
+        updateCursorPreview()
         syncModifiers(event.modifierFlags)
         if let (x, y) = remotePoint(event) { model?.send(.mouseMove(x: x, y: y)) }
     }
@@ -1032,6 +1259,8 @@ final class RemoteVideoNSView: NSView, NSTextInputClient {
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
+        // 标签切走、关掉时鼠标可能正停在画面上
+        if newWindow !== window { restoreCursor() }
         if let w = window { NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: w) }
         if let w = newWindow {
             NotificationCenter.default.addObserver(self, selector: #selector(windowLostKey), name: NSWindow.didResignKeyNotification, object: w)
@@ -1039,7 +1268,10 @@ final class RemoteVideoNSView: NSView, NSTextInputClient {
         super.viewWillMove(toWindow: newWindow)
     }
 
-    @objc private func windowLostKey() { releaseAllKeys() }
+    @objc private func windowLostKey() {
+        releaseAllKeys()
+        restoreCursor()
+    }
 
     /// 远端会当成粘贴的组合键：Cmd+V（控制 Mac，或控制 Windows / Linux 且 Command 当 Ctrl 用）、控制 Windows / Linux 时的 Ctrl+V
     private func isPasteChord(_ event: NSEvent) -> Bool {

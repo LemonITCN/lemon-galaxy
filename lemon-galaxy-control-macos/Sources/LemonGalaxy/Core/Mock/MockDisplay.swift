@@ -2,7 +2,10 @@ import AppKit
 import CoreVideo
 
 /// 假远程桌面：本机用 CoreGraphics 画一张「被控端桌面」，经 VideoToolbox 编码成 H.264 Annex B，
-/// 再走 VideoSink（on_config / on_frame / on_cursor）——和真内核推来的数据路径完全一样，界面的解码显示因此能被真实验证。
+/// 再走 VideoSink（on_config / on_frame / on_cursor / on_cursor_shape）——和真内核推来的数据路径完全一样，界面的解码显示因此能被真实验证。
+/// 光标与真被控端一样：默认画在画面里；主控端 setClientCursor(true) 后画面里不画、改报位置（画面像素）。
+/// 要了光标形状（setCursorShapes(true)）时先报一次当前形状，之后光标移到不同区域换形状
+/// （记事本的文字区是 I 形，桌面图标、任务栏 / 程序坞图标是手形，其余是箭头）。
 final class MockDisplayChannel: DisplayChannel, @unchecked Sendable {
     required init(unsafeFromHandle handle: UInt64) { fatalError("模拟对象不能由内核指针构造") }
     private let device: DeviceInfo
@@ -22,6 +25,19 @@ final class MockDisplayChannel: DisplayChannel, @unchecked Sendable {
     private var rec: (path: String, withAudio: Bool, started: Date)?
     private(set) var lastRecording: (path: String, withAudio: Bool)?
     private let bitrateKbps: UInt32
+    /// 光标位置（被控屏幕像素），初始在屏幕中心；本机画光标、要形状的开关；最近报过的形状。只在 queue 上读写
+    private var cursorX: Int32
+    private var cursorY: Int32
+    private var clientCursor = false
+    private var shapesOn = false
+    private var lastShape: MockCursors.Kind?
+    private var cursorVisible = true
+    /// 主控端最近一次的要求（自检核对用）
+    private let flagLock = NSLock()
+    private var _clientCursor = false
+    private var _shapes = false
+    var clientCursorOn: Bool { flagLock.locked { _clientCursor } }
+    var cursorShapesOn: Bool { flagLock.locked { _shapes } }
 
     init(device: DeviceInfo, display: DisplayInfo, options: DisplayOptions, sink: VideoSink, zh: Bool) {
         self.device = device
@@ -32,6 +48,10 @@ final class MockDisplayChannel: DisplayChannel, @unchecked Sendable {
         streamW = Int(Double(display.width) * scale) & ~1
         streamH = Int(Double(display.height) * scale) & ~1
         renderer = MockDesktopRenderer(device: device, display: display, zh: zh, size: CGSize(width: streamW, height: streamH))
+        renderer.cursor = CGPoint(x: streamW / 2, y: streamH / 2)
+        renderer.cursorScale = Double(streamW) / Double(display.width)
+        cursorX = Int32(display.width / 2)
+        cursorY = Int32(display.height / 2)
         codec = options.codecs.contains(.h265) && !options.codecs.contains(.h264) ? .h265 : .h264
         bitrateKbps = options.bitrateKbps
         super.init(noHandle: NoHandle())
@@ -70,8 +90,13 @@ final class MockDisplayChannel: DisplayChannel, @unchecked Sendable {
             guard let self else { return }
             switch event {
             case .mouseMove(let x, let y):
-                self.renderer.cursor = self.toStream(x, y)
-                self.sink?.onCursor(x: x, y: y, visible: true)
+                let p = self.toStream(x, y)
+                self.renderer.cursor = p
+                self.cursorX = x
+                self.cursorY = y
+                // 与真被控端一样：本机画光标时才报位置（画面像素）
+                if self.clientCursor { self.sink?.onCursor(x: Int32(p.x), y: Int32(p.y), visible: self.cursorVisible) }
+                if self.shapesOn { self.reportShape(force: false) }
             case .mouseButton(_, let down, let x, let y):
                 if down { self.renderer.clicks.append((self.toStream(x, y), Date())) }
             case .text(let t):
@@ -88,8 +113,64 @@ final class MockDisplayChannel: DisplayChannel, @unchecked Sendable {
 
     override func requestKeyframe() { encoder?.requestKeyframe() }
     override func setBitrate(kbps: UInt32) { encoder?.setBitrate(kbps: Int(kbps)) }
-    /// 模拟画面本来就不画光标、移动时总是报位置，主控端自己画光标时这里不用变
-    override func setClientCursor(on: Bool) {}
+    /// 本机画光标：画面里不再画、改报位置（打开时先报一次当前位置）
+    override func setClientCursor(on: Bool) {
+        flagLock.locked { _clientCursor = on }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.clientCursor = on
+            self.renderer.cursorInVideo = !on
+            if on {
+                let p = self.toStream(self.cursorX, self.cursorY)
+                self.sink?.onCursor(x: Int32(p.x), y: Int32(p.y), visible: self.cursorVisible)
+            }
+        }
+    }
+
+    /// 要光标形状：先报一次当前形状，之后形状变了再报
+    override func setCursorShapes(on: Bool) {
+        flagLock.locked {
+            _shapes = on
+            if on { _shapeRequests += 1 }
+        }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.shapesOn = on
+            if on, !self.stopped { self.reportShape(force: true) } else { self.lastShape = nil }
+        }
+    }
+
+    /// 报光标所在区域的形状：force 时总是报，否则只在形状变了时报。只在 queue 上调用
+    private func reportShape(force: Bool) {
+        let kind = renderer.cursorKind(at: toStream(cursorX, cursorY))
+        if !force, kind == lastShape { return }
+        lastShape = kind
+        sink?.onCursorShape(shape: MockCursors.shape(kind, scale: display.scale))
+    }
+
+    /// 主控端要了几次形状（自检核对「分辨率变化后重新下发」）
+    private var _shapeRequests = 0
+    var shapeRequests: Int { flagLock.locked { _shapeRequests } }
+
+    /// 自检用：画面上 I 形、手形、箭头各一处的位置（相对画面宽高的比例）
+    var sampleCursorSpots: [MockCursors.Kind: CGPoint] {
+        let s = renderer.size
+        func n(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x / s.width, y: p.y / s.height) }
+        let body = renderer.editorBodyRect
+        return [.ibeam: n(CGPoint(x: body.midX, y: body.midY)), .hand: n(renderer.launcherIconCenter), .arrow: CGPoint(x: 0.5, y: 0.08)]
+    }
+
+    /// 自检用：模拟远端隐藏光标（全屏播视频时那样），本机画光标时报 visible = false
+    func simulateCursorHidden(_ hidden: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.cursorVisible = !hidden
+            self.renderer.cursorHidden = hidden
+            guard self.clientCursor else { return }
+            let p = self.toStream(self.cursorX, self.cursorY)
+            self.sink?.onCursor(x: Int32(p.x), y: Int32(p.y), visible: !hidden)
+        }
+    }
 
     override func isRecording() -> Bool { recLock.locked { rec != nil } }
 
@@ -135,6 +216,11 @@ final class MockDesktopRenderer {
     let zh: Bool
     let size: CGSize
     var cursor = CGPoint(x: -100, y: -100)
+    /// 画面里画光标（主控端本机画光标时关掉）；远端隐藏了光标时也不画
+    var cursorInVideo = true
+    var cursorHidden = false
+    /// 光标图（屏幕像素）画进画面时的缩放（画面像素 ÷ 屏幕像素）
+    var cursorScale: Double = 1
     var clicks: [(CGPoint, Date)] = []
     var typed = ""
     private var background: CGImage?
@@ -245,6 +331,62 @@ final class MockDesktopRenderer {
         CGRect(x: size.width * 0.1, y: size.height * 0.2, width: size.width * 0.38, height: size.height * 0.5)
     }
 
+    /// 桌面图标（Windows）与任务栏（Windows）/ 程序坞（macOS）上的图标
+    private var iconRects: [CGRect] {
+        if isWindows {
+            let desktop = (0..<4).map { CGRect(x: 24 * u, y: (24 + CGFloat($0) * 96) * u, width: 56 * u, height: 48 * u) }
+            let barTop = size.height - 48 * u
+            let bar = (0..<6).map { CGRect(x: size.width / 2 - 150 * u + CGFloat($0) * 50 * u, y: barTop + 8 * u, width: 32 * u, height: 32 * u) }
+            return desktop + bar
+        }
+        let dock = CGRect(x: size.width / 2 - 240 * u, y: size.height - 74 * u, width: 480 * u, height: 64 * u)
+        return (0..<8).map { CGRect(x: dock.minX + 14 * u + CGFloat($0) * 58 * u, y: dock.minY + 8 * u, width: 48 * u, height: 48 * u) }
+    }
+
+    /// 记事本的文字区（标题栏以下）
+    var editorBodyRect: CGRect {
+        let r = editorRect
+        return CGRect(x: r.minX, y: r.minY + 30 * u, width: r.width, height: r.height - 30 * u)
+    }
+
+    /// 第一个任务栏 / 程序坞图标的中心（画面像素，自检用）
+    var launcherIconCenter: CGPoint {
+        let r = iconRects[isWindows ? 4 : 0]
+        return CGPoint(x: r.midX, y: r.midY)
+    }
+
+    /// 画面上某点（画面像素）的光标形状：记事本的文字区是 I 形，图标是手形，其余是箭头
+    func cursorKind(at p: CGPoint) -> MockCursors.Kind {
+        if iconRects.contains(where: { $0.contains(p) }) { return .hand }
+        if editorBodyRect.contains(p) { return .ibeam }
+        return .arrow
+    }
+
+    /// 画进画面的光标图（按形状缓存）
+    private var cursorImages: [MockCursors.Kind: CGImage] = [:]
+
+    /// 与真被控端一样把光标画进画面：按光标所在区域的形状，屏幕像素的光标图按画面缩放，热点对准光标位置
+    private func drawCursor() {
+        guard cursorInVideo, !cursorHidden, CGRect(origin: .zero, size: size).contains(cursor),
+              let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let kind = cursorKind(at: cursor)
+        let shape = MockCursors.shape(kind, scale: display.scale)
+        if cursorImages[kind] == nil {
+            cursorImages[kind] = RemoteCursorImages.cgImage(shape)
+        }
+        guard let img = cursorImages[kind] else { return }
+        let k = CGFloat(cursorScale)
+        let rect = CGRect(x: cursor.x - CGFloat(shape.hotX) * k, y: cursor.y - CGFloat(shape.hotY) * k,
+                          width: CGFloat(shape.width) * k, height: CGFloat(shape.height) * k)
+        // 上下文是 y 向下的，画图片要翻回来
+        ctx.saveGState()
+        ctx.translateBy(x: rect.minX, y: rect.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.interpolationQuality = .high
+        ctx.draw(img, in: CGRect(origin: .zero, size: rect.size))
+        ctx.restoreGState()
+    }
+
     private func window(_ r: CGRect, title: String) {
         let shadow = NSShadow()
         shadow.shadowBlurRadius = 18 * u
@@ -289,6 +431,7 @@ final class MockDesktopRenderer {
             path.lineWidth = 3 * u
             path.stroke()
         }
+        drawCursor()
     }
 
     private func text(_ s: String, at p: CGPoint, size: CGFloat, color: NSColor, width: CGFloat? = nil, center: Bool = false) {

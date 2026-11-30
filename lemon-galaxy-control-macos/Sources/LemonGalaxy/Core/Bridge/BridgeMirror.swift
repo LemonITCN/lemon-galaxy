@@ -442,6 +442,34 @@ public struct CoreConfig: Equatable, Hashable {
 extension CoreConfig: Sendable {}
 #endif
 
+public struct CursorShapeInfo: Equatable, Hashable {
+    public var id: UInt64
+    public var width: UInt32
+    public var height: UInt32
+    public var hotX: UInt32
+    public var hotY: UInt32
+    public var rgba: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: UInt64, width: UInt32, height: UInt32, hotX: UInt32, hotY: UInt32, rgba: Data) {
+        self.id = id
+        self.width = width
+        self.height = height
+        self.hotX = hotX
+        self.hotY = hotY
+        self.rgba = rgba
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CursorShapeInfo: Sendable {}
+#endif
+
 public struct DeviceInfo: Equatable, Hashable {
     public var id: String
     public var kind: DeviceKind
@@ -2280,6 +2308,12 @@ public protocol DisplayChannelProtocol: AnyObject, Sendable {
     func setClientCursor(on: Bool) 
     
     /**
+     * 要远端光标形状（经 VideoSink.on_cursor_shape 送来）。只在对端能力列表有 "cursor_shape" 时调用。
+     * 桌面主控端的用法：与 `set_client_cursor(true)` 一起开，本机光标按形状换图，画面里不画光标（docs/protocol.md 8.3.1）。
+     */
+    func setCursorShapes(on: Bool) 
+    
+    /**
      * 开始录像到 `path`（.mp4，分片 MP4，H.264 原样写入不重新编码）。`with_audio` 为真时正在收听的声音也一起录。
      * 从下一个关键帧开始写（会马上请求一个）。
      */
@@ -2302,6 +2336,12 @@ public protocol EncodedFrameSinkProtocol: AnyObject, Sendable {
      * 光标位置（这块屏的画面像素）变了，位置变化时调用即可（约 30 次/秒以内）。
      */
     func setCursor(x: Int32, y: Int32, visible: Bool) 
+    
+    /**
+     * 光标形状变了（能力里报 "cursor_shape" 时实现）：开始采集后报一次当前形状，之后形状变化时再报。
+     * `rgba` 每像素 4 字节、行优先、不预乘，尺寸是这块屏的像素（最大 256×256），热点在图内。
+     */
+    func setCursorShape(width: UInt32, height: UInt32, hotX: UInt32, hotY: UInt32, rgba: Data) 
     
     func setResolution(width: UInt32, height: UInt32) 
     
@@ -2982,6 +3022,11 @@ public protocol VideoSink: AnyObject, Sendable {
      */
     func onCursor(x: Int32, y: Int32, visible: Bool) 
     
+    /**
+     * 远端光标形状变了（只在 `DisplayChannel.set_cursor_shapes(true)` 之后；打开时先来一次当前形状）
+     */
+    func onCursorShape(shape: CursorShapeInfo) 
+    
     func onClosed(reason: String) 
     
 }
@@ -3100,6 +3145,7 @@ open class DisplayChannel: DisplayChannelProtocol, @unchecked Sendable {
     open func sendInput(event: InputEvent) { bridgeUnimplemented() }
     open func setBitrate(kbps: UInt32) { bridgeUnimplemented() }
     open func setClientCursor(on: Bool) { bridgeUnimplemented() }
+    open func setCursorShapes(on: Bool) { bridgeUnimplemented() }
     open func startRecording(path: String, withAudio: Bool) async throws { bridgeUnimplemented() }
     open func stop() { bridgeUnimplemented() }
     open func stopRecording() throws  -> RecordingInfo { bridgeUnimplemented() }
@@ -3111,6 +3157,7 @@ open class EncodedFrameSink: EncodedFrameSinkProtocol, @unchecked Sendable {
     required public init(unsafeFromHandle handle: UInt64) {}
     open func push(data: Data, ptsUs: UInt64, keyframe: Bool) { bridgeUnimplemented() }
     open func setCursor(x: Int32, y: Int32, visible: Bool) { bridgeUnimplemented() }
+    open func setCursorShape(width: UInt32, height: UInt32, hotX: UInt32, hotY: UInt32, rgba: Data) { bridgeUnimplemented() }
     open func setResolution(width: UInt32, height: UInt32) { bridgeUnimplemented() }
 }
 

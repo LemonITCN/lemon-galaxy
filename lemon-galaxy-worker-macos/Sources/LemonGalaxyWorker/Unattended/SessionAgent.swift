@@ -396,6 +396,11 @@ final class ForwardingFrameSink: EncodedFrameSink, @unchecked Sendable {
     override func setCursor(x: Int32, y: Int32, visible: Bool) {
         conn?.notify(IPCMethod.agentCursor, ACursor(display: display, x: x, y: y, visible: visible))
     }
+
+    /// 光标形状（RGBA 放在附带数据里，最大 256×256×4 = 256 KB），只在变化时发，不丢
+    override func setCursorShape(width: UInt32, height: UInt32, hotX: UInt32, hotY: UInt32, rgba: Data) {
+        conn?.notify(IPCMethod.agentCursorShape, ACursorShape(display: display, width: width, height: height, hotX: hotX, hotY: hotY), blob: rgba)
+    }
 }
 
 /// 粘贴时才传：代理这边的内容来源，打开、读、关闭都转给后台服务（它手里是内核给的主控端 ClipSource）
@@ -500,8 +505,9 @@ final class AgentPlatform: HostPlatform, @unchecked Sendable {
     func capabilities() -> [String] {
         guard loginWindow else { return mac.capabilities() }
         var c = ["clipboard"]
-        // 登录界面的两种截屏（ScreenCaptureKit / CGDisplayStream）都能切换画面里的光标
-        if screenAllowed { c += ["display", "screenshot", "client_cursor"] }
+        // 登录界面的两种截屏（ScreenCaptureKit / CGDisplayStream）都能切换画面里的光标，也都报光标形状
+        // （CursorShapeReporter 取 NSCursor.currentSystem；登录界面里取不到时那一次不报，主控端没收到形状时用默认箭头）
+        if screenAllowed { c += ["display", "screenshot", "client_cursor", "cursor_shape"] }
         if inputAllowed { c.append("input") }
         if SystemPermissions.accessibilityGranted { c.append("ui_tree") }
         let vd = virtualDisplayMax()
@@ -647,6 +653,8 @@ final class DisplayStreamCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var showCursor = true
     private var reporter: CursorReporter?
+    /// 光标形状：采集期间一直报（与 ScreenCapture 相同）
+    private var shapeReporter: CursorShapeReporter?
     private var stopped = false
     private let cfgQueue = DispatchQueue(label: "galaxy.displaystream.cfg")
     private static let timebase: mach_timebase_info_data_t = {
@@ -688,13 +696,16 @@ final class DisplayStreamCapture: @unchecked Sendable {
             return nil
         }
         let r = CursorReporter(displayId: id, width: w, height: h, sink: sink)
+        let shapes = CursorShapeReporter(displayId: id, sink: sink)
         let changed = lock.locked { () -> Bool in
             stream = s
             source = (id, w, h, fps)
             reporter = r
+            shapeReporter = shapes
             return showCursor != show
         }
         if !show { r.start() }
+        shapes.start()
         if changed { setCursorInVideo(lock.locked { showCursor }) }
         return CaptureStarted(width: UInt32(w), height: UInt32(h), codec: codec)
     }
@@ -747,12 +758,13 @@ final class DisplayStreamCapture: @unchecked Sendable {
     }
 
     func stop() {
-        let (s, r) = lock.locked { () -> (CGDisplayStream?, CursorReporter?) in
+        let (s, r, shapes) = lock.locked { () -> (CGDisplayStream?, CursorReporter?, CursorShapeReporter?) in
             stopped = true
-            defer { stream = nil; reporter = nil }
-            return (stream, reporter)
+            defer { stream = nil; reporter = nil; shapeReporter = nil }
+            return (stream, reporter, shapeReporter)
         }
         r?.stop()
+        shapes?.stop()
         s?.stop()
         encoder?.invalidate()
         encoder = nil

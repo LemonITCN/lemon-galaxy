@@ -75,6 +75,7 @@ enum SelfTest {
         // 自动安装更新：临时目录里的应用副本走一遍核对、换包、助手打开新版本 / 换回旧版本（不碰「应用程序」）
         problems += AppUpdateSelfTest.run(verbose: false)
         problems += checkModifierSync()
+        checkLocalCursorRules()
         checkClipboardCacheCleanup()
         RemoteVideoNSView.snapshotMode = true
         checkAudioConversion()
@@ -892,6 +893,10 @@ enum SelfTest {
             r.measuredKbps = 8_400
         }
         shot("\(prefix)-40-remote-desktop", app, window: window, host: host, settle: 0.2)
+        // 本机光标换成远端形状（docs/protocol.md 8.3.1）
+        if let r = app.activeTab as? RemoteDesktopModel {
+            checkLocalCursor(r, prefix: prefix, window: window, host: host)
+        }
         // 隐私屏开关（对端能力里有 privacy 才显示）
         if let r = app.activeTab as? RemoteDesktopModel {
             if !r.privacySupported { problems.append("模拟的 Windows 设备应支持隐私屏") }
@@ -924,6 +929,12 @@ enum SelfTest {
             if !r.canRecord { problems.append("画面开着时应能录像") }
             r.startRecording()
             wait("开始录像") { r.recording != nil && !r.recordBusy }
+            // 录像中画面里要有光标：本机画光标与形状都关掉，画面区域里本机光标隐藏
+            if let m = r.displayChannel as? MockDisplayChannel {
+                if r.localCursor != .hidden || m.clientCursorOn || m.cursorShapesOn { problems.append("本机光标：录像中应改回画面里画光标") }
+                let center = NSPoint(x: r.videoView.contentRect.midX, y: r.videoView.contentRect.midY)
+                if r.videoView.cursorFor(viewPoint: center) !== RemoteCursorImages.invisible { problems.append("本机光标：录像中画面区域里本机光标应隐藏") }
+            }
             if let rec = r.recording {
                 let mock = (rec.channel as? MockDisplayChannel)?.lastRecording
                 if !rec.withAudio || mock?.withAudio != true { problems.append("正在收听声音时录像应带声音") }
@@ -939,6 +950,10 @@ enum SelfTest {
             shot("\(prefix)-44-remote-recording", app, window: window, host: host, settle: 0.2)
             r.stopRecording()
             if r.recording != nil { problems.append("停止后仍在录像") }
+            if let m = r.displayChannel as? MockDisplayChannel, r.localCursor != .remoteShape || !m.clientCursorOn || !m.cursorShapesOn {
+                problems.append("本机光标：录像结束后应恢复本机画光标与远端形状")
+            }
+            wait("录像结束后重新收到形状") { r.remoteShapeCursor != nil }
             if app.toast?.action == nil || app.toast?.isError == true { problems.append("停止录像后应提示保存位置并能在访达中显示：\(app.toast?.text ?? "无提示")") }
             shot("\(prefix)-45-remote-recording-saved", app, window: window, host: host, settle: 0.2)
             app.toast = nil

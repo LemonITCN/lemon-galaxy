@@ -75,6 +75,8 @@ final class RemoteSession: ObservableObject, Identifiable {
     private var channel: DisplayChannel?
     private var sinkAdapter: VideoSinkAdapter?
     private let decoder = VideoDecoder()
+    /// 远端光标形状按 id 缓存（换屏、重连后同样的形状不再换算）；内核回调线程上换算
+    private let shapeCache = CursorShapeCache()
     private var frames = 0
     private var statsTimer: Timer?
     private var foreground = true
@@ -183,14 +185,22 @@ final class RemoteSession: ObservableObject, Identifiable {
     }
     var viewOnly: Bool { !(peer?.info.permissions.control ?? true) }
 
-    /// 对端能力里有 "client_cursor"：鼠标模式下被控端画面里不画光标，由本机画（跟手）
-    var supportsClientCursor: Bool { peer?.info.capabilities.contains("client_cursor") ?? false }
+    private var capabilities: [String] { peer?.info.capabilities ?? [] }
 
-    /// 鼠标模式本机画光标、被控端画面里不画；触控模式画回画面里。
-    /// 每路画面各自记着（默认画），打开画面后要再发一次。只对支持的被控端发（老版本收到不认识的消息会关流）
+    /// 对端能力里有 "client_cursor"：鼠标模式下被控端画面里不画光标，由本机画（跟手）
+    var supportsClientCursor: Bool { RemoteCursorSync.supportsClientCursor(capabilities) }
+
+    /// 对端还能报光标形状（"cursor_shape"，要求同时有 "client_cursor"）：鼠标模式下本机按远端的形状画指针（docs/protocol.md 8.3.1）
+    var supportsCursorShapes: Bool { RemoteCursorSync.supportsShapes(capabilities) }
+
+    /// 鼠标模式本机画光标、被控端画面里不画，能报形状的同时要形状；触控模式两个都关，光标画回画面里。
+    /// 每路画面各自记着（默认画在画面里、不报形状），打开画面后要再发一次（换屏、重连、改画质重开画面都走 openChannel）。
+    /// 只对支持的被控端发（老版本收到不认识的消息会关流）。每次开关都先清掉手上的形状（关着期间远端可能换过，不画过时的），
+    /// 收到新形状前画内置箭头
     private func applyClientCursor() {
         guard supportsClientCursor, let channel else { return }
-        channel.setClientCursor(on: mouseMode)
+        canvas.cursorShape = nil
+        RemoteCursorSync.apply(channel, capabilities: capabilities, mouseMode: mouseMode)
     }
 
     /// 对端能力里有 "audio"（对方给了听声音的权限且系统能采集）才显示声音开关
@@ -469,9 +479,12 @@ final class RemoteSession: ObservableObject, Identifiable {
         displayId = id
         if status != .reconnecting { status = .connecting }
         if let d = display { canvas.setRemoteSize(Int(d.width), Int(d.height)) }
+        canvas.displayScale = display?.scale ?? 1
         // 换了屏幕：光标先放屏幕中心
         if switched { canvas.resetPointer() }
         canvas.clientCursor = supportsClientCursor
+        // 新的一路画面要形状时会先报一次当前形状，之前的不再用（可能是另一块屏、另一种缩放）
+        canvas.cursorShape = nil
         let adapter = VideoSinkAdapter()
         let decoder = self.decoder
         adapter.onConfigure = { [weak self] codec, w, h in
@@ -496,6 +509,16 @@ final class RemoteSession: ObservableObject, Identifiable {
                 let v = self.canvas.viewport
                 let (rx, ry) = LocalPointer.videoToRemote(x, y, video: self.videoSize, remoteW: v.remoteW, remoteH: v.remoteH)
                 self.canvas.remoteCursor(rx, ry, visible: visible)
+            }
+        }
+        // 远端光标形状（内核回调线程）：在这个线程上换算（按 id 缓存），再回主线程交给画面。不合法的丢掉，接着用之前的；
+        // 只算当前这一路画面，已切到触控模式时迟到的形状不要（触控模式光标画在画面里）
+        let shapeCache = self.shapeCache
+        adapter.onShape = { [weak self, weak adapter] info in
+            guard let shape = shapeCache.get(info) else { return }
+            DispatchQueue.main.async {
+                guard let self, let adapter, self.sinkAdapter === adapter, self.mouseMode, self.supportsCursorShapes else { return }
+                self.canvas.cursorShape = shape
             }
         }
         adapter.onClose = { [weak self, weak adapter] reason in
@@ -542,7 +565,10 @@ final class RemoteSession: ObservableObject, Identifiable {
     private func applyDisplays(_ list: [DisplayInfo]) {
         displays = list
         myVirtual.keepOnly(listed: list.map(\.id))
-        if let d = display { canvas.setRemoteSize(Int(d.width), Int(d.height)) }
+        if let d = display {
+            canvas.setRemoteSize(Int(d.width), Int(d.height))
+            canvas.displayScale = d.scale
+        }
     }
 
     // MARK: 虚拟屏
