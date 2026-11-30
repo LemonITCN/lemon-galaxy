@@ -41,7 +41,7 @@ pub async fn check(api: &Api, component: &str, platform: &str, arch: &str, curre
         return Err(ClientError::Protocol("更新包不在签名的清单里，已拒绝".into()));
     }
     let url = format!("{}{QUERY_MARK}component={}&platform={}&arch={}&current={}", r.url, enc(component), enc(platform), enc(arch), enc(current));
-    Ok(Some(UpdateInfo { version: r.version, file_name: r.file_name, size: r.size, sha256: r.sha256.to_ascii_lowercase(), url, notes: r.notes }))
+    Ok(Some(UpdateInfo { version: r.version, file_name: r.file_name, size: r.size, sha256: r.sha256.to_ascii_lowercase(), url, notes: galaxy_proto::update::app_release_notes(&r.notes) }))
 }
 
 /// 地址里记着的查询条件：(component, platform, arch, current)

@@ -171,6 +171,105 @@ pub fn parse_sums(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// 发布说明（GitHub 发布页的 Markdown）整理成应用里「更新说明」显示的纯文字：
+/// 只取「更新内容」那一节（发布页前面是下载表格、快速开始、代码签名，对应用内升级没用），列表项换成「• 」，
+/// 去掉标题井号、链接（留文字）、粗体与代码标记、表格行，合并多余空行。没有「更新内容」这一节、又像发布页原文
+/// （有表格或「下载」标题）的返回空串，界面显示「暂无更新说明」。已经整理过的文字再整理一遍不变（服务器、客户端各整理一次）。
+pub fn app_release_notes(md: &str) -> String {
+    let lines: Vec<&str> = md.lines().collect();
+    let heading = |l: &str| -> Option<(usize, String)> {
+        let t = l.trim_start();
+        let n = t.chars().take_while(|c| *c == '#').count();
+        (n > 0 && n <= 6 && t[n..].starts_with(' ')).then(|| (n, t[n..].trim().to_string()))
+    };
+    let is_changes = |title: &str| {
+        let t = title.to_ascii_lowercase();
+        title.contains("更新内容") || title.contains("更新说明") || t.contains("what's changed") || t == "changes" || t == "changelog"
+    };
+    let body: Vec<&str> = match lines.iter().position(|l| heading(l).map(|(_, t)| is_changes(&t)).unwrap_or(false)) {
+        Some(i) => {
+            let level = heading(lines[i]).map(|(n, _)| n).unwrap_or(2);
+            let end = lines[i + 1..].iter().position(|l| heading(l).map(|(n, _)| n <= level).unwrap_or(false)).map(|e| i + 1 + e).unwrap_or(lines.len());
+            lines[i + 1..end].to_vec()
+        }
+        None => {
+            let raw_release_page = lines.iter().any(|l| l.trim_start().starts_with('|')) || lines.iter().any(|l| heading(l).map(|(_, t)| t.contains("下载") || t.eq_ignore_ascii_case("downloads")).unwrap_or(false));
+            if raw_release_page {
+                return String::new();
+            }
+            lines
+        }
+    };
+    let mut out: Vec<String> = Vec::new();
+    for l in body {
+        let t = l.trim_end();
+        if t.trim_start().starts_with('|') {
+            continue;
+        }
+        let indent = t.len() - t.trim_start().len();
+        let mut s = t.trim_start().to_string();
+        if let Some((_, title)) = heading(&s) {
+            s = title;
+        } else if let Some(rest) = s.strip_prefix("- ").or_else(|| s.strip_prefix("* ")).or_else(|| s.strip_prefix("+ ")) {
+            s = format!("{}• {}", "  ".repeat(indent / 2), rest.trim_start());
+        }
+        out.push(strip_inline_markdown(&s));
+    }
+    // 合并空行、去掉首尾空行
+    let mut text = String::new();
+    let mut blank = false;
+    for l in out {
+        if l.trim().is_empty() {
+            blank = !text.is_empty();
+            continue;
+        }
+        if blank {
+            text.push('\n');
+            blank = false;
+        }
+        text.push_str(&l);
+        text.push('\n');
+    }
+    text.trim_end().to_string()
+}
+
+/// 行内 Markdown：链接留文字，去掉粗体 / 斜体 / 代码标记
+fn strip_inline_markdown(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        // [文字](链接) → 文字；![图](链接) 整个去掉
+        if c == '[' || (c == '!' && chars.get(i + 1) == Some(&'[')) {
+            let img = c == '!';
+            let start = if img { i + 2 } else { i + 1 };
+            if let Some(close) = chars[start..].iter().position(|x| *x == ']').map(|p| start + p) {
+                if chars.get(close + 1) == Some(&'(') {
+                    if let Some(end) = chars[close + 2..].iter().position(|x| *x == ')').map(|p| close + 2 + p) {
+                        if !img {
+                            out.extend(&chars[start..close]);
+                        }
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        if c == '`' {
+            i += 1;
+            continue;
+        }
+        if (c == '*' || c == '_') && chars.get(i + 1) == Some(&c) {
+            i += 2;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +340,21 @@ mod tests {
     fn sums() {
         let t = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  a.bin\nbad line\n";
         assert_eq!(parse_sums(t), vec![("a.bin".to_string(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string())]);
+    }
+    #[test]
+    fn release_notes_for_app() {
+        let page = "## 下载\n\n| 用途 | 系统 | 文件 |\n|---|---|---|\n| Mac | macOS | [a.dmg](https://x/a.dmg) |\n\n### 快速开始\n\n1. 装服务\n\n## 代码签名\n\n说明\n\n## 更新内容\n\n- 远程桌面光标：**本机**光标按远端形状显示\n- 中转按丢包选路（见 [协议](https://x/p.md)）`relay`\n";
+        let t = app_release_notes(page);
+        assert_eq!(t, "• 远程桌面光标：本机光标按远端形状显示\n• 中转按丢包选路（见 协议）relay");
+        // 整理过的再整理一遍不变
+        assert_eq!(app_release_notes(&t), t);
+        let multi = "版本 0.1.0.88\n• 甲\n\n版本 0.1.0.85\n• 乙";
+        assert_eq!(app_release_notes(multi), multi);
+        // 只有下载表格的发布页：没有可显示的说明
+        assert_eq!(app_release_notes("## 下载\n\n| a | b |\n|---|---|\n| x | y |\n"), "");
+        // 「更新内容」后面还有同级标题时只取这一节；嵌套列表缩进保留
+        let t = app_release_notes("## 更新内容\n\n- 甲\n  - 甲一\n\n## 其他\n\n- 丙\n");
+        assert_eq!(t, "• 甲\n  • 甲一");
+        assert_eq!(app_release_notes(""), "");
     }
 }

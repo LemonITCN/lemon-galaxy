@@ -224,7 +224,9 @@ pub async fn latest(State(st): State<St>, _u: crate::auth::User, Query(q): Query
             Ok(v)
         })
         .await?;
-    let best = rows.into_iter().filter(|p| p.arch == "universal" || q.arch.is_empty() || p.arch == q.arch).reduce(|a, b| if version_newer(&b.version, &a.version) { b } else { a });
+    let rows: Vec<Pkg> = rows.into_iter().filter(|p| p.arch == "universal" || q.arch.is_empty() || p.arch == q.arch).collect();
+    let mut versions: Vec<String> = rows.iter().map(|p| p.version.clone()).collect();
+    let best = rows.into_iter().reduce(|a, b| if version_newer(&b.version, &a.version) { b } else { a });
     let none = UpdateLatestResp { available: false, version: String::new(), url: String::new(), file_name: String::new(), size: 0, sha256: String::new(), sums: String::new(), signature: String::new(), notes: String::new() };
     let Some(p) = best else { return Ok(Json(none)) };
     if !q.current.is_empty() && !version_newer(&p.version, &q.current) {
@@ -233,7 +235,22 @@ pub async fn latest(State(st): State<St>, _u: crate::auth::User, Query(q): Query
     let dir = updates_dir(&st).join(&p.version);
     let sums = tokio::fs::read_to_string(dir.join(SUMS_FILE)).await.unwrap_or_default();
     let signature = tokio::fs::read_to_string(dir.join(SUMS_SIG_FILE)).await.unwrap_or_default().trim().to_string();
-    let notes = tokio::fs::read_to_string(dir.join("notes.md")).await.unwrap_or_default();
+    // 更新说明：当前版本之后服务器上留着的每一版（新的在前），整理成应用里显示的文字（只留「更新内容」，见 app_release_notes）
+    versions.sort_by(|a, b| if version_newer(a, b) { std::cmp::Ordering::Less } else if version_newer(b, a) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Equal });
+    versions.dedup();
+    versions.retain(|v| !version_newer(v, &p.version) && (q.current.is_empty() || version_newer(v, &q.current)));
+    let mut parts: Vec<(String, String)> = Vec::new();
+    for v in versions {
+        let raw = tokio::fs::read_to_string(updates_dir(&st).join(&v).join("notes.md")).await.unwrap_or_default();
+        let n = galaxy_proto::update::app_release_notes(&raw);
+        if !n.is_empty() {
+            parts.push((v, n));
+        }
+    }
+    let mut notes = if parts.len() == 1 { parts.remove(0).1 } else { parts.iter().map(|(v, n)| format!("版本 {v}\n{n}")).collect::<Vec<_>>().join("\n\n") };
+    if notes.chars().count() > 8000 {
+        notes = notes.chars().take(8000).collect::<String>() + "\n…";
+    }
     Ok(Json(UpdateLatestResp {
         available: true,
         version: p.version,

@@ -1004,10 +1004,12 @@ jobs:
             echo
             echo "## 更新内容"
             echo
+            # 应用内「更新说明」只显示这一节（galaxy-proto app_release_notes）：去掉纯内部的提交（测试、调研文档、CI）
+            INTERNAL='^- (端到端测试|调研文档|文档|测试|CI)[：:]'
             if [ -n "$PREV" ]; then
-              git log --no-merges --format='- %s' "$PREV..$GITHUB_SHA" | head -50
+              git log --no-merges --format='- %s' "$PREV..$GITHUB_SHA" | grep -v -E "$INTERNAL" | head -50 || true
             else
-              git log --no-merges --format='- %s' "$GITHUB_SHA" | head -50
+              git log --no-merges --format='- %s' "$GITHUB_SHA" | grep -v -E "$INTERNAL" | head -50 || true
             fi
           } > notes.md
           FILES=(out/*)

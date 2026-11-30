@@ -290,6 +290,8 @@ kind：`folder`、`device_meta`、`ssh_host`、`rdp_host`、`credential`、`snip
 ### 6. 自动更新
 
 - `GET /api/v1/updates/latest?component=&platform=&arch=&current=` → `{ "available": true, "version": "...", "url": "/api/v1/updates/files/{id}", "size": 0, "sha256": "...", "signature": "b64" }`
+  另有 `notes`：应用里「更新说明」显示的纯文字——取发布页的「更新内容」一节（下载表格、快速开始等不要），列表项换成「• 」、去掉链接与格式标记；
+  `current` 之后服务器上留着的每一版都带上（新的在前，多版时每段前加「版本 x」）。没有可显示的说明时为空串。整理规则在 galaxy-proto `app_release_notes`，客户端拿到后再整理一遍（兼容老服务器）。
   组件：`control`、`worker`（被控服务单文件）、`worker-desktop`（被控端桌面端：Windows 压缩包平台 `windows` / `windows7` / `windowsxp`，Linux 安装包平台 `linux-deb` / `linux-rpm`，见 [auto-update.md](auto-update.md)）、`mobile`、`server`。
 - `GET /api/v1/updates/files/{id}` → 文件
 
