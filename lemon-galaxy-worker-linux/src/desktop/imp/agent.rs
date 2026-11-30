@@ -2,7 +2,7 @@
 //! 从标准输入读服务的请求，把编码好的画面和应答写到标准输出；服务关掉管道时退出。
 //! 日志写标准错误，服务转进自己的日志。
 
-use super::backend::{draw_cursor, Backend, Controller, CursorImage, CursorPos, Frame, Monitor};
+use super::backend::{cursor_shape, draw_cursor, Backend, Controller, CursorImage, CursorPos, Frame, Monitor};
 use super::encode::{jpeg, Request, VideoEncoder};
 use super::ipc::{read_msg, write_msg, FromAgent, ToAgent};
 use galaxy_host::pacing::Pacer;
@@ -130,6 +130,7 @@ pub fn main() -> i32 {
         }
     };
     let _ = out_tx.send(FromAgent::Hello { backend: backend.name().into(), detail: format!("DISPLAY={} WAYLAND_DISPLAY={} 桌面={}", std::env::var("DISPLAY").unwrap_or_default(), std::env::var("WAYLAND_DISPLAY").unwrap_or_default(), std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()) });
+    let _ = out_tx.send(FromAgent::Caps { client_cursor: backend.client_cursor(), cursor_shape: backend.cursor_shapes() });
 
     // 复制粘贴文件（粘贴时才传）：虚拟目录 / 兜底下载、经管道向服务读内容
     let clip = super::clipoffer::Agent::new(out_tx.clone());
@@ -363,6 +364,26 @@ fn shot_once(backend: &dyn Backend, display: u32, max_w: u32, max_h: u32) -> Opt
     Some(ImageData { mime: "image/jpeg".into(), data, width, height })
 }
 
+/// 光标形状上报（docs/protocol.md 8.3.1）：后端给了新图像就换成协议格式，和上次报的不同才报。
+/// 不管画面里画不画光标都报（内核记住最近的形状，主控端打开本机光标时先补发一份）。
+struct ShapeReporter {
+    display: u32,
+    last: Option<u64>,
+}
+
+impl ShapeReporter {
+    fn update(&mut self, img: &CursorImage, out: &SyncSender<FromAgent>) {
+        let Some(image) = cursor_shape(img) else { return };
+        let id = image.id();
+        if self.last == Some(id) {
+            return;
+        }
+        self.last = Some(id);
+        // 形状丢了要等下次换光标才补上，所以不用 try_send
+        let _ = out.send(FromAgent::CursorShape { display: self.display, image });
+    }
+}
+
 fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: SyncSender<FromAgent>, backend: Arc<dyn Backend>) {
     let Some(mon) = find_monitor(&*backend, display) else {
         let _ = out.send(FromAgent::Started { id, result: Err("找不到这块屏幕".into()) });
@@ -387,6 +408,7 @@ fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: Sy
     // 编码节奏（画面停下后补编、保活）与交给编码器的码率（按实际帧率放大），见 galaxy_host::pacing
     let mut pacer = Pacer::new(fps, ctl.bitrate.load(Ordering::Relaxed));
     let mut cursor_img: Option<CursorImage> = None;
+    let mut shapes = ShapeReporter { display, last: None };
     let mut last_cursor: Option<CursorPos> = None;
     let mut last_report: Option<CursorPos> = None;
     let mut last_in_video = true;
@@ -438,6 +460,7 @@ fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: Sy
                 if !cap.cursor_embedded() {
                     if let Some((p, img)) = cap.cursor() {
                         if let Some(i) = img {
+                            shapes.update(&i, &out);
                             cursor_img = Some(i);
                         }
                         if let Some(i) = cursor_img.as_ref() {
@@ -501,8 +524,10 @@ fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: Sy
         }
         let need_key = ctl.keyframe.swap(false, Ordering::Relaxed);
         let embedded = cap.cursor_embedded();
+        // 画面里不画光标时（主控端本机画）：位置变了报位置、形状变了报形状，画面照常只在内容变化时编码
         let cursor = cap.cursor().map(|(p, img)| {
             if let Some(i) = img {
+                shapes.update(&i, &out);
                 cursor_img = Some(i);
             }
             p
@@ -616,6 +641,8 @@ pub fn selftest(secs: u64) -> i32 {
     if let Some((p, img)) = cap.cursor() {
         println!("光标：({}, {}) {}，图像 {}", p.x, p.y, if p.visible { "可见" } else { "不在这块屏" }, img.map(|i| format!("{}x{}", i.width, i.height)).unwrap_or_else(|| "无".into()));
     }
+    let yes = |b: bool| if b { "能" } else { "不能" };
+    println!("本机画光标（画面里不画、报位置）：{}；光标形状上报：{}", yes(backend.client_cursor()), yes(backend.cursor_shapes()));
     let mut reqs = vec![("自动".to_string(), Request::from_env())];
     reqs.extend(super::encode::hardware_requests());
     reqs.push(("软件".into(), Request::software()));

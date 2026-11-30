@@ -3,7 +3,8 @@
 //! - org.gnome.Mutter.RemoteDesktop.CreateSession → 远程桌面会话（键鼠、剪贴板）；
 //! - org.gnome.Mutter.ScreenCast.CreateSession（带 remote-desktop-session-id）→ 绑定的录屏会话，每块屏 RecordMonitor 一路流；
 //! - 会话 Start 后每路流发 PipeWireStreamAdded(节点号)，画面经 PipeWire 收（pipewire.rs）；
-//! - 光标用元数据模式（cursor-mode=2）：位置每帧都有，画不画进画面由我们决定。
+//! - 光标用元数据模式（cursor-mode=2）：位置每帧都有，画不画进画面由我们决定；主控端本机画光标时不画，
+//!   把位置与元数据里的光标图像（换光标时才带）报上去（docs/protocol.md 8.3.1）。
 //! - 键鼠坐标是流里的像素（Mutter 自己按缩放换算）。
 //! - 输入文字：经 IBus 输入法引擎提交（ibus.rs），没有 IBus 时按 keysym（布局里没有的字符会被 Mutter 丢掉）。
 //!
@@ -361,6 +362,11 @@ impl Backend for MutterBackend {
 
     fn controller(&self) -> Result<Box<dyn Controller>, String> {
         Ok(Box::new(MutterController { session: self.session.clone(), wheel: WheelAcc::default(), touch_down: false, last_pos: None }))
+    }
+
+    /// 元数据光标：画面里本来就没有光标，位置与图像单独给
+    fn cursor_shapes(&self) -> bool {
+        true
     }
 }
 

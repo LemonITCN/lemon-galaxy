@@ -2,7 +2,8 @@
 //!
 //! - 截屏：MIT-SHM（优先 memfd 传给服务器，其次 SysV 共享内存，都不行时普通 GetImage），按 RandR 显示器切块；
 //!   Damage 扩展说有变化才截，另外每秒兜底截一次比较（合成器绘制偶尔不报 Damage）。
-//! - 光标：XFixes 取图像（换光标时才取），位置用 QueryPointer。
+//! - 光标：XFixes 取图像（换光标时才取），位置用 QueryPointer。截屏本来就不带光标（X 服务器截屏时把软件光标也去掉），
+//!   要画进画面时我们自己画；主控端本机画光标时不画、只报位置，形状变了把 XFixes 的图像报上去（docs/protocol.md 8.3.1）。
 //! - 键鼠：XTEST。剪贴板：clipboard.rs。
 
 mod capture;
@@ -23,6 +24,15 @@ pub fn connect() -> Result<(RustConnection, usize), String> {
 
 pub struct X11Backend {
     is_virtual: bool,
+    /// 有 XFixes：拿得到光标图像（没有时画面里没有光标，只能报位置）
+    xfixes: bool,
+}
+
+/// 有没有可用的 XFixes（取光标图像、换光标通知）
+pub fn has_xfixes(conn: &RustConnection) -> bool {
+    use x11rb::connection::RequestConnection;
+    use x11rb::protocol::xfixes::{self, ConnectionExt as _};
+    conn.extension_information(xfixes::X11_EXTENSION_NAME).ok().flatten().is_some() && conn.xfixes_query_version(4, 0).ok().and_then(|c| c.reply().ok()).is_some()
 }
 
 impl X11Backend {
@@ -34,7 +44,7 @@ impl X11Backend {
         if !depth_ok {
             return Err(format!("X 服务器色深 {} 不是 32 位像素，暂不支持", s.root_depth));
         }
-        Ok(Self { is_virtual })
+        Ok(Self { is_virtual, xfixes: has_xfixes(&conn) })
     }
 }
 
@@ -88,5 +98,10 @@ impl Backend for X11Backend {
 
     fn controller(&self) -> Result<Box<dyn Controller>, String> {
         input::X11Controller::new().map(|c| Box::new(c) as _)
+    }
+
+    /// 截屏不带光标，位置用 QueryPointer：总能本机画光标；形状要 XFixes
+    fn cursor_shapes(&self) -> bool {
+        self.xfixes
     }
 }

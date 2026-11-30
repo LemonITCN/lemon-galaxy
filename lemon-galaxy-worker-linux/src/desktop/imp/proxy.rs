@@ -53,6 +53,18 @@ struct Inner {
     last_displays: Mutex<Vec<DisplayInfo>>,
     /// 主控端复制的文件清单的来源（粘贴时代理经管道来读，docs/protocol.md 8.4.1）
     clip_offers: super::clipoffer::Offers,
+    /// 画面代理报的光标能力：(会话号, 本机画光标, 光标形状)。门户后端要看桌面支不支持元数据光标，代理起来查过才知道
+    cursor_caps: Mutex<Option<(String, bool, bool)>>,
+}
+
+/// 能力 client_cursor（画面里能不画光标、报位置）与 cursor_shape（能报光标形状）。
+/// 代理报过这个会话的就用它报的；还没报过时按后端：X11（截屏不带光标，XFixes 取图像）与 GNOME（Mutter 元数据光标）都能，
+/// 门户后端不一定（桌面不支持元数据光标时光标嵌在画面里去不掉），先当不能。没有会话时开的虚拟桌面是 X11 或 GNOME。
+fn cursor_caps(backend: Option<&str>, reported: Option<(bool, bool)>) -> (bool, bool) {
+    reported.unwrap_or(match backend {
+        Some("portal") => (false, false),
+        _ => (true, true),
+    })
 }
 
 /// logind 会话是否锁屏；不是 logind 会话或查不到时 None
@@ -132,6 +144,7 @@ impl LinuxPlatform {
                 unlocked_by_us: Mutex::new(None),
                 last_displays: Mutex::new(vec![]),
                 clip_offers: Default::default(),
+                cursor_caps: Mutex::new(None),
             }),
         });
         let w = Arc::downgrade(&me.inner);
@@ -194,7 +207,7 @@ pub fn session_command(s: &GuiSession, arg: &str) -> Result<(Command, &'static s
         env.push(("LG_VIRTUAL".into(), "1".into()));
     }
     // 排障用的环境变量传下去
-    for k in ["LEMON_GALAXY_VIDEO_ENCODER", "LEMON_GALAXY_VAAPI_DEVICE", "LEMON_GALAXY_CUDA_DEVICE", "LEMON_GALAXY_NVENC_PRESET", "LEMON_GALAXY_X11_DAMAGE", "LEMON_GALAXY_X11_SHM", "LEMON_GALAXY_LANG", "RUST_LOG"] {
+    for k in ["LEMON_GALAXY_VIDEO_ENCODER", "LEMON_GALAXY_VAAPI_DEVICE", "LEMON_GALAXY_CUDA_DEVICE", "LEMON_GALAXY_NVENC_PRESET", "LEMON_GALAXY_X11_DAMAGE", "LEMON_GALAXY_X11_SHM", "LEMON_GALAXY_PORTAL_CURSOR", "LEMON_GALAXY_LANG", "RUST_LOG"] {
         if let Ok(v) = std::env::var(k) {
             env.push((k.into(), v));
         }
@@ -274,6 +287,10 @@ fn spawn_agent(inner: &Arc<Inner>, s: &GuiSession) -> Result<Agent, String> {
                 let why = if reason.contains("inhibited") && session_locked(&session_id) == Some(true) { LOCKED_HINT.to_string() } else { reason.clone() };
                 *inner.failed.lock() = Some((session_id.clone(), Instant::now(), why));
             }
+            if let FromAgent::Caps { client_cursor, cursor_shape } = &m {
+                tracing::info!("画面代理：本机画光标 {}，光标形状 {}", if *client_cursor { "能" } else { "不能" }, if *cursor_shape { "能" } else { "不能" });
+                *inner.cursor_caps.lock() = Some((session_id.clone(), *client_cursor, *cursor_shape));
+            }
             route(&inner, m);
         }
         if let Some(inner) = weak.upgrade() {
@@ -312,6 +329,11 @@ fn route(inner: &Inner, m: FromAgent) {
         FromAgent::Cursor { display, x, y, visible } => {
             if let Some(s) = sink_for(display) {
                 s.cursor(x, y, visible);
+            }
+        }
+        FromAgent::CursorShape { display, image } => {
+            if let Some(s) = sink_for(display) {
+                s.cursor_shape(image);
             }
         }
         FromAgent::Audio { pcm, rate, channels } => {
@@ -558,7 +580,16 @@ impl HostPlatform for LinuxPlatform {
             return vec![];
         }
         // 画面代理空闲时每秒至少编一帧（agent.rs），主控端据此判断画面卡死
-        let mut c: Vec<String> = ["display", "screenshot", "input", "clipboard", "client_cursor", galaxy_proto::peer::CAP_VIDEO_KEEPALIVE].map(String::from).to_vec();
+        let mut c: Vec<String> = ["display", "screenshot", "input", "clipboard", galaxy_proto::peer::CAP_VIDEO_KEEPALIVE].map(String::from).to_vec();
+        // 本机画光标、光标形状（docs/protocol.md 8.3.1）：按现在用的后端算
+        let reported = self.inner.cursor_caps.lock().clone().filter(|(id, _, _)| target.as_ref().is_some_and(|s| &s.id == id)).map(|(_, a, b)| (a, b));
+        let (client_cursor, shape) = cursor_caps(target.as_ref().map(backend_of), reported);
+        if client_cursor {
+            c.push("client_cursor".into());
+        }
+        if client_cursor && shape {
+            c.push(galaxy_proto::peer::CAP_CURSOR_SHAPE.into());
+        }
         if super::audio::library_present() {
             c.push("audio".into());
         }
@@ -636,5 +667,22 @@ impl HostPlatform for LinuxPlatform {
                 *self.inner.failed.lock() = Some((current.map(|s| s.id).unwrap_or_default(), Instant::now(), e));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cursor_caps;
+
+    #[test]
+    fn cursor_caps_by_backend() {
+        // 代理还没报：X11、GNOME（以及没有会话时的虚拟桌面）都能；门户后端先当不能
+        assert_eq!(cursor_caps(Some("x11"), None), (true, true));
+        assert_eq!(cursor_caps(Some("mutter"), None), (true, true));
+        assert_eq!(cursor_caps(None, None), (true, true));
+        assert_eq!(cursor_caps(Some("portal"), None), (false, false));
+        // 代理报过的为准：门户桌面支持元数据光标；X11 没有 XFixes 时能本机画光标但没有形状
+        assert_eq!(cursor_caps(Some("portal"), Some((true, true))), (true, true));
+        assert_eq!(cursor_caps(Some("x11"), Some((true, false))), (true, false));
     }
 }

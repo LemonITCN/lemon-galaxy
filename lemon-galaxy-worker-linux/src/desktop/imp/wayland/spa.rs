@@ -47,6 +47,9 @@ pub const DATA_MEM_FD: u32 = 2;
 
 pub const META_CURSOR: u32 = 5;
 
+/// spa_chunk.flags：数据不完整（Mutter 只更新光标的缓冲会标这个）
+pub const CHUNK_FLAG_CORRUPTED: i32 = 1;
+
 pub const CHOICE_RANGE: u32 = 1;
 pub const CHOICE_ENUM: u32 = 3;
 

@@ -51,9 +51,11 @@ systemd: lemon-galaxy-worker run（root）
 
 | 会话 | 截屏 | 键鼠 | 剪贴板 | 光标 |
 |---|---|---|---|---|
-| X11（含登录界面、虚拟桌面） | MIT-SHM 截根窗口（每块屏按 RandR 显示器切），Damage 扩展判断有没有变化，没有变化不出帧 | XTEST | X11 选择区（CLIPBOARD：文本、PNG 图片、文件列表 text/uri-list） | XFixes：取光标图像自己画进画面，或只报位置 |
-| GNOME Wayland | Mutter 的 `org.gnome.Mutter.ScreenCast`（每块屏 `RecordMonitor`）+ PipeWire 收帧（只要共享内存缓冲，不要 dmabuf） | `org.gnome.Mutter.RemoteDesktop` | RemoteDesktop 的 SelectionRead / SelectionWrite（文本） | 光标模式「嵌入画面」或「元数据」 |
-| 其他 Wayland（KDE 等） | xdg-desktop-portal `ScreenCast` + `RemoteDesktop`，`persist_mode=2` 记住授权；第一次必须有人在被控机上点「允许」，恢复令牌存在该用户的 `~/.config/lemon-galaxy/portal-restore-token` | 门户 `NotifyPointer*` / `NotifyKeyboardKeycode` | 暂不支持 | 嵌在画面里 |
+| X11（含登录界面、虚拟桌面） | MIT-SHM 截根窗口（每块屏按 RandR 显示器切），Damage 扩展判断有没有变化，没有变化不出帧 | XTEST | X11 选择区（CLIPBOARD：文本、PNG 图片、文件列表 text/uri-list） | XFixes：取光标图像自己画进画面（截屏本来不带光标）；主控端本机画光标时不画，只报位置与形状（换光标时报 XFixes 图像） |
+| GNOME Wayland | Mutter 的 `org.gnome.Mutter.ScreenCast`（每块屏 `RecordMonitor`）+ PipeWire 收帧（只要共享内存缓冲，不要 dmabuf） | `org.gnome.Mutter.RemoteDesktop` | RemoteDesktop 的 SelectionRead / SelectionWrite（文本） | 光标模式「元数据」：画面里不带光标，位置与图像在 PipeWire 元数据里，我们自己画；主控端本机画光标时不画，报位置与形状 |
+| 其他 Wayland（KDE 等） | xdg-desktop-portal `ScreenCast` + `RemoteDesktop`，`persist_mode=2` 记住授权；第一次必须有人在被控机上点「允许」，恢复令牌存在该用户的 `~/.config/lemon-galaxy/portal-restore-token` | 门户 `NotifyPointer*` / `NotifyKeyboardKeycode` | 暂不支持 | 门户的 `AvailableCursorModes` 有「元数据」（KDE 有）时同 GNOME；没有时嵌在画面里去不掉，不报 `client_cursor` / `cursor_shape`（`LEMON_GALAXY_PORTAL_CURSOR=embedded` 强制嵌入） |
+
+本机画光标与光标形状（能力 `client_cursor` / `cursor_shape`，protocol.md 8.3.1）按当前后端报：画面代理起来后告诉服务自己能不能，还没起来时 X11、GNOME 当能、门户后端当不能。
 
 Mutter 的这两个接口在用户自己的会话总线上，不弹授权，无人值守可用（gnome-remote-desktop 也用它们）。
 

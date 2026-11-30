@@ -60,6 +60,11 @@ pub enum FromAgent {
     ClipRead { handle: u64, len: u32 },
     /// 不读了（服务丢掉读取器，主控端那条流随之停下）
     ClipClose { handle: u64 },
+    /// 后端启动成功后紧跟 Hello 发：能不能本机画光标（画面里不画、报位置）、能不能报光标形状。
+    /// 服务据此报能力 client_cursor / cursor_shape（docs/protocol.md 8.3.1）
+    Caps { client_cursor: bool, cursor_shape: bool },
+    /// 光标形状：开始采集后发一次，之后变了才发
+    CursorShape { display: u32, image: galaxy_proto::peer::CursorImage },
 }
 
 impl FromAgent {

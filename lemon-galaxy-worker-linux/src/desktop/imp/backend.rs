@@ -72,6 +72,52 @@ pub struct CursorPos {
     pub visible: bool,
 }
 
+/// 换成协议里的光标形状（docs/protocol.md 8.3.1，主控端用本机光标按它换图）：预乘 ARGB → 不预乘 RGBA；
+/// 长边超过 256 的等比缩小（区域平均，在预乘空间里平均才不会在透明边上发黑），热点跟着缩并夹在图内。没有图像时 None。
+pub fn cursor_shape(img: &CursorImage) -> Option<galaxy_proto::peer::CursorImage> {
+    let (w, h) = (img.width as usize, img.height as usize);
+    if w == 0 || h == 0 || img.argb.len() < w * h {
+        return None;
+    }
+    let max = galaxy_proto::peer::CursorImage::MAX_SIDE as usize;
+    let (nw, nh) = if w.max(h) <= max {
+        (w, h)
+    } else if w >= h {
+        (max, ((h * max + w / 2) / w).max(1))
+    } else {
+        (((w * max + h / 2) / h).max(1), max)
+    };
+    // 目标第 d 个像素对应源图的 [起, 止)，至少一个像素
+    let span = |d: usize, from: usize, to: usize| {
+        let s0 = d * from / to;
+        (s0, ((d + 1) * from / to).clamp(s0 + 1, from))
+    };
+    // 全透明的像素颜色无意义，给 0
+    let unpremul = |c: u32, a: u32| (c * 255 + a / 2).checked_div(a).map_or(0, |v| v.min(255) as u8);
+    let mut rgba = Vec::with_capacity(nw * nh * 4);
+    for dy in 0..nh {
+        let (y0, y1) = span(dy, h, nh);
+        for dx in 0..nw {
+            let (x0, x1) = span(dx, w, nw);
+            let (mut a, mut r, mut g, mut b) = (0u32, 0u32, 0u32, 0u32);
+            for y in y0..y1 {
+                for &p in &img.argb[y * w + x0..y * w + x1] {
+                    a += p >> 24;
+                    r += (p >> 16) & 0xff;
+                    g += (p >> 8) & 0xff;
+                    b += p & 0xff;
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as u32;
+            let avg = |v: u32| (v + n / 2) / n;
+            let (a, r, g, b) = (avg(a), avg(r), avg(g), avg(b));
+            rgba.extend_from_slice(&[unpremul(r, a), unpremul(g, a), unpremul(b, a), a as u8]);
+        }
+    }
+    let hot = |v: i32, from: usize, to: usize| ((v.max(0) as usize * to / from).min(to - 1)) as u16;
+    Some(galaxy_proto::peer::CursorImage { width: nw as u16, height: nh as u16, hot_x: hot(img.hot_x, w, nw), hot_y: hot(img.hot_y, h, nh), rgba })
+}
+
 /// 把光标画进帧里（帧是这块屏幕的画面，坐标同屏幕像素）。
 pub fn draw_cursor(f: &mut Frame, img: &CursorImage, pos: CursorPos) {
     if !pos.visible || img.width == 0 {
@@ -144,6 +190,14 @@ pub trait Backend: Send + Sync {
     fn monitors(&self) -> Vec<Monitor>;
     fn capturer(&self, m: &Monitor) -> Result<Box<dyn Capturer>, String>;
     fn controller(&self) -> Result<Box<dyn Controller>, String>;
+    /// 主控端本机画光标（能力 "client_cursor"）：画面里能不画光标，并报光标位置
+    fn client_cursor(&self) -> bool {
+        true
+    }
+    /// 能报光标形状（能力 "cursor_shape"，docs/protocol.md 8.3.1）：拿得到光标图像，且画面里能不画光标
+    fn cursor_shapes(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -171,5 +225,58 @@ mod tests {
         assert_eq!(&f.data[4..7], &[0, 0, 0]);
         // (0,1) 半透明蓝（预乘）
         assert_eq!(f.data[16], 0x80);
+    }
+
+    fn img(w: u32, h: u32, hot: (i32, i32), argb: Vec<u32>) -> CursorImage {
+        CursorImage { serial: 1, width: w, height: h, hot_x: hot.0, hot_y: hot.1, argb }
+    }
+
+    #[test]
+    fn shape_unpremultiplies_to_rgba() {
+        // 不透明、全透明、半透明（预乘：a=0x80、r=0x40、b=0x20 → 不预乘 r=0x80、b=0x40）
+        let s = cursor_shape(&img(3, 1, (1, 0), vec![0xff_11_22_33, 0, 0x80_40_00_20])).unwrap();
+        assert!(s.valid());
+        assert_eq!((s.width, s.height, s.hot_x, s.hot_y), (3, 1, 1, 0));
+        assert_eq!(&s.rgba[0..4], &[0x11, 0x22, 0x33, 0xff]);
+        assert_eq!(&s.rgba[4..8], &[0, 0, 0, 0]);
+        assert_eq!(&s.rgba[8..12], &[0x80, 0, 0x40, 0x80]);
+    }
+
+    #[test]
+    fn shape_hotspot_clamped_into_image() {
+        let s = cursor_shape(&img(4, 2, (9, -3), vec![0xff_ff_ff_ff; 8])).unwrap();
+        assert_eq!((s.hot_x, s.hot_y), (3, 0));
+        assert!(s.valid());
+        // 没有图像、数据不够
+        assert!(cursor_shape(&img(0, 0, (0, 0), vec![])).is_none());
+        assert!(cursor_shape(&img(2, 2, (0, 0), vec![0; 3])).is_none());
+    }
+
+    #[test]
+    fn shape_scaled_down_to_256() {
+        // 512×300：长边缩到 256，短边等比（150），热点跟着缩
+        let s = cursor_shape(&img(512, 300, (100, 299), vec![0xff_00_00_ff; 512 * 300])).unwrap();
+        assert_eq!((s.width, s.height, s.hot_x, s.hot_y), (256, 150, 50, 149));
+        assert!(s.valid());
+        assert_eq!(&s.rgba[0..4], &[0, 0, 0xff, 0xff]);
+        // 竖长的：10×600 → 4×256
+        let s = cursor_shape(&img(10, 600, (9, 300), vec![0xff_ff_ff_ff; 6000])).unwrap();
+        assert_eq!((s.width, s.height, s.hot_x, s.hot_y), (4, 256, 3, 128));
+        assert!(s.valid());
+        // 刚好 256 不缩
+        let s = cursor_shape(&img(256, 256, (255, 255), vec![0; 256 * 256])).unwrap();
+        assert_eq!((s.width, s.height, s.hot_x, s.hot_y), (256, 256, 255, 255));
+    }
+
+    #[test]
+    fn shape_downscale_averages_premultiplied() {
+        // 512×2：每 2×2 一块缩成一个像素。左半块：不透明白 + 透明，平均后是半透明的白（不是灰）
+        let mut argb = vec![0u32; 512 * 2];
+        argb[0] = 0xff_ff_ff_ff;
+        argb[512] = 0xff_ff_ff_ff;
+        let s = cursor_shape(&img(512, 2, (0, 0), argb)).unwrap();
+        assert_eq!((s.width, s.height), (256, 1));
+        assert_eq!(&s.rgba[0..4], &[0xff, 0xff, 0xff, 0x80]);
+        assert_eq!(&s.rgba[4..8], &[0, 0, 0, 0]);
     }
 }

@@ -5,7 +5,9 @@
 //! spa_chunk 16、spa_meta 16、spa_meta_cursor 28、spa_meta_bitmap 20。
 //!
 //! 只要共享内存缓冲（不带 modifier 的格式），收到一帧就拷进共享槽，采集线程从槽里取。
-//! 光标走元数据（位置每帧都有，图像换光标时才带）。
+//! 光标走元数据（位置每帧都有，图像换光标时才带）：排着的几个缓冲的光标元数据按顺序都看（换光标的图像只在其中一个里），
+//! 画面只拷最新的有内容的那个（只有光标变化的缓冲没有画面数据）。
+//! 元数据里 id 为 0（KWin、Mutter 在光标不在这块屏或被藏起来时这样给）或图像是 0×0（Mutter：程序藏起了光标）算看不见，与 OBS 的处理一致。
 
 use super::super::backend::{CursorImage, CursorPos, Frame};
 use super::super::encode::dl::Lib;
@@ -210,30 +212,36 @@ unsafe extern "C" fn on_process(data: *mut c_void) {
     if stream.is_null() {
         return;
     }
-    // 只要最新的一帧：先把排着的都取出来
-    let mut b = (s.pw.pw_stream_dequeue_buffer)(stream);
-    if b.is_null() {
-        return;
-    }
+    // 把排着的都取出来：光标元数据按顺序都看，画面只要最新的有内容的一帧
+    let mut bufs: Vec<*mut PwBuffer> = Vec::with_capacity(4);
     loop {
-        let next = (s.pw.pw_stream_dequeue_buffer)(stream);
-        if next.is_null() {
+        let b = (s.pw.pw_stream_dequeue_buffer)(stream);
+        if b.is_null() {
             break;
         }
-        (s.pw.pw_stream_queue_buffer)(stream, b);
-        b = next;
+        bufs.push(b);
     }
-    let sb = (*b).buffer;
-    if !sb.is_null() {
+    if bufs.is_empty() {
+        return;
+    }
+    {
         let mut g = s.slot.lock();
-        copy_buffer(&mut g, &*sb);
+        let spa: Vec<&SpaBuffer> = bufs.iter().filter_map(|b| (**b).buffer.as_ref()).collect();
+        for sb in &spa {
+            apply_cursor(&mut g, sb);
+        }
+        if let Some(sb) = spa.iter().rev().find(|sb| has_picture(sb)) {
+            copy_frame(&mut g, sb);
+        }
         s.cv.notify_all();
     }
-    (s.pw.pw_stream_queue_buffer)(stream, b);
+    for b in bufs {
+        (s.pw.pw_stream_queue_buffer)(stream, b);
+    }
 }
 
-unsafe fn copy_buffer(g: &mut Slot, sb: &SpaBuffer) {
-    // 光标元数据
+/// 光标元数据（docs/protocol.md 8.3.1 的形状、位置都从这里来）
+unsafe fn apply_cursor(g: &mut Slot, sb: &SpaBuffer) {
     for i in 0..sb.n_metas as usize {
         let m = &*sb.metas.add(i);
         if m.ty != spa::META_CURSOR || m.data.is_null() || (m.size as usize) < std::mem::size_of::<MetaCursor>() {
@@ -241,16 +249,23 @@ unsafe fn copy_buffer(g: &mut Slot, sb: &SpaBuffer) {
         }
         let c = &*(m.data as *const MetaCursor);
         if c.id == 0 {
+            // 没有有效光标（不在这块屏、被藏起来）：位置留着，标成看不见
+            if let Some(p) = g.cursor.as_mut() {
+                p.visible = false;
+            }
             continue;
         }
-        g.cursor = Some(CursorPos { x: c.pos_x, y: c.pos_y, visible: true });
+        let mut visible = true;
         if c.bitmap_offset as usize >= std::mem::size_of::<MetaCursor>() && (c.bitmap_offset as usize) + std::mem::size_of::<MetaBitmap>() <= m.size as usize {
             let bm = &*((m.data as *const u8).add(c.bitmap_offset as usize) as *const MetaBitmap);
-            if bm.format != 0 && bm.offset > 0 && bm.width > 0 && bm.height > 0 && bm.width <= 512 && bm.height <= 512 {
+            if bm.width == 0 || bm.height == 0 {
+                // 空图像：程序把光标藏起来了（之前的图像留着，再出现时 Mutter 不一定重发）
+                visible = false;
+            } else if bm.format != 0 && bm.offset > 0 && bm.width <= 512 && bm.height <= 512 {
                 let base = (bm as *const MetaBitmap as *const u8).add(bm.offset as usize);
                 let stride = if bm.stride > 0 { bm.stride as usize } else { bm.width as usize * 4 };
-                let end = c.bitmap_offset as usize + bm.offset as usize + stride * bm.height as usize;
-                if end <= m.size as usize {
+                let end = c.bitmap_offset as usize + bm.offset as usize + stride * (bm.height as usize - 1) + bm.width as usize * 4;
+                if stride >= bm.width as usize * 4 && end <= m.size as usize {
                     let mut argb = Vec::with_capacity((bm.width * bm.height) as usize);
                     for y in 0..bm.height as usize {
                         let row = std::slice::from_raw_parts(base.add(y * stride), bm.width as usize * 4);
@@ -261,24 +276,29 @@ unsafe fn copy_buffer(g: &mut Slot, sb: &SpaBuffer) {
                     let serial = g.cursor_img.as_ref().map(|c| c.serial + 1).unwrap_or(1);
                     g.cursor_img = Some(CursorImage { serial, width: bm.width, height: bm.height, hot_x: c.hot_x, hot_y: c.hot_y, argb });
                     g.cursor_img_fresh = true;
-                } else if bm.offset == 0 {
-                    g.cursor = Some(CursorPos { x: c.pos_x, y: c.pos_y, visible: false });
                 }
             }
         }
+        g.cursor = Some(CursorPos { x: c.pos_x, y: c.pos_y, visible });
     }
-    if sb.n_datas == 0 {
-        return;
+}
+
+/// 缓冲里有画面（只有光标变化的缓冲大小为 0，或标了「数据不完整」）
+unsafe fn has_picture(sb: &SpaBuffer) -> bool {
+    if sb.n_datas == 0 || sb.datas.is_null() {
+        return false;
     }
     let d = &*sb.datas;
     if d.data.is_null() || d.chunk.is_null() {
-        return;
+        return false;
     }
     let ch = &*d.chunk;
-    // 只有光标变化的缓冲：没有画面数据
-    if ch.size == 0 {
-        return;
-    }
+    ch.size > 0 && ch.flags & spa::CHUNK_FLAG_CORRUPTED == 0
+}
+
+unsafe fn copy_frame(g: &mut Slot, sb: &SpaBuffer) {
+    let d = &*sb.datas;
+    let ch = &*d.chunk;
     let Some((fmt, w, h)) = g.format else { return };
     if w == 0 || h == 0 {
         return;
@@ -437,5 +457,63 @@ impl Drop for PwStream {
             (p.pw_thread_loop_destroy)(self.tloop);
         }
         let _ = self.data;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 一份光标元数据（spa_meta_cursor + 可选的 spa_meta_bitmap + RGBA 像素），按 u32 存保证对齐
+    fn meta(id: u32, pos: (i32, i32), hot: (i32, i32), bitmap: Option<(u32, u32, &[u8])>) -> Vec<u32> {
+        let mut v = vec![id, 0, pos.0 as u32, pos.1 as u32, hot.0 as u32, hot.1 as u32, 0];
+        if let Some((w, h, px)) = bitmap {
+            v[6] = 28;
+            v.extend_from_slice(&[spa::VIDEO_FORMAT_RGBA, w, h, w * 4, 20]);
+            v.extend(px.chunks_exact(4).map(|p| u32::from_ne_bytes([p[0], p[1], p[2], p[3]])));
+        }
+        v
+    }
+
+    fn apply(g: &mut Slot, m: &mut [u32]) {
+        let mut sm = SpaMeta { ty: spa::META_CURSOR, size: (m.len() * 4) as u32, data: m.as_mut_ptr() as *mut c_void };
+        let sb = SpaBuffer { n_metas: 1, n_datas: 0, metas: &mut sm, datas: std::ptr::null_mut() };
+        unsafe {
+            assert!(!has_picture(&sb));
+            apply_cursor(g, &sb);
+        }
+    }
+
+    #[test]
+    fn cursor_meta_shape_position_and_hidden() {
+        const _: () = assert!(std::mem::size_of::<MetaCursor>() == 28 && std::mem::size_of::<MetaBitmap>() == 20);
+        let mut g = Slot::default();
+        // 带图像（RGBA 预乘：不透明红、半透明白）→ 新图像，存成预乘 ARGB
+        apply(&mut g, &mut meta(1, (100, 50), (1, 0), Some((2, 1, &[255, 0, 0, 255, 128, 128, 128, 128]))));
+        assert_eq!(g.cursor, Some(CursorPos { x: 100, y: 50, visible: true }));
+        assert!(g.cursor_img_fresh);
+        let img = g.cursor_img.clone().unwrap();
+        assert_eq!((img.width, img.height, img.hot_x, img.hot_y), (2, 1, 1, 0));
+        assert_eq!(img.argb, vec![0xff_ff_00_00, 0x80_80_80_80]);
+        g.cursor_img_fresh = false;
+        // 只有位置：图像不变
+        apply(&mut g, &mut meta(1, (120, 60), (0, 0), None));
+        assert_eq!(g.cursor, Some(CursorPos { x: 120, y: 60, visible: true }));
+        assert!(!g.cursor_img_fresh);
+        // 空图像（程序藏起了光标）：看不见，之前的图像留着
+        apply(&mut g, &mut meta(1, (121, 60), (0, 0), Some((0, 0, &[]))));
+        assert_eq!(g.cursor, Some(CursorPos { x: 121, y: 60, visible: false }));
+        assert_eq!(g.cursor_img.as_ref().map(|i| i.serial), Some(img.serial));
+        // 再出现、只给位置：又看得见
+        apply(&mut g, &mut meta(1, (122, 61), (0, 0), None));
+        assert_eq!(g.cursor, Some(CursorPos { x: 122, y: 61, visible: true }));
+        // id 为 0（光标不在这块屏）：看不见，位置留着
+        apply(&mut g, &mut meta(0, (0, 0), (0, 0), None));
+        assert_eq!(g.cursor, Some(CursorPos { x: 122, y: 61, visible: false }));
+        // 图像数据比声明的短：不收
+        let mut bad = meta(1, (5, 5), (0, 0), Some((4, 4, &[0; 16])));
+        apply(&mut g, &mut bad);
+        assert!(!g.cursor_img_fresh);
+        assert_eq!(g.cursor, Some(CursorPos { x: 5, y: 5, visible: true }));
     }
 }

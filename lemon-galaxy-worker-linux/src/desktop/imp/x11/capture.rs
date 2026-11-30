@@ -81,7 +81,7 @@ impl X11Capturer {
         } else {
             None
         };
-        let xfixes = conn.extension_information(xfixes::X11_EXTENSION_NAME).ok().flatten().is_some() && conn.xfixes_query_version(4, 0).ok().and_then(|c| c.reply().ok()).is_some();
+        let xfixes = super::has_xfixes(&conn);
         if xfixes {
             let _ = conn.xfixes_select_cursor_input(root, xfixes::CursorNotifyMask::DISPLAY_CURSOR);
         }
@@ -299,5 +299,73 @@ impl Drop for X11Capturer {
             let _ = self.conn.damage_destroy(d);
         }
         self.free_shm();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::backend::{cursor_shape, draw_cursor};
+    use super::*;
+    use x11rb::protocol::xproto::ChangeWindowAttributesAux;
+
+    /// 要 X 服务器（容器里 Xvfb）：LG_TEST_X11=1 时跑。
+    /// 截到的画面里没有光标（主控端本机画光标时就这样发出去）、位置照报；换光标后取到新的形状。
+    #[test]
+    fn frame_without_cursor_and_shape_changes() {
+        if std::env::var("LG_TEST_X11").ok().as_deref() != Some("1") {
+            return;
+        }
+        let (conn, screen) = connect().unwrap();
+        let root = conn.setup().roots[screen].root;
+        let mon = super::super::monitors(&conn, screen, false).into_iter().find(|m| m.primary).unwrap();
+        // 根窗口铺纯色，指针放到 (100, 80)，用默认光标
+        conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().background_pixel(0x336699).cursor(x11rb::NONE)).unwrap();
+        conn.clear_area(false, root, 0, 0, 0, 0).unwrap();
+        conn.warp_pointer(x11rb::NONE, root, 0, 0, 0, 0, mon.x as i16 + 100, mon.y as i16 + 80).unwrap();
+        conn.get_input_focus().unwrap().reply().unwrap();
+
+        let mut cap = X11Capturer::new(mon.clone(), false).unwrap();
+        let mut f = Frame::default();
+        cap.next(&mut f, Duration::from_millis(200)).unwrap();
+        assert_eq!((f.width, f.height), (mon.width, mon.height));
+        let px = |f: &Frame, x: u32, y: u32| f.data[(y * f.width + x) as usize * 4..][..3].to_vec();
+        // 画面里没有光标：指针周围全是背景色（BGRx）
+        for y in 60..120 {
+            for x in 80..140 {
+                assert_eq!(px(&f, x, y), [0x99, 0x66, 0x33], "({x},{y}) 不是背景色：截到的画面里有光标");
+            }
+        }
+        let (pos, img) = cap.cursor().expect("取不到光标");
+        assert_eq!((pos.x, pos.y, pos.visible), (100, 80, true));
+        let img = img.expect("开始采集后第一次要带光标图像");
+        // 要画进画面时（画面里画光标的模式）确实能看到
+        let mut drawn = f.clone();
+        draw_cursor(&mut drawn, &img, pos);
+        assert_ne!(drawn.data, f.data);
+        let first = cursor_shape(&img).expect("光标图像转不成形状");
+        assert!(first.valid());
+
+        // 换成文字光标（cursor 字体里的 XC_xterm）：XFixes 通知后取到新形状
+        let font = conn.generate_id().unwrap();
+        conn.open_font(font, b"cursor").unwrap();
+        let cid = conn.generate_id().unwrap();
+        conn.create_glyph_cursor(cid, font, font, 152, 153, 0, 0, 0, 0xffff, 0xffff, 0xffff).unwrap();
+        conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().cursor(cid)).unwrap();
+        conn.get_input_focus().unwrap().reply().unwrap();
+        let t = Instant::now();
+        let mut got = None;
+        while got.is_none() && t.elapsed() < Duration::from_secs(3) {
+            cap.next(&mut f, Duration::from_millis(100)).unwrap();
+            got = cap.cursor().and_then(|(_, i)| i);
+        }
+        let second = cursor_shape(&got.expect("换光标后没收到新图像")).unwrap();
+        assert!(second.valid());
+        assert_ne!(second.id(), first.id());
+        // 没换光标时不再带图像
+        assert!(cap.cursor().unwrap().1.is_none());
+        conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().cursor(x11rb::NONE)).unwrap();
+        conn.free_cursor(cid).unwrap();
+        conn.close_font(font).unwrap();
+        conn.flush().unwrap();
     }
 }

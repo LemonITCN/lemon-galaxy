@@ -2,7 +2,10 @@
 //!
 //! 第一次必须有人在被控机上点「允许」（桌面门户的规定，没法绕过）；我们要 persist_mode=2，拿到的恢复令牌存在
 //! ~/.config/lemon-galaxy/portal-restore-token，之后再连就不弹了（令牌失效时会再弹一次）。
-//! 画面：OpenPipeWireRemote 给的连接 + 每块屏一路流；光标嵌在画面里。剪贴板暂不支持。
+//! 画面：OpenPipeWireRemote 给的连接 + 每块屏一路流。剪贴板暂不支持。
+//! 光标：门户的 AvailableCursorModes 有「元数据」（KDE 有）就用它——画面里不带光标，位置与图像单独给，和 Mutter 一样由我们决定画不画，
+//! 主控端可以本机画光标、按形状换图（docs/protocol.md 8.3.1）；没有时只能嵌在画面里，这时不能本机画光标。
+//! 排障：环境变量 LEMON_GALAXY_PORTAL_CURSOR=embedded 强制嵌在画面里。
 //!
 //! 等用户点允许可能要很久：会话在后台线程里建，列屏幕时最多等 5 秒，没好就先返回空列表并在日志里说明。
 
@@ -46,7 +49,13 @@ struct Shared {
     cv: Condvar,
     /// 各节点画面的实际像素尺寸（键鼠坐标要从画面像素换成逻辑坐标）
     frame_sizes: Mutex<HashMap<u32, (u32, u32)>>,
+    /// 光标走元数据（不嵌在画面里）
+    cursor_meta: bool,
 }
+
+/// ScreenCast 的光标模式（位掩码）：嵌在画面里、元数据
+const CURSOR_EMBEDDED: u32 = 2;
+const CURSOR_METADATA: u32 = 4;
 
 pub struct PortalBackend {
     shared: Arc<Shared>,
@@ -91,7 +100,7 @@ fn opts<'a>(token: &'a str, extra: Vec<(&'a str, Value<'a>)>) -> HashMap<&'a str
     m
 }
 
-fn establish(conn: &Connection) -> Result<Ready, String> {
+fn establish(conn: &Connection, cursor_meta: bool) -> Result<Ready, String> {
     let rd = Proxy::new(conn, BUS, PATH, RD).map_err(|e| e.to_string())?;
     let sc = Proxy::new(conn, BUS, PATH, SC).map_err(|e| e.to_string())?;
     let st = new_token();
@@ -106,7 +115,8 @@ fn establish(conn: &Connection) -> Result<Ready, String> {
         }
         rd.call("SelectDevices", &(&session, opts(t, extra)))
     })?;
-    request(conn, Duration::from_secs(10), |t| sc.call("SelectSources", &(&session, opts(t, vec![("types", Value::from(1u32)), ("multiple", Value::from(true)), ("cursor_mode", Value::from(2u32))]))))?;
+    let cursor_mode = if cursor_meta { CURSOR_METADATA } else { CURSOR_EMBEDDED };
+    request(conn, Duration::from_secs(10), |t| sc.call("SelectSources", &(&session, opts(t, vec![("types", Value::from(1u32)), ("multiple", Value::from(true)), ("cursor_mode", Value::from(cursor_mode))]))))?;
     let r = request(conn, Duration::from_secs(300), |t| rd.call("Start", &(&session, "", opts(t, vec![]))))?;
     if let Some(tok) = r.get("restore_token").and_then(|v| <&str>::try_from(v).ok()) {
         let f = token_file();
@@ -134,10 +144,13 @@ impl PortalBackend {
         let conn = Connection::session().map_err(|e| format!("连不上会话总线：{e}"))?;
         // 门户在不在
         Proxy::new(&conn, BUS, PATH, RD).and_then(|p| p.get_property::<u32>("AvailableDeviceTypes")).map_err(|e| format!("没有桌面门户的远程桌面接口（xdg-desktop-portal 太旧或没装）：{e}"))?;
-        let shared = Arc::new(Shared { conn, state: Mutex::new(State { ready: None, error: None }), cv: Condvar::new(), frame_sizes: Mutex::new(HashMap::new()) });
+        let modes = Proxy::new(&conn, BUS, PATH, SC).and_then(|p| p.get_property::<u32>("AvailableCursorModes")).unwrap_or(0);
+        let forced_embedded = std::env::var("LEMON_GALAXY_PORTAL_CURSOR").is_ok_and(|v| v == "embedded");
+        let cursor_meta = modes & CURSOR_METADATA != 0 && !forced_embedded;
+        let shared = Arc::new(Shared { conn, state: Mutex::new(State { ready: None, error: None }), cv: Condvar::new(), frame_sizes: Mutex::new(HashMap::new()), cursor_meta });
         let s = shared.clone();
         std::thread::spawn(move || {
-            let r = establish(&s.conn);
+            let r = establish(&s.conn, s.cursor_meta);
             let mut g = s.state.lock();
             match r {
                 Ok(x) => g.ready = Some(Arc::new(x)),
@@ -196,6 +209,15 @@ impl Backend for PortalBackend {
         let r = self.ready(Duration::from_secs(10))?;
         Ok(Box::new(PortalController { ready: r, shared: self.shared.clone(), wheel: WheelAcc::default(), touch_down: false, last_pos: None }))
     }
+
+    /// 光标嵌在画面里时去不掉，也拿不到位置
+    fn client_cursor(&self) -> bool {
+        self.shared.cursor_meta
+    }
+
+    fn cursor_shapes(&self) -> bool {
+        self.shared.cursor_meta
+    }
 }
 
 pub struct PortalCapturer {
@@ -220,10 +242,17 @@ impl Capturer for PortalCapturer {
         }
     }
     fn cursor(&mut self) -> Option<(CursorPos, Option<CursorImage>)> {
-        None
+        if !self.shared.cursor_meta {
+            return None;
+        }
+        let (w, h) = self.size();
+        self.pw.cursor().map(|(mut p, img)| {
+            p.visible = p.visible && p.x >= 0 && p.y >= 0 && p.x < w as i32 && p.y < h as i32;
+            (p, img)
+        })
     }
     fn cursor_embedded(&self) -> bool {
-        true
+        !self.shared.cursor_meta
     }
     fn kind(&self) -> &'static str {
         "portal-pipewire"
