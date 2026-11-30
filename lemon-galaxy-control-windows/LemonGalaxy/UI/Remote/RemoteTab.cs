@@ -18,6 +18,7 @@ internal enum RemotePhase { Connecting, Streaming, Reconnecting, Failed }
 /// 远程桌面标签：list_displays → open_display(VideoSink) → 解码线程 H.264 软解 → 界面线程写 WriteableBitmap；
 /// 鼠标键盘转 InputEvent（键盘为 USB HID 用法码，坐标为被控屏幕像素）。界面忙时只显示最新一帧，解码跟不上时丢帧并请求关键帧。
 /// 看过画面后会话断开或画面不是自己停的却结束了：按 1、2、4、8、15 秒…的间隔自动重连，约 2 分钟仍不行才显示失败。
+/// 能控制时始终只有一个光标（docs/protocol.md 8.3.1）：被控端报光标形状时画面里不画光标，本机光标按远端形状换图；否则（老被控端、录像中）本机光标在画面上隐藏。
 /// </summary>
 internal sealed partial class RemoteTab : TabModel
 {
@@ -155,6 +156,23 @@ internal sealed partial class RemoteTab : TabModel
     /// <summary>每次开始或停止录像加一（同 audioGen）</summary>
     private int recordGen;
 
+    // 本机光标（docs/protocol.md 8.3.1）：能控制且被控端报光标形状时，画面里不画光标，本机光标按远端形状换图（跟手）；
+    // 画面里画着远端光标时（老被控端、录像中）本机光标在画面上隐藏，始终只有一个箭头
+
+    /// <summary>本机光标在画面上的用法（当前画面通道）</summary>
+    public LocalCursorMode CursorMode { get; private set; }
+    /// <summary>当前画面通道已开 ClientCursor 与 CursorShapes</summary>
+    private bool shapesOn;
+    /// <summary>远端光标显示着（OnCursor 的 visible：被控端打字时隐藏光标等为假）</summary>
+    private bool remoteCursorVisible = true;
+    /// <summary>远端当前的光标形状；开了形状还没收到时为 null（先用本机箭头，画面里没有光标）</summary>
+    private CursorShapeInfo? remoteShape;
+    private readonly RemoteCursorCache cursorCache = new();
+    /// <summary>画面上正在用的远端形状光标（selftest 核对形状、尺寸与热点）；隐藏或还没有形状时为 null</summary>
+    public RemoteCursor? ShapeCursor { get; private set; }
+    /// <summary>上次鼠标在不在画面上（拖动时画面元素捕获着鼠标，进出画面要自己刷新光标）</summary>
+    private bool pointerInPicture;
+
     public RemoteTab(AppModel app, string deviceId, string title) : base(app, TabKind.Remote, title)
     {
         DeviceId = deviceId;
@@ -171,6 +189,8 @@ internal sealed partial class RemoteTab : TabModel
         // 远端输入法时关掉本机输入法：按键不再被输入法拦下组字，原样发给对方
         InputMethod.SetIsInputMethodEnabled(VideoHost, !RemoteIme);
         VideoHost.Children.Add(image);
+        // 换到 DPI 不同的显示器：本机光标按新缩放重做
+        image.DpiChanged += (_, _) => UpdatePictureCursor();
         HookInput();
         decodeThread = new Thread(DecodeLoop) { IsBackground = true, Name = "LemonGalaxy 画面解码" };
         decodeThread.Start();
@@ -314,6 +334,9 @@ internal sealed partial class RemoteTab : TabModel
         }
         channel = ch;
         Live = true;
+        // 新的画面流（首次、换屏、改帧率、重连）：本机光标的设置按这一路重新下发
+        ResetCursorState();
+        ApplyCursorMode();
         Notify();
         // 画面打开后按设置开始播放声音（已在播放时不重复开）
         if (App.Settings.RemoteAudio) StartAudio();
@@ -330,6 +353,9 @@ internal sealed partial class RemoteTab : TabModel
         while (queue.TryTake(out _)) { }
         lock (frameLock) latest = null;
         try { ch?.Stop(); } catch { }
+        ResetCursorState();
+        CursorMode = LocalCursorMode.Normal;
+        UpdatePictureCursor();
     }
 
     // ---------- 断线自动重连 ----------
@@ -561,10 +587,12 @@ internal sealed partial class RemoteTab : TabModel
         }
     }
 
-    private void Configured(VideoCodec codec, uint width, uint height)
+    /// <summary>画面尺寸（打开时与分辨率变化时）。分辨率变了被控端会重开采集：本机光标的设置照样再下发一次</summary>
+    private void Configured(VideoCodec codec, uint width, uint height, bool resized)
     {
         StreamW = (int)width;
         StreamH = (int)height;
+        if (resized) ApplyCursorMode(resend: true);
         Notify();
     }
 
@@ -692,6 +720,115 @@ internal sealed partial class RemoteTab : TabModel
         catch (Exception e) { Log.Error("停止声音失败：" + e.Message); }
     }
 
+    // ---------- 本机光标（docs/protocol.md 8.3.1） ----------
+
+    /// <summary>画面（图片元素）上的本机光标：null 为普通箭头，Cursors.None 为隐藏，否则是按远端形状做的光标</summary>
+    public Cursor? PictureCursor => image.Cursor;
+
+    /// <summary>新的画面流或丢掉画面时：这一路还没开形状，手上的形状与显示状态作废</summary>
+    private void ResetCursorState()
+    {
+        shapesOn = false;
+        remoteShape = null;
+        remoteCursorVisible = true;
+    }
+
+    /// <summary>
+    /// 按会话能力、只看与否、录像与否定本机光标的用法，给当前画面通道下发 ClientCursor / CursorShapes（只在开关变化时发；
+    /// 老被控端一条都不发，它收到不认识的消息会关流），再刷新画面上的光标。
+    /// 打开画面（首次、换屏、改帧率、重连）、录像开始与结束时调用；resend：分辨率变了，形状模式下照样再下发一次
+    /// </summary>
+    private void ApplyCursorMode(bool resend = false)
+    {
+        if (closed) return;
+        var ch = channel;
+        var info = Peer?.Info;
+        var mode = ch == null || info == null
+            ? LocalCursorMode.Normal
+            : RemoteCursors.Decide(info.Permissions.Control, info.Capabilities, Recording || RecordingBusy);
+        var want = mode == LocalCursorMode.Shape;
+        if (ch != null && (want != shapesOn || want && resend))
+        {
+            try
+            {
+                if (want)
+                {
+                    ch.SetClientCursor(true);
+                    ch.SetCursorShapes(true);
+                }
+                else
+                {
+                    ch.SetCursorShapes(false);
+                    ch.SetClientCursor(false);
+                }
+            }
+            catch (Exception e) { Log.Error("设置本机光标失败：" + e.Message); }
+            if (want != shapesOn)
+            {
+                // 关着期间远端可能换过形状、显示状态：手上的作废，等打开时先来的那一份
+                ResetCursorState();
+                shapesOn = want;
+                sink?.ResetCursor();
+            }
+        }
+        CursorMode = mode;
+        UpdatePictureCursor();
+    }
+
+    /// <summary>远端光标换了形状（形状模式下才有；打开时先来一次当前形状）</summary>
+    private void CursorShapeArrived(CursorShapeInfo shape)
+    {
+        if (closed || !shapesOn) return;
+        remoteShape = shape;
+        UpdatePictureCursor();
+    }
+
+    /// <summary>远端光标显示或隐藏（被控端打字时隐藏光标、程序把光标藏起来等）</summary>
+    private void RemoteCursorVisibility(bool visible)
+    {
+        if (closed || !shapesOn || remoteCursorVisible == visible) return;
+        remoteCursorVisible = visible;
+        UpdatePictureCursor();
+    }
+
+    /// <summary>按用法、远端形状与显示状态设画面上的光标；鼠标正在画面上时立刻换</summary>
+    private void UpdatePictureCursor()
+    {
+        // 关了标签：光标已换回普通的，做好的光标句柄正在释放
+        if (closed) return;
+        Cursor? c = null;
+        RemoteCursor? shape = null;
+        if (CursorMode == LocalCursorMode.Hidden) c = Cursors.None;
+        else if (CursorMode == LocalCursorMode.Shape)
+        {
+            if (!remoteCursorVisible) c = Cursors.None;
+            else if (remoteShape != null)
+            {
+                try { shape = cursorCache.Get(remoteShape, DisplayScale, LocalDpi(), image.Cursor); }
+                catch (Exception e) { Log.Error("做本机光标失败：" + e.Message); }
+                c = shape?.Cursor;
+            }
+        }
+        ShapeCursor = shape;
+        if (ReferenceEquals(image.Cursor, c)) return;
+        image.Cursor = c;
+        if (VideoHost.IsMouseOver || VideoHost.IsMouseCaptured) Mouse.UpdateCursor();
+    }
+
+    /// <summary>正在看的这块屏的缩放（远端光标图是这块屏的像素）</summary>
+    private double DisplayScale => Display?.Scale is { } s && s > 0 ? s : 1;
+
+    /// <summary>画面所在显示器的缩放（本机光标按物理像素做）</summary>
+    private double LocalDpi()
+    {
+        if (RemoteCursors.DpiOverride is { } o) return o;
+        try { return VisualTreeHelper.GetDpi(image).DpiScaleX; }
+        catch { return 1; }
+    }
+
+    /// <summary>位置（相对图片元素）在画面上：画面外的黑边不算</summary>
+    private bool InPicture(Point p) => bitmap != null && p.X >= 0 && p.Y >= 0 && p.X < image.ActualWidth && p.Y < image.ActualHeight;
+
     // ---------- 录像 ----------
 
     /// <summary>工具栏的录像按钮：开始或停止</summary>
@@ -725,6 +862,8 @@ internal sealed partial class RemoteTab : TabModel
         var gen = ++recordGen;
         var withAudio = AudioOn;
         RecordingBusy = true;
+        // 录像要把光标录进去：先让被控端画回画面里，本机光标在画面上隐藏
+        ApplyCursorMode();
         Notify();
         Ui.Run(async () =>
         {
@@ -747,6 +886,8 @@ internal sealed partial class RemoteTab : TabModel
                 RecordingSinceMs = Clock.NowMs;
                 Log.Info("开始录像：" + path);
             }
+            // 没录成：光标改回本机画
+            ApplyCursorMode();
             Notify();
         });
     }
@@ -764,6 +905,8 @@ internal sealed partial class RemoteTab : TabModel
         RecordingBusy = false;
         recordChannel = null;
         recordPath = null;
+        // 录完了：光标改回本机画（被控端画面里不再画）
+        ApplyCursorMode();
         Notify();
         if (!wasRecording || ch == null || path == null) return;
         string[] paths;
@@ -1255,7 +1398,22 @@ internal sealed partial class RemoteTab : TabModel
         {
             SyncModifiers();
             if (Remote(e.GetPosition(h)) is { } r) Send(new InputEvent.MouseMove(r.x, r.y));
+            var inPicture = InPicture(e.GetPosition(image));
+            if (inPicture != pointerInPicture)
+            {
+                pointerInPicture = inPicture;
+                // 没捕获时系统每次移动都来问光标；拖动中（捕获着）不问，进出画面时自己刷新
+                if (image.Cursor != null && h.IsMouseCaptured) Mouse.UpdateCursor();
+            }
         };
+        // 本机光标：画面上用 image.Cursor（远端形状 / 隐藏），画面外的黑边是普通箭头。
+        // 按下鼠标后画面元素捕获了鼠标，光标查询直接发给它、不经过图片，所以在这里按位置定（已处理的也要接）
+        h.AddHandler(Mouse.QueryCursorEvent, new QueryCursorEventHandler((_, e) =>
+        {
+            if (image.Cursor is not { } c) return;
+            e.Cursor = InPicture(e.GetPosition(image)) ? c : Cursors.Arrow;
+            e.Handled = true;
+        }), true);
         h.MouseDown += (_, e) =>
         {
             h.Focus();
@@ -1399,6 +1557,10 @@ internal sealed partial class RemoteTab : TabModel
         clipTimer?.Stop();
         CancelFileClip();
         CancelPaste();
+        // 本机光标：先换回普通光标，等系统换下来后再释放做好的光标句柄
+        image.Cursor = null;
+        ShapeCursor = null;
+        Ui.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(cursorCache.Dispose));
         VirtualUi?.Close();
         // 同一会话可能还被终端、文件标签用着：删掉本标签加的虚拟屏（会话随后断开的话被控端也会删）
         var vp = Peer;
@@ -1429,11 +1591,27 @@ internal sealed partial class RemoteTab : TabModel
         private readonly int gen;
         public SinkAdapter(RemoteTab t, int gen) { owner = new WeakReference<RemoteTab>(t); this.gen = gen; }
         private RemoteTab? Tab => owner.TryGetTarget(out var t) && ReferenceEquals(t.sink, this) ? t : null;
+        /// <summary>收到过几次 OnConfig：第一次是打开时的，之后是分辨率变化</summary>
+        private int configs;
+        /// <summary>上次交给界面的远端光标显示状态（-1 未知）。位置每动一下都有 OnCursor，本机光标跟本机鼠标走，只要显示状态的变化</summary>
+        private int lastVisible = -1;
 
-        public void OnConfig(VideoCodec codec, uint width, uint height) => Ui.Post(() => Tab?.Configured(codec, width, height));
+        public void OnConfig(VideoCodec codec, uint width, uint height)
+        {
+            var resized = Interlocked.Increment(ref configs) > 1;
+            Ui.Post(() => Tab?.Configured(codec, width, height, resized));
+        }
         public void OnFrame(byte[] data, ulong ptsUs, bool keyframe) => Tab?.FrameArrived(gen, data, keyframe);
-        public void OnCursor(int x, int y, bool visible) { }
+        public void OnCursor(int x, int y, bool visible)
+        {
+            var v = visible ? 1 : 0;
+            if (Interlocked.Exchange(ref lastVisible, v) == v) return;
+            Ui.Post(() => Tab?.RemoteCursorVisibility(visible));
+        }
+        public void OnCursorShape(CursorShapeInfo shape) => Ui.Post(() => Tab?.CursorShapeArrived(shape));
         public void OnClosed(string reason) => Ui.Post(() => Tab?.PictureEnded(reason));
+        /// <summary>重新开形状时（界面线程）：下一次 OnCursor 不管变没变都交给界面</summary>
+        public void ResetCursor() => Interlocked.Exchange(ref lastVisible, -1);
     }
 }
 

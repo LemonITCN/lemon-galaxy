@@ -59,8 +59,11 @@ internal static class SelfTest
             CheckForwardDraft();
             CheckMcpConfigs();
             CheckMarkdown();
+            CheckRemoteCursorMath();
             Clock.FrozenMs = 1_795_225_692_000;      // 2026-11-21 09:48:12（北京时间）
             VirtualDisplayMode.LocalOverride = (2736, 1824);
+            // 本机光标按 125% 换算（离屏渲染不挂窗口，取不到显示器 DPI；固定下来尺寸断言才确定）
+            RemoteCursors.DpiOverride = 1.25;
             McpConfigs.ExePathOverride = @"C:\Program Files\LemonGalaxy\LemonGalaxy.exe";
             var fakeHome = MakeFakeHome();
             LocalFileSource.HomeOverride = fakeHome;
@@ -697,6 +700,7 @@ internal static class SelfTest
         if (!Wait("重开画面", () => r.Phase == RemotePhase.Streaming)) return;
         Expect(ReferenceEquals(r.Peer, oldPeer) && r.DisplayId == display && r.Channel != null && !ReferenceEquals(r.Channel, ch) && r.FramesDecoded > frames,
             "会话还在时应在同一会话、同一块屏上重开画面");
+        ExpectCursorResent(r, "重开画面后");
 
         // 2. 会话断开：重新建会话，回到原来那块屏，声音照设置恢复
         peer.SimulateClosed(zh ? "连接已断开" : "Connection closed");
@@ -704,6 +708,7 @@ internal static class SelfTest
         Expect(!r.AudioOn, "会话断了声音没有停");
         if (!Wait("重新建会话", () => r.Phase == RemotePhase.Streaming)) return;
         Expect(r.Peer is { ClosedReason: null } p2 && !ReferenceEquals(p2, oldPeer) && r.DisplayId == display, "会话断开后没有重新建会话、回到原来那块屏");
+        ExpectCursorResent(r, "重新建会话后");
         if (r.AudioSupported && app.Settings.RemoteAudio) Wait("重连后声音恢复", () => r.AudioOn, 5000);
 
         // 3. 一直连不上：间隔改短，次数用完显示最后一次的原因与重试按钮；点重试从头再来
@@ -726,8 +731,222 @@ internal static class SelfTest
             RemoteTab.ReconnectDelays = delays;
         }
         r.Start();
-        Wait("点重试后重新连上", () => r.Phase == RemotePhase.Streaming);
+        if (Wait("点重试后重新连上", () => r.Phase == RemotePhase.Streaming)) ExpectCursorResent(r, "点重试重新连上后");
         ClearToast(app);
+    }
+
+    /// <summary>新的画面流（换屏、重连）重新下发了本机光标的两个设置，并收到了当前形状</summary>
+    private static void ExpectCursorResent(RemoteTab r, string when)
+    {
+        if (Ui.WaitFor(() => r.Channel is MockDisplayChannel { ClientCursor: true, CursorShapes: true } && r.CursorMode == LocalCursorMode.Shape && r.ShapeCursor != null, 3000)) return;
+        var ch = r.Channel as MockDisplayChannel;
+        Problems.Add($"本机光标：{when}没有重新下发设置或没收到形状（{r.CursorMode}，ClientCursor={ch?.ClientCursor}，CursorShapes={ch?.CursorShapes}，形状 {r.ShapeCursor?.Id}）");
+    }
+
+    /// <summary>
+    /// 本机光标的纯计算（docs/protocol.md 8.3.1）：什么时候用远端形状、什么时候隐藏本机光标；尺寸与热点换算（像素 ÷ 远端缩放 × 本机缩放）；
+    /// 缩放按预乘插值（透明像素的颜色不掺进来）；做光标再释放后 GDI / USER 对象不增加，缓存满了把没在用的释放
+    /// </summary>
+    private static void CheckRemoteCursorMath()
+    {
+        void Expect(bool ok, string what) { if (!ok) Problems.Add("本机光标换算：" + what); }
+        var full = new[] { "display", "input", "client_cursor", "cursor_shape" };
+        Expect(RemoteCursors.Decide(false, full, false) == LocalCursorMode.Normal, "只看时应维持原样（本机光标照常）");
+        Expect(RemoteCursors.Decide(true, full, false) == LocalCursorMode.Shape, "能报形状的被控端应改用本机光标换远端形状");
+        Expect(RemoteCursors.Decide(true, full, true) == LocalCursorMode.Hidden, "录像时应把光标画回画面、本机光标隐藏");
+        Expect(RemoteCursors.Decide(true, new[] { "display", "client_cursor" }, false) == LocalCursorMode.Hidden, "只有 client_cursor 的老被控端应隐藏本机光标");
+        Expect(RemoteCursors.Decide(true, new[] { "display" }, false) == LocalCursorMode.Hidden, "两个都没有的被控端画面里有光标，应隐藏本机光标");
+        Expect(RemoteCursors.Decide(true, new[] { "display", "cursor_shape" }, false) == LocalCursorMode.Hidden, "没有 client_cursor 时不能开形状");
+
+        void Size(uint w, uint h, uint hx, uint hy, double remote, double local, (int, int, int, int) want, string what)
+        {
+            var got = RemoteCursors.TargetSize(w, h, hx, hy, remote, local);
+            Expect(got == want, $"{what}：{w}×{h} 热点 ({hx},{hy}) 远端 {remote} 本机 {local} → {got}，应为 {want}");
+        }
+        Size(48, 48, 24, 24, 1.5, 1.25, (40, 40, 20, 20), "150% → 125%");
+        Size(32, 32, 0, 0, 1, 2, (64, 64, 0, 0), "100% → 200% 放大一倍，箭头尖不偏");
+        Size(64, 64, 10, 6, 2, 1, (32, 32, 5, 3), "Retina 2× → 100% 缩一半");
+        Size(256, 128, 255, 127, 1, 2, (256, 128, 255, 127), "放大后超过 256 按比例缩回，热点留在图内");
+        Size(5, 3, 4, 2, 0, double.NaN, (5, 3, 4, 2), "缩放不对时按 1 算");
+
+        // 一个不透明红点 + 三个透明白点缩成 1 像素：纯红、alpha 四分之一（按预乘插值，不掺白也不发黑）
+        var rgba = new byte[] { 255, 0, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0 };
+        var o = RemoteCursors.ScaleToBgra(rgba, 2, 2, 1, 1);
+        Expect(o[0] == 0 && o[1] == 0 && o[2] == 255 && o[3] == 64, $"缩小时透明像素的颜色掺进来了（BGRA {o[0]},{o[1]},{o[2]},{o[3]}）");
+        var same = RemoteCursors.ScaleToBgra(rgba, 2, 2, 2, 2);
+        Expect(same[0] == 0 && same[1] == 0 && same[2] == 255 && same[3] == 255 && same.Skip(4).All(b => b == 0), "等大时应只换通道顺序、透明像素颜色清零");
+        var up = RemoteCursors.ScaleToBgra(new byte[] { 10, 20, 30, 128 }, 1, 1, 3, 3);
+        Expect(Enumerable.Range(0, 9).All(i => up[i * 4] == 30 && up[i * 4 + 1] == 20 && up[i * 4 + 2] == 10 && up[i * 4 + 3] == 128), "放大单色半透明像素后颜色或 alpha 变了");
+
+        // 真的做光标：尺寸、热点；做了再释放不泄漏 GDI / USER 对象；缓存满了释放没在用的
+        try
+        {
+            var hand = MockCursors.Shape(MockCursorKind.Hand, 1.5f);
+            var shapes = new[] { MockCursorKind.Arrow, MockCursorKind.IBeam, MockCursorKind.Hand }.Select(k => MockCursors.Shape(k, 1.5f)).ToArray();
+            using (var c = RemoteCursors.Create(hand, 1.5, 1.25))
+                Expect(c is { Width: 40, Height: 40, HotX: 15, HotY: 2 } && c.Id == hand.Id, $"手形光标换算不对（{c?.Width}×{c?.Height} 热点 ({c?.HotX},{c?.HotY})）");
+            var before = RemoteCursors.GuiResources();
+            for (var i = 0; i < 60; i++) RemoteCursors.Create(shapes[i % 3], 1.5, 1 + i % 5 * 0.25)?.Dispose();
+            var cache = new RemoteCursorCache();
+            var inUse = cache.Get(hand, 1.5, 1.25, null)?.Cursor;
+            for (var i = 0; i < 40; i++) cache.Get(shapes[i % 3], 1.5, 0.5 + i * 0.05, inUse);
+            Expect(cache.Count <= 32, $"缓存没有上限（{cache.Count}）");
+            Expect(ReferenceEquals(cache.Get(hand, 1.5, 1.25, inUse)?.Cursor, inUse), "腾地方时把正在用的光标释放了");
+            cache.Dispose();
+            Expect(cache.Count == 0, "关标签后缓存没清空");
+            var after = RemoteCursors.GuiResources();
+            Expect(after.Gdi - before.Gdi <= 2 && after.User - before.User <= 2, $"做光标再释放后对象数涨了（GDI {before.Gdi} → {after.Gdi}，USER {before.User} → {after.User}）");
+        }
+        catch (Exception e) { Problems.Add("本机光标换算：做光标出错：" + e.Message); }
+    }
+
+    /// <summary>
+    /// 本机光标（docs/protocol.md 8.3.1）：Windows 被控端报光标形状 → 开 ClientCursor + CursorShapes，画面上的光标按远端形状做
+    /// （本机按 125%：150% 的屏 48 像素 → 40，100% 的屏 32 → 40，热点同比）；移到记事本正文换 I 形、任务栏图标换手形；在正文里打字远端藏光标 →
+    /// 画面上隐藏，鼠标一动恢复；录像时被控端把光标画回画面、本机隐藏，录完恢复；换屏后新画面流重新下发；macOS 被控端（不报形状）只隐藏本机光标、一条设置都不发。
+    /// 离屏截图里没有系统光标，所以核对画面元素的 Cursor 是用哪个形状、多大做的；另截三种形状换算后的样子
+    /// </summary>
+    private static void CheckRemoteCursor(AppModel app, RemoteTab r, FrameworkElement root, string prefix, bool zh)
+    {
+        void Expect(bool ok, string what) { if (!ok) Problems.Add("本机光标：" + what); }
+        if (!Wait("光标检查前的画面", () => r.Phase == RemotePhase.Streaming)) return;
+        if (r.Channel is not MockDisplayChannel ch)
+        {
+            Problems.Add("本机光标：拿不到模拟的画面通道");
+            return;
+        }
+        Expect(r.CursorMode == LocalCursorMode.Shape && ch.ClientCursor && ch.CursorShapes,
+            $"Windows 被控端应开本机光标与形状（{r.CursorMode}，ClientCursor={ch.ClientCursor}，CursorShapes={ch.CursorShapes}）");
+
+        void ExpectShape(string where, MockCursorKind kind, int size, int hotX, int hotY)
+        {
+            var want = MockCursors.Shape(kind, r.Display?.Scale ?? 1f);
+            if (!Ui.WaitFor(() => r.ShapeCursor is { } c && c.Id == want.Id && ReferenceEquals(r.PictureCursor, c.Cursor), 3000))
+            {
+                Problems.Add($"本机光标：{where}画面上的光标不是远端的 {kind}（用法 {r.CursorMode}，形状 {r.ShapeCursor?.Id}，应为 {want.Id}）");
+                return;
+            }
+            var s = r.ShapeCursor!;
+            Expect(s.Width == size && s.Height == size && s.HotX == hotX && s.HotY == hotY,
+                $"{where}{kind} 换算不对：远端 {want.Width}×{want.Height} 热点 ({want.HotX},{want.HotY}) → 本机 {s.Width}×{s.Height} 热点 ({s.HotX},{s.HotY})，应为 {size}×{size} ({hotX},{hotY})");
+        }
+        void Move(MockDisplayChannel c, MockCursorKind kind)
+        {
+            var (x, y) = c.PointFor(kind);
+            c.SendInput(new InputEvent.MouseMove(x, y));
+        }
+
+        // 1. 主屏（2560×1440，150%）：箭头、I 形、手形
+        ExpectShape("打开画面后", MockCursorKind.Arrow, 40, 0, 0);
+        Move(ch, MockCursorKind.IBeam);
+        ExpectShape("移到记事本正文", MockCursorKind.IBeam, 40, 20, 20);
+        Move(ch, MockCursorKind.Hand);
+        ExpectShape("移到任务栏图标", MockCursorKind.Hand, 40, 15, 2);
+
+        // 2. 在正文里打字：远端藏光标 → 画面上隐藏；鼠标一动恢复（退格键，不改模拟画面里的文字）
+        Move(ch, MockCursorKind.IBeam);
+        ExpectShape("回到正文", MockCursorKind.IBeam, 40, 20, 20);
+        ch.SendInput(new InputEvent.Key(0x2A, true));
+        ch.SendInput(new InputEvent.Key(0x2A, false));
+        Expect(Ui.WaitFor(() => ReferenceEquals(r.PictureCursor, System.Windows.Input.Cursors.None) && r.ShapeCursor == null, 3000), "远端打字藏起光标后，画面上的本机光标没有隐藏");
+        Move(ch, MockCursorKind.IBeam);
+        ExpectShape("打字后鼠标一动", MockCursorKind.IBeam, 40, 20, 20);
+
+        // 3. 录像：被控端把光标画回画面，本机隐藏；录完恢复
+        r.ToggleRecording();
+        if (Wait("光标检查里开始录像", () => r.Recording))
+        {
+            Expect(r.CursorMode == LocalCursorMode.Hidden && ReferenceEquals(r.PictureCursor, System.Windows.Input.Cursors.None) && !ch.ClientCursor && !ch.CursorShapes,
+                $"录像时应让画面里画光标、本机隐藏（{r.CursorMode}，ClientCursor={ch.ClientCursor}，CursorShapes={ch.CursorShapes}）");
+            var frames = r.FramesDecoded;
+            Move(ch, MockCursorKind.IBeam);
+            Wait("录像时画面里的光标", () => r.FramesDecoded > frames);
+            Ui.Pump(150);
+            Capture($"{prefix}-44-remote-cursor-recording", root);
+            r.ToggleRecording();
+            Expect(!r.Recording && r.CursorMode == LocalCursorMode.Shape && ch.ClientCursor && ch.CursorShapes, $"录完没有改回本机光标（{r.CursorMode}，ClientCursor={ch.ClientCursor}）");
+            ExpectShape("录完", MockCursorKind.IBeam, 40, 20, 20);
+            ClearToast(app);
+        }
+
+        // 4. 换到第二块屏（1920×1080，100%）：新画面流重新下发，形状按这块屏的缩放换算；再换回主屏
+        var primary = r.DisplayId;
+        if (r.Displays.FirstOrDefault(d => d.Id != primary && !d.IsVirtual) is { } second)
+        {
+            Ui.Run(() => r.Open(second.Id));
+            if (Wait("换屏后的画面", () => r.Phase == RemotePhase.Streaming && r.DisplayId == second.Id && r.Channel is MockDisplayChannel c2 && !ReferenceEquals(c2, ch)))
+            {
+                ExpectCursorResent(r, "换屏后");
+                ExpectShape("换屏后", MockCursorKind.Arrow, 40, 1, 1);
+                if (r.Channel is MockDisplayChannel c2)
+                {
+                    Move(c2, MockCursorKind.IBeam);
+                    ExpectShape("第二块屏的正文", MockCursorKind.IBeam, 40, 20, 20);
+                }
+            }
+            Ui.Run(() => r.Open(primary));
+            if (Wait("换回主屏的画面", () => r.Phase == RemotePhase.Streaming && r.DisplayId == primary)) ExpectCursorResent(r, "换回主屏后");
+        }
+
+        // 5. 三种形状换成本机光标后的样子（远端 150%；本机 100% / 125% / 200%）
+        Capture($"{prefix}-45-remote-cursor-shapes", CursorPreview(zh), new Size(1080, 520));
+
+        // 6. macOS 被控端只报 client_cursor、不报形状：不发任何光标设置（老版本会关流），画面里照旧画着远端光标，本机光标在画面上隐藏
+        var officeTab = r.Id;
+        app.OpenRemoteDesktop("dev-imac");
+        if (app.ActiveTab is RemoteTab mac && !ReferenceEquals(mac, r))
+        {
+            if (Wait("macOS 被控端的画面", () => mac.Phase == RemotePhase.Streaming) && mac.Channel is MockDisplayChannel mc)
+            {
+                Expect(mac.CursorMode == LocalCursorMode.Hidden && ReferenceEquals(mac.PictureCursor, System.Windows.Input.Cursors.None) && !mc.ClientCursor && !mc.CursorShapes,
+                    $"不报形状的被控端应只隐藏本机光标（{mac.CursorMode}，ClientCursor={mc.ClientCursor}，CursorShapes={mc.CursorShapes}）");
+                var frames = mac.FramesDecoded;
+                Move(mc, MockCursorKind.Hand);
+                Wait("macOS 画面里的光标", () => mac.FramesDecoded > frames);
+                Ui.Pump(150);
+                Capture($"{prefix}-46-remote-cursor-legacy-host", root);
+            }
+            app.CloseTab(mac.Id);
+        }
+        else Problems.Add("本机光标：没有打开 macOS 被控端的远程画面");
+        app.ActivateTab(officeTab);
+        Wait("回到 Windows 被控端的画面", () => app.ActiveTab is RemoteTab { Phase: RemotePhase.Streaming });
+    }
+
+    /// <summary>三种远端形状换成本机光标后的像素（远端 150% 的屏；本机 100% / 125% / 200%），放大 2 倍、最近邻，红点是热点</summary>
+    private static FrameworkElement CursorPreview(bool zh)
+    {
+        const int zoom = 2;
+        var panel = new StackPanel { Margin = new Thickness(24) };
+        foreach (var dpi in new[] { 1.0, 1.25, 2.0 })
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
+            row.Children.Add(new TextBlock
+            {
+                Text = (zh ? "本机 " : "Local ") + (dpi * 100).ToString(CultureInfo.InvariantCulture) + "%", Width = 110, FontSize = 13,
+                Foreground = Th.Text, VerticalAlignment = VerticalAlignment.Center,
+            });
+            foreach (var kind in new[] { MockCursorKind.Arrow, MockCursorKind.IBeam, MockCursorKind.Hand })
+            {
+                var shape = MockCursors.Shape(kind, 1.5f);
+                var (w, h, hx, hy) = RemoteCursors.TargetSize(shape.Width, shape.Height, shape.HotX, shape.HotY, 1.5, dpi);
+                foreach (var bg in new[] { Colors.White, Color.FromRgb(0x24, 0x24, 0x28) })
+                {
+                    var img = new Image { Source = RemoteCursors.Preview(shape, 1.5, dpi), Width = w * zoom, Height = h * zoom, Stretch = Stretch.Fill };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.NearestNeighbor);
+                    var cell = new Grid { Width = w * zoom, Height = h * zoom };
+                    cell.Children.Add(img);
+                    cell.Children.Add(new System.Windows.Shapes.Rectangle
+                    {
+                        Width = zoom, Height = zoom, Fill = Brushes.Red, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(hx * zoom, hy * zoom, 0, 0),
+                    });
+                    row.Children.Add(new Border { Background = new SolidColorBrush(bg), Padding = new Thickness(8), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Top, Child = cell });
+                }
+            }
+            panel.Children.Add(row);
+        }
+        return new Border { Background = Th.Content, Child = panel };
     }
 
     /// <summary>本机一侧用的假主目录（文件名、时间都固定）</summary>
@@ -1206,6 +1425,9 @@ internal static class SelfTest
                 ClearToast(app);
             }
         }
+
+        // 本机光标（远端光标形状）
+        if (app.ActiveTab is RemoteTab remoteCursor) CheckRemoteCursor(app, remoteCursor, root, prefix, zh);
 
         // 复制粘贴文件
         if (app.ActiveTab is RemoteTab remote4) CheckFileClip(remote4, root, prefix);

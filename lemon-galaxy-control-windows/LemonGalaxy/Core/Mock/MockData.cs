@@ -102,6 +102,9 @@ internal static class MockData
         // clipboard_offer：复制文件时只交换清单，粘贴时才传（protocol.md 8.4.1，新版被控端都有）
         if (d.Platform is Platform.Windows or Platform.Macos) c.AddRange(new[] { "display", "input", "clipboard", "clipboard_offer", "screenshot", "ui_tree" });
         if (d.Platform == Platform.Windows) c.Add("privacy");
+        // 本机光标（protocol.md 8.3.1）：Windows 被控端能报光标形状；macOS 被控端只能本机画光标、不报形状，主控端按老被控端处理（画面上隐藏本机光标）
+        if (d.Platform is Platform.Windows or Platform.Macos) c.Add("client_cursor");
+        if (d.Platform == Platform.Windows) c.Add("cursor_shape");
         // 与内核一致：对方给了听声音的权限才有 "audio"
         if ((d.Platform is Platform.Windows or Platform.Macos) && PermissionsFor(d).Audio) c.Add("audio");
         // 与内核一致：被控端装了虚拟屏驱动、主控有控制权限才有（Windows、macOS 最多 3 块）

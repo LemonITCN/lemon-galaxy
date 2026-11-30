@@ -8,8 +8,10 @@ using System.Runtime.InteropServices;
 namespace LemonGalaxy.Core.Mock;
 
 /// <summary>
-/// 假远程桌面：用 GDI+ 画一张「被控端桌面」，按帧率经 VideoSink（on_config / on_frame / on_cursor）推给界面，
+/// 假远程桌面：用 GDI+ 画一张「被控端桌面」，按帧率经 VideoSink（on_config / on_frame / on_cursor / on_cursor_shape）推给界面，
 /// 数据路径与真内核一致；只是帧内容不是 H.264，而是「LGMK + 宽 + 高 + BGRA」原始帧，由 MockFrameDecoder 还原。
+/// 光标与真被控端一样：平时画在画面里；主控端要求本机画光标（ClientCursor）时画面里不画、报位置，要形状（CursorShapes）时
+/// 先报一次当前形状，移到别的区域换形状时再报（docs/protocol.md 8.3.1）。对端能力里没有的设置收到了按出错记日志（真老被控端会关流）。
 /// </summary>
 internal sealed class MockDisplayChannel : ICoreDisplay
 {
@@ -26,6 +28,14 @@ internal sealed class MockDisplayChannel : ICoreDisplay
     /// <summary>模拟录像：不写文件，只记下路径与开始时间（Clock 毫秒，selftest 下时钟冻结）</summary>
     private string? recordPath;
     private long recordStartMs;
+    /// <summary>对端能力（模拟数据）：能不能本机画光标、能不能报光标形状</summary>
+    private readonly bool clientCursorCap, cursorShapeCap;
+    private bool clientCursor, shapes;
+    /// <summary>光标显示着（在记事本正文里打字时被控端把光标藏起来，鼠标一动又显示）</summary>
+    private bool cursorVisible = true;
+    private MockCursorKind cursorKind = MockCursorKind.Arrow;
+    /// <summary>最近一次报出去的形状 id（换了才再报）</summary>
+    private ulong sentShapeId;
 
     public MockDisplayChannel(DeviceInfo device, DisplayInfo display, DisplayOptions options, VideoSink sink, bool zh, bool live)
     {
@@ -37,7 +47,10 @@ internal sealed class MockDisplayChannel : ICoreDisplay
         var scale = Math.Min(1.0, 1280.0 / Math.Max(display.Width, display.Height));
         w = (int)(display.Width * scale) & ~1;
         h = (int)(display.Height * scale) & ~1;
-        renderer = new MockDesktopRenderer(device, zh, w, h);
+        renderer = new MockDesktopRenderer(device, zh, w, h) { CursorScale = display.Scale > 0 ? display.Scale : 1f, StreamScale = (float)w / display.Width, DrawCursor = true };
+        var caps = MockData.Capabilities(device);
+        clientCursorCap = caps.Contains("client_cursor");
+        cursorShapeCap = caps.Contains("cursor_shape");
         var fps = Math.Max(5, Math.Min((int)options.MaxFps, 15));
         sink.OnConfig(VideoCodec.H264, (uint)w, (uint)h);
         timer = new Timer(_ => Render(), null, 0, live ? 1000 / fps : Timeout.Infinite);
@@ -57,36 +70,121 @@ internal sealed class MockDisplayChannel : ICoreDisplay
 
     private (int x, int y) ToStream(int x, int y) => ((int)((double)x * w / display.Width), (int)((double)y * h / display.Height));
 
+    private (int x, int y) ToDisplay(float x, float y) => ((int)Math.Round(x * display.Width / w), (int)Math.Round(y * display.Height / h));
+
+    /// <summary>selftest：某种光标所在区域里的一个点（被控屏幕像素，MouseMove 用）</summary>
+    public (int x, int y) PointFor(MockCursorKind kind)
+    {
+        var p = renderer.PointFor(kind);
+        return ToDisplay(p.X, p.Y);
+    }
+
+    /// <summary>主控端在本机画光标（selftest 核对）</summary>
+    public bool ClientCursor { get { lock (lk) return clientCursor; } }
+    /// <summary>主控端要了光标形状（selftest 核对）</summary>
+    public bool CursorShapes { get { lock (lk) return shapes; } }
+
     public void SendInput(InputEvent e)
     {
+        CursorShapeInfo? shapeOut = null;
+        (int x, int y, bool visible)? cursorOut = null;
         lock (lk)
         {
             switch (e)
             {
                 case InputEvent.MouseMove m:
-                    renderer.Cursor = ToStream(m.X, m.Y);
-                    sink.OnCursor(m.X, m.Y, true);
+                    var sp = ToStream(m.X, m.Y);
+                    renderer.Cursor = sp;
+                    cursorKind = renderer.ShapeAt(sp.x, sp.y);
+                    renderer.CursorKind = cursorKind;
+                    cursorVisible = true;
+                    renderer.CursorHidden = false;
+                    if (clientCursor) cursorOut = (m.X, m.Y, true);
+                    if (shapes)
+                    {
+                        var shape = MockCursors.Shape(cursorKind, renderer.CursorScale);
+                        if (shape.Id != sentShapeId)
+                        {
+                            sentShapeId = shape.Id;
+                            shapeOut = shape;
+                        }
+                    }
                     break;
                 case InputEvent.MouseButton b when b.Down:
                     renderer.Clicks.Add((ToStream(b.X, b.Y), DateTime.Now));
                     break;
                 case InputEvent.Text t:
                     renderer.Typed += t.TextValue;
+                    HideWhileTyping(ref cursorOut);
                     break;
                 case InputEvent.Key k when k.Down:
                     if (k.HidUsage == 0x2A && renderer.Typed.Length > 0) renderer.Typed = renderer.Typed.Substring(0, renderer.Typed.Length - 1);
                     else if (k.HidUsage == 0x28) renderer.Typed += "\n";
                     else if (k.HidUsage >= 0x04 && k.HidUsage <= 0x1D) renderer.Typed += (char)('a' + (int)k.HidUsage - 0x04);
                     else if (k.HidUsage == 0x2C) renderer.Typed += " ";
+                    if (k.HidUsage is >= 0x04 and <= 0x2C) HideWhileTyping(ref cursorOut);
                     break;
             }
         }
+        if (shapeOut != null) sink.OnCursorShape(shapeOut);
+        if (cursorOut is { } c) sink.OnCursor(c.x, c.y, c.visible);
         // 模拟端不跑定时器时（selftest），输入后补一帧
         Render();
     }
 
+    /// <summary>与 Windows「打字时隐藏指针」一样：光标在记事本正文里时打字把它藏起来，鼠标一动再显示</summary>
+    private void HideWhileTyping(ref (int x, int y, bool visible)? cursorOut)
+    {
+        if (!cursorVisible || cursorKind != MockCursorKind.IBeam) return;
+        cursorVisible = false;
+        renderer.CursorHidden = true;
+        if (clientCursor)
+        {
+            var (x, y) = ToDisplay(renderer.Cursor.x, renderer.Cursor.y);
+            cursorOut = (x, y, false);
+        }
+    }
+
     public void RequestKeyframe() { }
     public void SetBitrate(uint kbps) { }
+
+    public void SetClientCursor(bool on)
+    {
+        lock (lk)
+        {
+            if (!clientCursorCap)
+            {
+                Log.Error("模拟内核：对端能力里没有 client_cursor，却收到了 ClientCursor（老被控端会关流）");
+                return;
+            }
+            clientCursor = on;
+            renderer.DrawCursor = !on;
+        }
+        // 画面里画不画光标变了：出一帧新的
+        Render();
+    }
+
+    public void SetCursorShapes(bool on)
+    {
+        CursorShapeInfo? now = null;
+        lock (lk)
+        {
+            if (!cursorShapeCap)
+            {
+                Log.Error("模拟内核：对端能力里没有 cursor_shape，却收到了 CursorShapes");
+                return;
+            }
+            shapes = on;
+            sentShapeId = 0;
+            if (on)
+            {
+                // 刚打开：先报一次当前形状
+                now = MockCursors.Shape(cursorKind, renderer.CursorScale);
+                sentShapeId = now.Id;
+            }
+        }
+        if (now != null) sink.OnCursorShape(now);
+    }
 
     public void Stop()
     {
@@ -165,6 +263,11 @@ internal sealed class MockDesktopRenderer
     private readonly bool zh;
     public readonly int W, H;
     public (int x, int y) Cursor = (-100, -100);
+    /// <summary>画面里画光标（被控端没被要求本机画光标时）；形状、这块屏的缩放、画面相对屏幕像素的缩放</summary>
+    public bool DrawCursor;
+    public bool CursorHidden;
+    public MockCursorKind CursorKind = MockCursorKind.Arrow;
+    public float CursorScale = 1f, StreamScale = 1f;
     public readonly List<((int x, int y) p, DateTime at)> Clicks = new();
     public string Typed = "";
     private Bitmap? background;
@@ -189,6 +292,33 @@ internal sealed class MockDesktopRenderer
 
     /// <summary>记事本「保存」按钮在画面里的位置（AI 点击演示用）</summary>
     public PointF SaveButtonPoint => new(EditorRect.Right - 40 * U, EditorRect.Top + 15 * U);
+
+    /// <summary>手形光标的区域：任务栏图标与桌面图标（Windows）、程序坞（macOS）</summary>
+    private IEnumerable<RectangleF> HandAreas()
+    {
+        if (IsWindows)
+        {
+            yield return new RectangleF(W / 2f - 150 * U, H - 40 * U, 5 * 50 * U + 32 * U, 32 * U);
+            for (var i = 0; i < 4; i++) yield return new RectangleF(24 * U, (24 + i * 96) * U, 56 * U, 48 * U);
+        }
+        else yield return new RectangleF(W / 2f - 240 * U, H - 74 * U, 480 * U, 64 * U);
+    }
+
+    /// <summary>画面像素处的光标形状：记事本正文是 I 形，图标上是手形，别处是箭头</summary>
+    public MockCursorKind ShapeAt(int x, int y)
+    {
+        var r = EditorRect;
+        if (x >= r.Left && x < r.Right && y >= r.Top + 30 * U && y < r.Bottom) return MockCursorKind.IBeam;
+        return HandAreas().Any(a => a.Contains(x, y)) ? MockCursorKind.Hand : MockCursorKind.Arrow;
+    }
+
+    /// <summary>某种光标所在区域的中心附近（画面像素，selftest 用）</summary>
+    public PointF PointFor(MockCursorKind kind) => kind switch
+    {
+        MockCursorKind.IBeam => new PointF(EditorRect.X + EditorRect.Width / 2, EditorRect.Y + EditorRect.Height * 0.6f),
+        MockCursorKind.Hand => IsWindows ? new PointF(W / 2f - 150 * U + 16 * U, H - 24 * U) : new PointF(W / 2f, H - 42 * U),
+        _ => new PointF(W * 0.3f, H * 0.08f),
+    };
 
     private static GraphicsPath Rounded(RectangleF r, float rad)
     {
@@ -330,6 +460,15 @@ internal sealed class MockDesktopRenderer
             var rad = (8 + 26 * k) * U;
             using var pen = new Pen(Color.FromArgb((int)(230 * (1 - k)), 255, 204, 0), 3 * U);
             g.DrawEllipse(pen, p.x - rad, p.y - rad, rad * 2, rad * 2);
+        }
+        // 光标画在最上面（主控端本机画光标时不画）：按屏幕像素的图缩到画面像素，热点对准位置
+        if (DrawCursor && !CursorHidden && Cursor.x >= 0 && Cursor.y >= 0 && Cursor.x < W && Cursor.y < H)
+        {
+            var shape = MockCursors.Shape(CursorKind, CursorScale);
+            var img = MockCursors.Image(CursorKind, CursorScale);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            // 同一张图几路画面共用，GDI+ 不许同时读
+            lock (img) g.DrawImage(img, Cursor.x - shape.HotX * StreamScale, Cursor.y - shape.HotY * StreamScale, shape.Width * StreamScale, shape.Height * StreamScale);
         }
     }
 

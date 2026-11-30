@@ -227,6 +227,8 @@ internal sealed class RealDisplay : ICoreDisplay
     public void SendInput(InputEvent e) => d.SendInput(e);
     public void RequestKeyframe() => d.RequestKeyframe();
     public void SetBitrate(uint kbps) => d.SetBitrate(kbps);
+    public void SetClientCursor(bool on) => d.SetClientCursor(on);
+    public void SetCursorShapes(bool on) => d.SetCursorShapes(on);
     public void Stop() => d.Stop();
     public Task StartRecording(string path, bool withAudio) => d.StartRecording(path, withAudio);
     public RecordingInfo StopRecording() => d.StopRecording();

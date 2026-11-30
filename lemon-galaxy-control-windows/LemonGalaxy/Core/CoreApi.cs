@@ -226,6 +226,12 @@ internal interface ICoreDisplay
     void SendInput(InputEvent e);
     void RequestKeyframe();
     void SetBitrate(uint kbps);
+    /// <summary>主控端在本机画光标：被控端画面里不再画光标，位置经 VideoSink.OnCursor 告知。
+    /// 只在对端能力列表有 "client_cursor" 时调用（老版本被控端收到不认识的消息会关流）</summary>
+    void SetClientCursor(bool on);
+    /// <summary>要远端光标形状：经 VideoSink.OnCursorShape 送来，打开时先来一次当前形状。只在对端能力列表有 "cursor_shape" 时调用
+    /// （docs/protocol.md 8.3.1）</summary>
+    void SetCursorShapes(bool on);
     /// <summary>关画面；正在录像时内核会自动结束录像</summary>
     void Stop();
     /// <summary>开始录像到 path（分片 MP4，不重新编码）；withAudio 时把正在收听的声音一起录</summary>
