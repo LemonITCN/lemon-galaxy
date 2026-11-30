@@ -165,9 +165,12 @@ PIDS+=($WPID)
 sleep 2
 # 主控端这一侧与服务器之间的 UDP 中转按 25% 丢包；命令跑 6 秒，够丢包统计攒满再切到 TCP 中转
 SLOW="sleep 6; echo via-lossy"
-[ "$WIN" = 1 ] && SLOW="ping -n 7 127.0.0.1 >nul & echo via-lossy"
+# Windows 上远程执行默认用 PowerShell（galaxy-host win::default_shell），要写 PowerShell 语法
+[ "$WIN" = 1 ] && SLOW="Start-Sleep -Seconds 6; echo via-lossy"
 out="$(LEMON_GALAXY_FORCE_RELAY=udp LEMON_GALAXY_TEST_UDP_LOSS=25 timeout 90 "$BIN/galaxy-dev" --data "$WORK/ctl" exec "" "$SLOW" 2>&1 || true)"
 echo "$out" | grep -E "路径|via-|中转" | tail -4
+# 没过时把主控端的完整输出打出来（只看过滤后的几行查不出原因）
+echo "$out" | grep -q "另开 TCP 中转" && echo "$out" | grep -q "via-lossy" || echo "$out" | tail -30
 echo "$out" | grep -q "另开 TCP 中转" || fail "UDP 中转丢包时没有另开 TCP 中转"
 echo "$out" | grep -q "via-lossy" || fail "UDP 中转丢包时命令没跑完"
 kill "$WPID" 2>/dev/null || true
