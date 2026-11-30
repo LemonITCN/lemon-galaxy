@@ -5,6 +5,7 @@ import android.media.MediaFormat
 import android.os.Build
 import android.util.Log
 import android.view.Surface
+import cn.lemonit.galaxy.core.bridge.CursorShapeInfo
 import cn.lemonit.galaxy.core.bridge.VideoCodec
 import cn.lemonit.galaxy.core.bridge.VideoSink
 import java.util.concurrent.ArrayBlockingQueue
@@ -21,6 +22,8 @@ class VideoDecoder(
     private val requestKeyframe: () -> Unit,
     private val onVideoSize: (Int, Int) -> Unit,
     private val onCursorChanged: (Int, Int, Boolean) -> Unit,
+    /** 远端光标形状（开了 setCursorShapes 才有；在内核回调线程上） */
+    private val onCursorShapeChanged: (CursorShapeInfo) -> Unit = {},
     private val onClosedByRemote: (String) -> Unit = {},
     /** 每路画面（每次 onConfig 之后）真正显示出第一帧时调用一次（在解码线程上） */
     private val onFrameShown: () -> Unit = {},
@@ -77,6 +80,8 @@ class VideoDecoder(
     }
 
     override fun onCursor(x: Int, y: Int, visible: Boolean) = onCursorChanged(x, y, visible)
+
+    override fun onCursorShape(shape: CursorShapeInfo) = onCursorShapeChanged(shape)
 
     /** 画面流被被控端或内核关闭（权限变化、屏幕拔出、连接断开等）。 */
     override fun onClosed(reason: String) {

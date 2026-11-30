@@ -130,6 +130,8 @@ internal class MockPeerSession(
         capabilities = buildList {
             addAll(listOf("terminal", "files", "exec", "clipboard", "port_forward"))
             if (hasGui) addAll(listOf("display", "input", "screenshot", "ui_tree", "privacy", "audio"))
+            // 鼠标模式本机画光标、按远端形状画（docs/protocol.md 8.3.1）
+            if (hasGui) addAll(listOf("client_cursor", "cursor_shape"))
             if (hasGui) addAll(listOf("virtual_display", "virtual_display_max=$VIRTUAL_DISPLAY_MAX"))
         },
         path = currentPath,

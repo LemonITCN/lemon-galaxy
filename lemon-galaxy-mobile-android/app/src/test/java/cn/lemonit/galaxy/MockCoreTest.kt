@@ -284,6 +284,7 @@ class MockCoreTest {
                 frames.incrementAndGet()
             }
             override fun onCursor(x: Int, y: Int, visible: Boolean) = Unit
+            override fun onCursorShape(shape: cn.lemonit.galaxy.core.bridge.CursorShapeInfo) = Unit
             override fun onClosed(reason: String) = Unit
         }
         val ch = pc.openDisplay(cn.lemonit.galaxy.core.bridge.DisplayOptions(1u, 30u, 0u, listOf(cn.lemonit.galaxy.core.bridge.VideoCodec.H264), false), sink)

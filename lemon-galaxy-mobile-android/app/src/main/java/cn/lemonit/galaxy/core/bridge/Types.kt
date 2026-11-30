@@ -320,6 +320,19 @@ data class DisplayInfo(
 
 enum class VideoCodec { H264, H265 }
 
+/**
+ * 远端光标形状（docs/protocol.md 8.3.1）：[rgba] 每像素 4 字节、行优先、不预乘；尺寸是被控端这块屏的像素（最大 256×256），
+ * 热点（[hotX], [hotY]）在图内。[id] 是图像内容的指纹，同一形状 id 相同，可按 id 缓存。
+ */
+class CursorShapeInfo(
+    val id: ULong,
+    val width: UInt,
+    val height: UInt,
+    val hotX: UInt,
+    val hotY: UInt,
+    val rgba: ByteArray,
+)
+
 /** 录完的录像。被控端分辨率中途变了会分成几个文件。 */
 data class RecordingInfo(
     val paths: List<String>,

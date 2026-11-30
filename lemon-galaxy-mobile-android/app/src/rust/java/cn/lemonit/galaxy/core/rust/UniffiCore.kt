@@ -60,6 +60,7 @@ import uniffi.galaxy_ffi.AgentListener as FAgentListener
 import uniffi.galaxy_ffi.AudioPlayback as FAudioPlayback
 import uniffi.galaxy_ffi.ClientListener as FClientListener
 import uniffi.galaxy_ffi.ClientState as FClientState
+import uniffi.galaxy_ffi.CursorShapeInfo as FCursorShapeInfo
 import uniffi.galaxy_ffi.DisplayChannel as FDisplayChannel
 import uniffi.galaxy_ffi.FileClient as FFileClient
 import uniffi.galaxy_ffi.GalaxyClient as FGalaxyClient
@@ -242,6 +243,7 @@ internal class UniffiPeer(private val p: FPeerSession) : PeerSessionInterface {
                     override fun onConfig(codec: FVideoCodec, width: UInt, height: UInt) = sink.onConfig(codec.toBridge(), width, height)
                     override fun onFrame(data: ByteArray, ptsUs: ULong, keyframe: Boolean) = sink.onFrame(data, ptsUs, keyframe)
                     override fun onCursor(x: Int, y: Int, visible: Boolean) = sink.onCursor(x, y, visible)
+                    override fun onCursorShape(shape: FCursorShapeInfo) = sink.onCursorShape(shape.toBridge())
                     override fun onClosed(reason: String) = sink.onClosed(reason)
                 },
             ),
@@ -358,6 +360,7 @@ internal class UniffiDisplay(private val d: FDisplayChannel) : DisplayChannelInt
     override fun requestKeyframe() = d.requestKeyframe()
     override fun setBitrate(kbps: UInt) = d.setBitrate(kbps)
     override fun setClientCursor(on: Boolean) = d.setClientCursor(on)
+    override fun setCursorShapes(on: Boolean) = d.setCursorShapes(on)
     override fun stop() = d.stop()
     override suspend fun startRecording(path: String, withAudio: Boolean) = ffi { d.startRecording(path, withAudio) }
     override fun stopRecording(): RecordingInfo = ffi { d.stopRecording().toBridge() }

@@ -144,7 +144,8 @@ private data class Notice(val title: String, val subtitle: String? = null)
  * 远程桌面：画面（硬件解码 SurfaceView，测试时为占位图）+ 手势 + 右侧贴边菜单。
  * [video] 由调用方提供，传入的 Modifier 已带好位置与尺寸（始终按被控屏幕比例，放大后可以超出屏幕）。
  * 光标位置由本机记（[RemoteViewState.pointer]，手指一动立即更新）。鼠标模式且被控端支持 "client_cursor" 时，
- * 被控端画面里不画光标，箭头在这里本地画（跟手）；其余情况光标在画面里，这里不再叠加。
+ * 被控端画面里不画光标，指针在这里本地画（跟手）：被控端还报光标形状（"cursor_shape"）时画远端的形状，否则画内置箭头；
+ * 其余情况光标在画面里，这里不再叠加。
  */
 @Composable
 fun RemoteDesktopScreen(
@@ -339,7 +340,7 @@ fun RemoteDesktopScreen(
                 )
             }
             if (ui.localCursor && ui.status == RemoteStatus.STREAMING) {
-                LocalPointerArrow(state.pointer, { state.viewport }, Modifier.fillMaxSize())
+                LocalPointerView(state.pointer, { state.viewport }, ui.cursorShape, ui.display?.scale ?: 1f, Modifier.fillMaxSize())
             }
             if (ui.status == RemoteStatus.RECONNECTING || ui.status == RemoteStatus.FAILED) {
                 // 断线重连 / 失败：最后一帧留着变暗

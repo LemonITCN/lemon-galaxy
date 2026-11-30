@@ -50,6 +50,7 @@ import cn.lemonit.galaxy.core.bridge.FileEntry
 import cn.lemonit.galaxy.core.bridge.InputEvent
 import cn.lemonit.galaxy.core.bridge.VaultData
 import cn.lemonit.galaxy.core.mock.MockCore
+import cn.lemonit.galaxy.core.mock.MockCursors
 import cn.lemonit.galaxy.core.mock.MockData
 import cn.lemonit.galaxy.core.platform.MemorySecureStore
 import cn.lemonit.galaxy.data.AppLanguage
@@ -86,6 +87,7 @@ import cn.lemonit.galaxy.ui.hosts.HostsScreen
 import cn.lemonit.galaxy.ui.hosts.HostsSubTab
 import cn.lemonit.galaxy.ui.hosts.sshViaText
 import cn.lemonit.galaxy.ui.login.LoginScreen
+import cn.lemonit.galaxy.ui.remote.CursorShapes
 import cn.lemonit.galaxy.ui.remote.RemoteActions
 import cn.lemonit.galaxy.ui.remote.RemoteDesktopScreen
 import cn.lemonit.galaxy.ui.remote.RemotePanel
@@ -750,6 +752,60 @@ class ScreenshotTest {
     /** 重连都不成：原因 + 重试 / 关闭 */
     @Test @Config(qualifiers = PHONE_LAND_ZH)
     fun remoteFailedZhDark() = remote(true, "remote_failed", edit = { it.copy(status = RemoteStatus.FAILED, error = "设备离线") })
+
+    // ---------------- 本地指针按远端光标形状画 ----------------
+
+    /**
+     * 鼠标模式、被控端报光标形状（模拟 Windows 主屏 1920×1080、缩放 1.25，形状 40×40）：指针画远端的形状，
+     * 热点对准光标位置，和画面里一样大（画面缩得很小时有下限）。[visible] 为假时远端隐藏了光标：画半透明内置箭头。
+     */
+    private fun pointer(
+        dark: Boolean,
+        name: String,
+        kind: MockCursors.Kind,
+        x: Int,
+        y: Int,
+        visible: Boolean = true,
+        zoom: Float = 1f,
+    ) = remote(
+        dark, name,
+        edit = { u ->
+            val shape = CursorShapes.convert(MockCursors.shape(kind, u.display?.scale ?: 1f))
+            u.copy(clientCursor = true, cursorShapes = true, cursorShape = shape, cursorX = x, cursorY = y)
+        },
+    ) { view ->
+        if (!visible) view.pointer.hostReport(x, y, false, MockData.NOW)
+        if (zoom > 1f) {
+            val (vx, vy) = view.viewport.toView(x, y)
+            view.viewport = view.viewport.zoomedTo(zoom, vx, vy)
+        }
+    }
+
+    /** 终端文字上：I 形 */
+    @Test @Config(qualifiers = PHONE_LAND_ZH)
+    fun remotePointerIbeamZhDark() = pointer(true, "remote_pointer_ibeam", MockCursors.Kind.IBEAM, 520, 330)
+
+    @Test @Config(qualifiers = PHONE_ZH)
+    fun remotePointerIbeamPortraitZhLight() = pointer(false, "remote_pointer_ibeam", MockCursors.Kind.IBEAM, 520, 330)
+
+    /** 文件列表上：手形 */
+    @Test @Config(qualifiers = PHONE_LAND_EN)
+    fun remotePointerHandEnLight() = pointer(false, "remote_pointer_hand", MockCursors.Kind.HAND, 1490, 324)
+
+    /** 桌面空白处：箭头 */
+    @Test @Config(qualifiers = PHONE_LAND_ZH)
+    fun remotePointerArrowZhLight() = pointer(false, "remote_pointer_arrow", MockCursors.Kind.ARROW, 1400, 840)
+
+    @Test @Config(qualifiers = PHONE_LAND_EN)
+    fun remotePointerArrowEnDark() = pointer(true, "remote_pointer_arrow", MockCursors.Kind.ARROW, 1400, 840)
+
+    /** 放大 3 倍：形状跟着画面变大 */
+    @Test @Config(qualifiers = PHONE_LAND_ZH)
+    fun remotePointerZoomedZhDark() = pointer(true, "remote_pointer_zoomed", MockCursors.Kind.IBEAM, 520, 330, zoom = 3f)
+
+    /** 远端隐藏了光标（如全屏播视频）：半透明内置箭头，位置仍看得见 */
+    @Test @Config(qualifiers = PHONE_LAND_EN)
+    fun remotePointerHiddenEnDark() = pointer(true, "remote_pointer_hidden", MockCursors.Kind.IBEAM, 520, 330, visible = false)
 
     // ---------------- AI ----------------
 

@@ -278,6 +278,9 @@ interface VideoSink {
     /** Annex B 码流。 */
     fun onFrame(data: ByteArray, ptsUs: ULong, keyframe: Boolean)
     fun onCursor(x: Int, y: Int, visible: Boolean)
+
+    /** 远端光标形状变了（只在 [DisplayChannelInterface.setCursorShapes] 打开之后；打开时先来一次当前形状）。 */
+    fun onCursorShape(shape: CursorShapeInfo)
     fun onClosed(reason: String)
 }
 
@@ -291,6 +294,12 @@ interface DisplayChannelInterface {
      * 只在对端能力里有 "client_cursor" 时调用（老版本被控端收到不认识的消息会关流）。
      */
     fun setClientCursor(on: Boolean)
+
+    /**
+     * 要远端光标形状：开着时形状经 [VideoSink.onCursorShape] 送来（打开时先来一次当前形状），本机按形状画指针。
+     * 只在对端能力里有 "cursor_shape"（同时有 "client_cursor"）时调用，与 [setClientCursor] 一起开关（docs/protocol.md 8.3.1）。
+     */
+    fun setCursorShapes(on: Boolean)
 
     /** 关画面；正在录像时内核会顺带结束录像（但不返回信息，要信息先调 [stopRecording]）。 */
     fun stop()

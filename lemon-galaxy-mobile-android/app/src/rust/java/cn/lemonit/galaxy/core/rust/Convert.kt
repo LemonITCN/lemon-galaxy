@@ -18,6 +18,7 @@ import cn.lemonit.galaxy.core.bridge.ComboKey
 import cn.lemonit.galaxy.core.bridge.ConversationConfig
 import cn.lemonit.galaxy.core.bridge.ConversationSummary
 import cn.lemonit.galaxy.core.bridge.CoreConfig
+import cn.lemonit.galaxy.core.bridge.CursorShapeInfo
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
 import cn.lemonit.galaxy.core.bridge.DeviceKind
 import cn.lemonit.galaxy.core.bridge.DisplayInfo
@@ -71,6 +72,7 @@ import uniffi.galaxy_ffi.ComboKey as FComboKey
 import uniffi.galaxy_ffi.ConversationConfig as FConversationConfig
 import uniffi.galaxy_ffi.ConversationSummary as FConversationSummary
 import uniffi.galaxy_ffi.CoreConfig as FCoreConfig
+import uniffi.galaxy_ffi.CursorShapeInfo as FCursorShapeInfo
 import uniffi.galaxy_ffi.DeviceInfo as FDeviceInfo
 import uniffi.galaxy_ffi.DeviceKind as FDeviceKind
 import uniffi.galaxy_ffi.DisplayInfo as FDisplayInfo
@@ -172,6 +174,7 @@ internal fun FTerminalSessionInfo.toBridge() = TerminalSessionInfo(id, title, cr
 internal fun FFileEntry.toBridge() = FileEntry(name, path, kind.toBridge(), size, mode, modifiedAt, owner, group, linkTarget)
 internal fun FDisplayInfo.toBridge() = DisplayInfo(id, name, width, height, scale, primary, isVirtual)
 internal fun FRecordingInfo.toBridge() = RecordingInfo(paths, durationMs, bytes)
+internal fun FCursorShapeInfo.toBridge() = CursorShapeInfo(id, width, height, hotX, hotY, rgba)
 internal fun DisplayOptions.toFfi() = FDisplayOptions(displayId, maxFps, bitrateKbps, codecs.map { it.toFfi() }, viewOnly)
 internal fun ExecRequest.toFfi() = FExecRequest(command, shell, cwd, timeoutMs, maxOutput)
 internal fun FExecResult.toBridge() = ExecResult(code, stdout, stderr, timedOut, truncated, durationMs)

@@ -58,6 +58,7 @@ internal object AnnexB {
 /**
  * 模拟远程画面：循环推送 assets 里预先编码好的 1280x720 H.264 片段（假桌面），
  * 鼠标移动时回报光标位置（和真内核一样按画面像素）。录像把推出去的帧原样写成 MP4（见 [MockRecorder]）。
+ * 要了光标形状（[setCursorShapes]）时先报一次当前形状，之后光标移到不同区域换形状（见 [MockCursors.kindAt]）。
  * 关闭通知与真内核一样是异步、稍晚送达的（主控停下或被控端关流都是）。
  */
 internal class MockDisplayChannel(
@@ -75,6 +76,13 @@ internal class MockDisplayChannel(
     @Volatile private var stopped = false
     @Volatile private var recorder: MockRecorder? = null
     private val job: Job
+
+    /** 光标位置（被控屏幕像素），初始在屏幕中心 */
+    @Volatile private var cursorX = display.width.toInt() / 2
+    @Volatile private var cursorY = display.height.toInt() / 2
+    @Volatile private var shapesOn = false
+    /** 最近报过的形状；没在报形状时为 null */
+    @Volatile private var lastShape: MockCursors.Kind? = null
 
     init {
         val interval = (1000 / fps.coerceIn(1, 60)).toLong()
@@ -105,7 +113,20 @@ internal class MockDisplayChannel(
     private fun cursor(x: Int, y: Int) {
         val w = display.width.toLong().coerceAtLeast(1)
         val h = display.height.toLong().coerceAtLeast(1)
+        cursorX = x
+        cursorY = y
         sink.onCursor((x * STREAM_W / w).toInt(), (y * STREAM_H / h).toInt(), true)
+        if (shapesOn) reportShape(force = false)
+    }
+
+    /** 报光标所在区域的形状：[force] 时总是报（刚打开形状），否则只在形状变了时报。 */
+    private fun reportShape(force: Boolean) {
+        val w = display.width.toFloat().coerceAtLeast(1f)
+        val h = display.height.toFloat().coerceAtLeast(1f)
+        val kind = MockCursors.kindAt(cursorX / w, cursorY / h)
+        if (!force && kind == lastShape) return
+        lastShape = kind
+        sink.onCursorShape(MockCursors.shape(kind, display.scale))
     }
 
     override fun requestKeyframe() {
@@ -115,7 +136,13 @@ internal class MockDisplayChannel(
 
     override fun setBitrate(kbps: UInt) = Unit
 
+    /** 模拟画面里本来就没有光标。 */
     override fun setClientCursor(on: Boolean) = Unit
+
+    override fun setCursorShapes(on: Boolean) {
+        shapesOn = on
+        if (on && !stopped) reportShape(force = true) else lastShape = null
+    }
 
     override fun stop() = close("stopped")
 

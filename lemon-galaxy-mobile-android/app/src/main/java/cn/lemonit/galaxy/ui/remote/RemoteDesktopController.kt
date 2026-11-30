@@ -6,6 +6,7 @@ import cn.lemonit.galaxy.app.PeerHandle
 import cn.lemonit.galaxy.app.userMessage
 import cn.lemonit.galaxy.core.bridge.AudioPlaybackInterface
 import cn.lemonit.galaxy.core.bridge.ClipboardData
+import cn.lemonit.galaxy.core.bridge.CursorShapeInfo
 import cn.lemonit.galaxy.core.bridge.DisplayChannelInterface
 import cn.lemonit.galaxy.core.bridge.DisplayInfo
 import cn.lemonit.galaxy.core.bridge.DisplayOptions
@@ -71,6 +72,10 @@ data class RemoteUi(
     val mouseKeysY: Float = 0.3f,
     /** 对端能力里有 "client_cursor"：鼠标模式下被控端画面里不画光标，由本机画（跟手） */
     val clientCursor: Boolean = false,
+    /** 对端能力里还有 "cursor_shape"（要求同时有 "client_cursor"）：鼠标模式下本机按远端的光标形状画指针（docs/protocol.md 8.3.1） */
+    val cursorShapes: Boolean = false,
+    /** 远端当前的光标形状（只在鼠标模式且 [cursorShapes] 时有）；null 时画内置箭头 */
+    val cursorShape: PointerShape? = null,
     /**
      * 光标的初始位置（打开 / 换屏幕时为屏幕中心）与被控端最近一次回报（已换算成被控屏幕像素）。
      * 每次回报 [cursorSeq] 加一；本机移动不改这里，界面自己记（见 [LocalPointer]）。
@@ -174,6 +179,8 @@ class RemoteDesktopController(
     @Volatile private var channel: DisplayChannelInterface? = null
     /** 当前这一路画面的回调；换屏幕、离开时换掉，旧画面迟到的帧与关闭通知直接丢掉 */
     @Volatile private var activeSink: VideoSink? = null
+    /** 远端光标形状按 id 缓存（换屏、重连后同样的形状不再换算） */
+    private val shapeCache = CursorShapeCache()
 
     // 声音：以下状态都只在主线程（scope 是 Main）读写
     private var audioWanted = audioWanted
@@ -227,7 +234,18 @@ class RemoteDesktopController(
                 it.copy(cursorX = sx.toInt(), cursorY = sy.toInt(), cursorVisible = v, cursorSeq = it.cursorSeq + 1)
             }
         },
+        onCursorShapeChanged = { cursorShapeChanged(it) },
     )
+
+    /**
+     * 远端光标形状变了（内核回调线程）：换算（按 id 缓存）后交给界面。不合法的丢掉，接着用之前的；
+     * 已切到触控模式时迟到的形状不要（触控模式光标画在画面里）。
+     */
+    private fun cursorShapeChanged(info: CursorShapeInfo) {
+        if (!_ui.value.let { it.cursorShapes && it.mouseMode }) return
+        val shape = shapeCache.get(info) ?: return
+        _ui.update { if (it.cursorShapes && it.mouseMode) it.copy(cursorShape = shape) else it }
+    }
 
     /** 当前会话；连接断过、重新连上换了会话时重新绑定（能力、虚拟屏上限、自己加的虚拟屏）。只在 [scope] 线程上调用。 */
     private suspend fun peer(): PeerHandle {
@@ -250,6 +268,7 @@ class RemoteDesktopController(
                 privacyAllowed = peer.info.permissions.control,
                 audioSupported = "audio" in peer.info.capabilities,
                 clientCursor = "client_cursor" in peer.info.capabilities,
+                cursorShapes = "client_cursor" in peer.info.capabilities && "cursor_shape" in peer.info.capabilities,
                 virtualMax = if (peer.closed) 0 else virtualMax,
                 myVirtualIds = peer.myVirtualDisplays.value,
                 virtualRemoving = emptySet(),
@@ -307,6 +326,10 @@ class RemoteDesktopController(
 
         override fun onCursor(x: Int, y: Int, visible: Boolean) {
             if (current) decoder.onCursor(x, y, visible)
+        }
+
+        override fun onCursorShape(shape: CursorShapeInfo) {
+            if (current) decoder.onCursorShape(shape)
         }
 
         /** 不是自己停的（自己停时先换掉了回调）：被控端结束、流出错、画面没有响应。回主线程再核对一次是不是当前这一路。 */
@@ -490,6 +513,8 @@ class RemoteDesktopController(
                 cursorX = d?.let { x -> (x.width / 2u).toInt() } ?: it.cursorX,
                 cursorY = d?.let { x -> (x.height / 2u).toInt() } ?: it.cursorY,
                 cursorVisible = true,
+                // 新的一路画面打开形状时会先报一次当前形状，之前的不再用（可能是另一块屏、另一种缩放）
+                cursorShape = null,
             )
         }
         val q = _ui.value.quality
@@ -624,10 +649,23 @@ class RemoteDesktopController(
         applyClientCursor()
     }
 
-    /** 鼠标模式本机画光标、被控端画面里不画；触控模式画回画面里。只对支持 "client_cursor" 的被控端发（老版本收到会关流）。 */
+    /**
+     * 鼠标模式本机画光标、被控端画面里不画；触控模式画回画面里。只对支持 "client_cursor" 的被控端发（老版本收到会关流）。
+     * 被控端还支持 "cursor_shape" 时形状跟着一起开关：鼠标模式要形状（打开时先报一次当前形状），触控模式不要；
+     * 每次开关都先清掉手上的形状（关着期间远端可能换过，不画过时的），收到新形状前画内置箭头。
+     */
     private fun applyClientCursor() {
         val s = _ui.value
-        if (s.clientCursor) channel?.setClientCursor(s.mouseMode)
+        if (!s.clientCursor) return
+        val ch = channel ?: return
+        if (s.cursorShapes) _ui.update { it.copy(cursorShape = null) }
+        if (s.mouseMode) {
+            ch.setClientCursor(true)
+            if (s.cursorShapes) ch.setCursorShapes(true)
+        } else {
+            if (s.cursorShapes) ch.setCursorShapes(false)
+            ch.setClientCursor(false)
+        }
     }
 
     /** 切换隐私屏，失败时抛出（界面提示原因）。 */
