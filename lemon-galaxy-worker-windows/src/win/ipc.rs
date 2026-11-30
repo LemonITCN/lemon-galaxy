@@ -1,7 +1,7 @@
 //! 服务与画面代理、剪贴板助手之间的消息（标准输入输出上的长度前缀帧）。
 //! 剪贴板助手（clipole.rs）只用 Clip* 这几种，服务也只认它发来的这几种。
 
-use galaxy_proto::peer::{ClipOffer, ClipboardData, DisplayInfo, ImageData, InputEvent};
+use galaxy_proto::peer::{ClipOffer, ClipboardData, CursorImage, DisplayInfo, ImageData, InputEvent};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
@@ -69,6 +69,8 @@ pub enum FromAgent {
     ClipRead { stream: u64, max: u32 },
     /// 不读了
     ClipClose { stream: u64 },
+    /// 光标形状变了（docs/protocol.md 8.3.1；开始采集、重开截屏后也报一次）。加在末尾，前面各项的编号不变
+    CursorShape { display: u32, image: CursorImage },
 }
 
 impl FromAgent {

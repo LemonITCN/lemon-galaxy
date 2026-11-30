@@ -12,6 +12,8 @@
 
 #[cfg(any(windows, test))]
 mod clipdesc;
+#[cfg(any(windows, test))]
+mod cursorimg;
 #[cfg(windows)]
 mod win;
 

@@ -4,6 +4,7 @@ mod capture;
 mod clipboard;
 mod clipole;
 mod compat;
+mod cursor;
 mod driver;
 mod driver_xp;
 mod encode;

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{FILETIME, POINT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, GetCursorPos, CURSORINFO, CURSOR_SHOWING};
+use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 struct CaptureCtl {
     stop: AtomicBool,
@@ -262,11 +262,6 @@ fn cursor_pos() -> (i32, i32) {
     (p.x, p.y)
 }
 
-fn cursor_showing() -> bool {
-    let mut ci = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
-    unsafe { GetCursorInfo(&mut ci).is_ok() && ci.flags.0 & CURSOR_SHOWING.0 != 0 }
-}
-
 /// 重开截屏：先放掉旧的桌面复制再建新的。`prefer` 是编码器的设备（同一块显卡就共用，零拷贝）。
 fn reopen(cap: &mut Box<dyn Capturer>, mon: &Monitor, fps: u32, prefer: Option<&ID3D11Device>) {
     *cap = Box::new(GdiCapturer::new(mon, fps));
@@ -297,6 +292,8 @@ fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: Sy
     let mut last_cursor = (i32::MIN, i32::MIN);
     let mut last_report: Option<(i32, i32, bool)> = None;
     let mut last_in_video = true;
+    // 光标形状（docs/protocol.md 8.3.1）：开始采集后报一次，换了光标再报；重开截屏后照报一次
+    let mut shape = super::cursor::ShapeTracker::default();
     let mut failures = 0u32;
     // 硬件编码连续出错后，这次采集改用软件编码
     let mut hw_allowed = true;
@@ -310,6 +307,7 @@ fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: Sy
             reopen(&mut cap, &mon, fps, enc.as_ref().and_then(|e| e.device()));
             ctl.keyframe.store(true, Ordering::Relaxed);
             gdi_since = None;
+            shape.reset();
         }
         if gdi_since.map(|t| t.elapsed() > Duration::from_secs(5)).unwrap_or(false) {
             reopen(&mut cap, &mon, fps, enc.as_ref().and_then(|e| e.device()));
@@ -405,6 +403,7 @@ fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: Sy
                     reopen(&mut cap, &mon, fps, enc.as_ref().and_then(|e| e.device()));
                 }
                 ctl.keyframe.store(true, Ordering::Relaxed);
+                shape.reset();
                 continue;
             }
         };
@@ -421,13 +420,22 @@ fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: Sy
             started = true;
         }
         let cursor = cursor_pos();
+        let cinfo = super::cursor::info();
+        // 光标形状：不管画面里画不画光标都报（内核记住最近的，发给要形状的会话）；队列满了下一轮再取
+        if let Some((sid, image)) = cinfo.as_ref().and_then(|ci| shape.poll(ci)) {
+            if out.try_send(FromAgent::CursorShape { display, image }).is_ok() {
+                shape.sent(sid);
+            } else {
+                shape.retry();
+            }
+        }
         let need_key = ctl.keyframe.swap(false, Ordering::Relaxed);
         let in_video = ctl.cursor_in_video.load(Ordering::Relaxed);
         // 主控端自己画光标：光标变了就报位置（换算到画面像素），画面里不画
         if !in_video {
             let (w, h) = (mon.width().max(1) as i64, mon.height().max(1) as i64);
             let (rx, ry) = ((cursor.0 - mon.rect.left) as i64, (cursor.1 - mon.rect.top) as i64);
-            let visible = cursor_showing() && rx >= 0 && ry >= 0 && rx < w && ry < h;
+            let visible = cinfo.as_ref().map(super::cursor::showing).unwrap_or(false) && rx >= 0 && ry >= 0 && rx < w && ry < h;
             let report = ((rx * e.width as i64 / w) as i32, (ry * e.height as i64 / h) as i32, visible);
             if Some(report) != last_report {
                 last_report = Some(report);
@@ -845,6 +853,14 @@ pub fn selftest(args: &[String]) -> i32 {
             Ok((d, w, h)) => println!("    截图 JPEG {w}x{h} {} 字节", d.len()),
             Err(e) => println!("    JPEG 失败：{e}"),
         }
+    }
+    // 光标形状（主控端用本机光标显示远端形状时报的那张图）：只报告，不算失败（没有交互会话时取不到）
+    match super::cursor::info().filter(super::cursor::showing).and_then(|ci| super::cursor::image(ci.hCursor)) {
+        Some(img) => {
+            let opaque = img.rgba.chunks_exact(4).filter(|p| p[3] != 0).count();
+            println!("  光标形状：{}x{}，热点 ({}, {})，不透明像素 {opaque}", img.width, img.height, img.hot_x, img.hot_y);
+        }
+        None => println!("  光标形状：取不到（光标隐藏，或没有交互会话）"),
     }
     // 隐私屏：开着时截到的画面不应是全黑（黑窗被排除在截屏之外）
     if let Some(m) = ms.iter().find(|m| m.primary).or(ms.first()) {

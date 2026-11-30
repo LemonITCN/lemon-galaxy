@@ -219,6 +219,12 @@ fn route(inner: &Inner, m: FromAgent) {
                 s.cursor(x, y, visible);
             }
         }
+        FromAgent::CursorShape { display, image } => {
+            let sink = inner.captures.lock().get(&display).map(|c| c.sink.clone());
+            if let Some(s) = sink {
+                s.cursor_shape(image);
+            }
+        }
         FromAgent::Audio { pcm, rate, channels } => {
             let sink = inner.audio.lock().clone();
             if let Some(s) = sink {
@@ -654,7 +660,8 @@ impl HostPlatform for WinPlatform {
     fn capabilities(&self) -> Vec<String> {
         // 会话代理空闲时每秒至少编一帧（agent.rs），主控端据此判断画面卡死
         // clipboard_offer：复制文件时只收清单，粘贴时才传（剪贴板助手 clipole.rs，资源管理器自己的进度框）
-        let mut c: Vec<String> = vec!["display".into(), "screenshot".into(), "input".into(), "clipboard".into(), galaxy_proto::peer::CAP_CLIPBOARD_OFFER.into(), "privacy".into(), "client_cursor".into(), galaxy_proto::peer::CAP_COMPUTER_USE.into(), galaxy_proto::peer::CAP_VIDEO_KEEPALIVE.into()];
+        // cursor_shape：画面代理在光标换了时报形状（cursor.rs），主控端用本机光标显示
+        let mut c: Vec<String> = vec!["display".into(), "screenshot".into(), "input".into(), "clipboard".into(), galaxy_proto::peer::CAP_CLIPBOARD_OFFER.into(), "privacy".into(), "client_cursor".into(), galaxy_proto::peer::CAP_CURSOR_SHAPE.into(), galaxy_proto::peer::CAP_COMPUTER_USE.into(), galaxy_proto::peer::CAP_VIDEO_KEEPALIVE.into()];
         if self.virtual_display_max() > 0 {
             c.push("virtual_display".into());
         }
