@@ -217,31 +217,8 @@ impl Connector {
             tracing::debug!("两端公网 IP 相同，优先局域网");
         }
 
-        // 中转兜底：UDP 绑定不上就走 TCP
-        {
-            let ms = self.ms.clone();
-            let peer = peer.clone();
-            let server = self.server.clone();
-            let stop = stop_rx.clone();
-            tokio::spawn(async move {
-                if ms.bind_relay(&peer, Duration::from_millis(2500)).await {
-                    return;
-                }
-                if *stop.borrow() {
-                    return;
-                }
-                match galaxy_net::relay_tcp::connect(&server, token).await {
-                    Ok((tx, mut rx)) => {
-                        ms.set_relay_tcp(&peer, Some(tx));
-                        while let Some(b) = rx.recv().await {
-                            ms.inject_relay_tcp(&peer, b);
-                        }
-                        ms.set_relay_tcp(&peer, None);
-                    }
-                    Err(e) => tracing::debug!("TCP 中转失败: {e}"),
-                }
-            });
-        }
+        // 中转兜底：UDP 绑定不上、或 UDP 中转丢包严重时走 TCP
+        tokio::spawn(galaxy_net::relay_tcp::relay_fallback(self.ms.clone(), peer.clone(), self.server.clone(), token, stop_rx.clone()));
         self.ms.spawn_prober(peer.clone(), stop_rx.clone());
 
         // 等到有任何可用路径（最多 8 秒），再发起 QUIC

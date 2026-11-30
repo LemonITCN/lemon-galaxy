@@ -30,6 +30,34 @@ const DIRECT_V6_PENALTY: u32 = 3;
 const VIRTUAL_IF_PENALTY: u32 = 20;
 const SWITCH_MARGIN: u32 = 10;
 const PATH_TIMEOUT: Duration = Duration::from_secs(7);
+/// 探测发出后多久没回应算丢了
+const PING_LOST_AFTER: Duration = Duration::from_millis(2000);
+/// 丢包率（最近若干次探测）每 1% 折算的分数（毫秒）：丢 20% 加 200 毫秒，丢得多的 UDP 路径让位给 TCP 中转
+const LOSS_PENALTY_PER_PCT: f32 = 10.0;
+/// UDP 中转丢包到这个比例就另开 TCP 中转（docs/protocol.md 6）
+pub const RELAY_UDP_LOSSY: f32 = 0.08;
+
+/// 一条路径最近 32 次探测的结果（1 = 丢了）
+#[derive(Clone, Copy, Debug, Default)]
+struct LossHist {
+    bits: u32,
+    n: u8,
+}
+
+impl LossHist {
+    fn push(&mut self, lost: bool) {
+        self.bits = (self.bits << 1) | lost as u32;
+        self.n = (self.n + 1).min(32);
+    }
+    /// 至少 `min` 次结果时的丢包率
+    fn fraction(&self, min: u8) -> Option<f32> {
+        if self.n < min {
+            return None;
+        }
+        let mask = if self.n >= 32 { u32::MAX } else { (1u32 << self.n) - 1 };
+        Some((self.bits & mask).count_ones() as f32 / self.n as f32)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PathInfo {
@@ -69,6 +97,8 @@ struct PeerState {
     relay_udp_bound: bool,
     relay_tcp: Option<mpsc::Sender<Bytes>>,
     virtual_ifaces: Vec<IpAddr>,
+    /// 每条路径最近的探测丢包
+    loss: HashMap<Route, LossHist>,
 }
 
 pub struct Peer {
@@ -125,6 +155,14 @@ impl fmt::Debug for MagicSock {
 }
 
 /// 测试用：环境变量 LEMON_GALAXY_FORCE_RELAY=udp|tcp 时不走直连（tcp 还会跳过 UDP 中转）。
+/// 测试用：环境变量 LEMON_GALAXY_TEST_UDP_LOSS=百分比，按这个比例丢掉与服务器之间的 UDP 中转数据（收、发各算一次），
+/// 用来复现「出国 UDP 被限速丢包」的网络（端到端测试里验证会改走 TCP 中转）。没设时不起作用。
+fn test_udp_relay_drop() -> bool {
+    static PCT: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    let pct = *PCT.get_or_init(|| std::env::var("LEMON_GALAXY_TEST_UDP_LOSS").ok().and_then(|v| v.parse::<u8>().ok()).unwrap_or(0).min(100));
+    pct > 0 && rand::random::<u8>() % 100 < pct
+}
+
 fn force_relay() -> Option<String> {
     std::env::var("LEMON_GALAXY_FORCE_RELAY").ok().filter(|s| s == "udp" || s == "tcp")
 }
@@ -269,6 +307,7 @@ impl MagicSock {
                         relay_udp_bound: false,
                         relay_tcp: None,
                         virtual_ifaces,
+                        loss: HashMap::new(),
                     }),
                     path_tx,
                 });
@@ -286,6 +325,7 @@ impl MagicSock {
                 s.paths.clear();
                 s.best = None;
                 s.pings.clear();
+                s.loss.clear();
                 s.relay_udp_bound = false;
                 s.relay_tcp = None;
                 self.inner.by_real.write().retain(|_, v| !Arc::ptr_eq(v, &peer));
@@ -411,12 +451,16 @@ impl MagicSock {
                 let txn: [u8; 12] = rand::random();
                 peer.state.lock().pings.insert(txn, (Instant::now(), Route::RelayUdp));
                 let pkt = wire::relay_data(&token, &Disco::Ping { conn_tag: tag, txn }.encode());
-                for s in servers.iter().copied() {
-                    let _ = self.inner.sock.send_to(&pkt, self.inner.to_sock(s)).await;
+                if !test_udp_relay_drop() {
+                    for s in servers.iter().copied() {
+                        let _ = self.inner.sock.send_to(&pkt, self.inner.to_sock(s)).await;
+                    }
                 }
-                // 保持中转绑定
-                for s in servers.iter().copied() {
-                    let _ = self.inner.sock.send_to(&ServerPacket::Keepalive { token }.encode(), self.inner.to_sock(s)).await;
+                // 保持中转绑定。已开 TCP 中转时不发：服务器收到 UDP 保活会把这一端的去向改回 UDP，下行又走回丢包的 UDP
+                if tcp.is_none() {
+                    for s in servers.iter().copied() {
+                        let _ = self.inner.sock.send_to(&ServerPacket::Keepalive { token }.encode(), self.inner.to_sock(s)).await;
+                    }
                 }
             }
             if let Some(tx) = tcp {
@@ -425,9 +469,13 @@ impl MagicSock {
                 let _ = tx.try_send(Bytes::from(Disco::Ping { conn_tag: tag, txn }.encode()));
             }
         }
-        // 清理过期路径与探测
+        // 清理过期路径与探测：超时没回应的探测记一次丢包
         let mut s = peer.state.lock();
-        s.pings.retain(|_, (t, _)| t.elapsed() < Duration::from_secs(10));
+        let lost: Vec<Route> = s.pings.values().filter(|(t, _)| t.elapsed() >= PING_LOST_AFTER).map(|(_, r)| *r).collect();
+        s.pings.retain(|_, (t, _)| t.elapsed() < PING_LOST_AFTER);
+        for r in lost {
+            s.loss.entry(r).or_default().push(true);
+        }
         let before = s.best;
         s.paths.retain(|_, p| p.last_pong.elapsed() < PATH_TIMEOUT);
         if let Some(b) = before {
@@ -457,6 +505,16 @@ impl MagicSock {
 
     pub fn relay_token(&self, peer: &Arc<Peer>) -> Option<[u8; 16]> {
         peer.state.lock().relay_token
+    }
+
+    /// UDP 中转最近的探测丢包率（至少 10 次结果才有）。到 `RELAY_UDP_LOSSY` 时调用方另开 TCP 中转。
+    pub fn relay_udp_loss(&self, peer: &Arc<Peer>) -> Option<f32> {
+        peer.state.lock().loss.get(&Route::RelayUdp).and_then(|h| h.fraction(10))
+    }
+
+    /// 是否已开 TCP 中转
+    pub fn has_relay_tcp(&self, peer: &Arc<Peer>) -> bool {
+        peer.state.lock().relay_tcp.is_some()
     }
 
     /// 是否已有可用路径。
@@ -500,7 +558,7 @@ impl Inner {
             Some(Route::RelayUdp) | None => {
                 // 还没有直连路径：先走中转（UDP 已绑定或未知时都发，TCP 有就也发）
                 if let Some(token) = token {
-                    if udp_bound || route.is_none() {
+                    if (udp_bound || route.is_none()) && !test_udp_relay_drop() {
                         let pkt = wire::relay_data(&token, data);
                         for s in self.server_udp.read().iter() {
                             match self.sock.try_send_to(&pkt, self.to_sock(*s)) {
@@ -543,7 +601,8 @@ fn same_prefix(a: &IpAddr, b: &IpAddr) -> bool {
 fn recompute_best(peer: &Arc<Peer>) {
     let info = {
         let mut s = peer.state.lock();
-        let score = |r: &Route, p: &PathStat| -> u32 { p.rtt_ms + p.penalty + if matches!(r, Route::Direct(_)) { 0 } else { 0 } };
+        let loss = s.loss.clone();
+        let score = |r: &Route, p: &PathStat| -> u32 { p.rtt_ms + p.penalty + loss_penalty(loss.get(r)) };
         let mut best: Option<(Route, u32)> = None;
         for (r, p) in &s.paths {
             let sc = score(r, p);
@@ -585,10 +644,16 @@ fn recompute_best(peer: &Arc<Peer>) {
     });
 }
 
+/// 丢包折算的分数：至少 8 次探测结果才算（刚连上时不因一两个包误判）
+fn loss_penalty(h: Option<&LossHist>) -> u32 {
+    h.and_then(|h| h.fraction(8)).map(|f| (f * 100.0 * LOSS_PENALTY_PER_PCT) as u32).unwrap_or(0)
+}
+
 fn on_pong(peer: &Arc<Peer>, txn: &[u8; 12]) {
     {
         let mut s = peer.state.lock();
         let Some((sent, route)) = s.pings.remove(txn) else { return };
+        s.loss.entry(route).or_default().push(false);
         let rtt = sent.elapsed().as_millis().min(60_000) as u32;
         let (penalty, lan) = match route {
             Route::Direct(a) => path_penalty(&s, &a),
@@ -677,7 +742,7 @@ async fn recv_loop(inner: Arc<Inner>) {
                     continue;
                 }
                 if let Some((t, token, pos)) = wire::peek_relay(pkt) {
-                    if t == 0x13 {
+                    if t == 0x13 && !test_udp_relay_drop() {
                         let peer = inner.by_token.read().get(&token).cloned();
                         if let Some(p) = peer {
                             handle_from_peer_relay(&inner, &p, &pkt[pos..], false);
@@ -832,5 +897,49 @@ impl AsyncUdpSocket for MagicSock {
 
     fn max_receive_segments(&self) -> usize {
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loss_history() {
+        let mut h = LossHist::default();
+        assert_eq!(h.fraction(1), None);
+        for i in 0..10 {
+            h.push(i % 5 == 0); // 10 次丢 2 次
+        }
+        assert_eq!(h.fraction(10), Some(0.2));
+        assert_eq!(h.fraction(11), None);
+        // 只记最近 32 次
+        for _ in 0..40 {
+            h.push(false);
+        }
+        assert_eq!(h.fraction(8), Some(0.0));
+        for _ in 0..8 {
+            h.push(true);
+        }
+        assert_eq!(h.fraction(8), Some(0.25));
+    }
+
+    #[test]
+    fn loss_penalty_scores() {
+        assert_eq!(loss_penalty(None), 0);
+        let mut h = LossHist::default();
+        for _ in 0..7 {
+            h.push(true);
+        }
+        assert_eq!(loss_penalty(Some(&h)), 0, "不到 8 次结果不算");
+        h.push(false);
+        // 8 次丢 7 次：87.5% → 875 毫秒
+        assert_eq!(loss_penalty(Some(&h)), 875);
+        // 丢 20% 的 UDP 中转（RTT 300 + 40）输给不丢包的 TCP 中转（RTT 300 + 80）
+        let mut udp = LossHist::default();
+        for i in 0..20 {
+            udp.push(i % 5 == 0);
+        }
+        assert!(300 + RELAY_UDP_PENALTY + loss_penalty(Some(&udp)) > 300 + RELAY_TCP_PENALTY + SWITCH_MARGIN);
     }
 }

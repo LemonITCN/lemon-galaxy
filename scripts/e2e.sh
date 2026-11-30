@@ -13,7 +13,10 @@ PORT=$((20000 + RANDOM % 20000))
 PIDS=()
 cleanup() {
   for p in "${PIDS[@]:-}"; do kill "$p" 2>/dev/null || sudo -n kill "$p" 2>/dev/null || true; done
-  sudo -n rm -rf "$WORK" 2>/dev/null || rm -rf "$WORK"
+  # Windows 上进程还没退干净时数据库文件被占着删不掉（Device or resource busy）：等进程退出、重试几次，删不掉也不算测试失败
+  for p in "${PIDS[@]:-}"; do for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$p" 2>/dev/null || break; sleep 0.5; done; done
+  for _ in 1 2 3; do { sudo -n rm -rf "$WORK" 2>/dev/null || rm -rf "$WORK" 2>/dev/null; } && break; sleep 1; done
+  return 0
 }
 trap cleanup EXIT
 SPID=""
@@ -152,6 +155,21 @@ for mode in udp tcp; do
     tcp) echo "$out" | grep -q "RelayTcp" || fail "没有走 TCP 中转" ;;
   esac
 done
+
+step "UDP 中转丢包 25%：自动另开 TCP 中转（docs/protocol.md 6 的 3.1）"
+kill "$WPID" 2>/dev/null || true
+sleep 0.5
+LEMON_GALAXY_FORCE_RELAY=udp "$BIN/lemon-galaxy-worker" --data-dir "$WORK/worker" run >"$WORK/worker-lossy.log" 2>&1 &
+WPID=$!
+PIDS+=($WPID)
+sleep 2
+# 主控端这一侧与服务器之间的 UDP 中转按 25% 丢包；命令跑 6 秒，够丢包统计攒满再切到 TCP 中转
+SLOW="sleep 6; echo via-lossy"
+[ "$WIN" = 1 ] && SLOW="ping -n 7 127.0.0.1 >nul & echo via-lossy"
+out="$(LEMON_GALAXY_FORCE_RELAY=udp LEMON_GALAXY_TEST_UDP_LOSS=25 timeout 90 "$BIN/galaxy-dev" --data "$WORK/ctl" exec "" "$SLOW" 2>&1 || true)"
+echo "$out" | grep -E "路径|via-|中转" | tail -4
+echo "$out" | grep -q "另开 TCP 中转" || fail "UDP 中转丢包时没有另开 TCP 中转"
+echo "$out" | grep -q "via-lossy" || fail "UDP 中转丢包时命令没跑完"
 kill "$WPID" 2>/dev/null || true
 
 step "远程开机（第一台被控端离线，由同一网络里的第二台代发唤醒包）"

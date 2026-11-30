@@ -627,20 +627,14 @@ impl HostService {
                 self.send(WsMsg::Candidates { conn_id, items: mine.clone() });
                 let me = self.clone();
                 let peer2 = peer.clone();
+                let relay_stop = stop_rx.clone();
                 tokio::spawn(async move {
                     for a in me.ms.discover_reflexive(Duration::from_millis(800)).await {
                         mine.push(Candidate { addr: a.to_string(), kind: CandidateKind::Srflx });
                     }
                     me.send(WsMsg::Candidates { conn_id, items: mine });
-                    if !me.ms.bind_relay(&peer2, Duration::from_millis(2500)).await {
-                        if let Ok((tx, mut rx)) = galaxy_net::relay_tcp::connect(&me.cfg.server, token).await {
-                            me.ms.set_relay_tcp(&peer2, Some(tx));
-                            while let Some(b) = rx.recv().await {
-                                me.ms.inject_relay_tcp(&peer2, b);
-                            }
-                            me.ms.set_relay_tcp(&peer2, None);
-                        }
-                    }
+                    // UDP 中转绑不上、或丢包严重时走 TCP 中转（与主控端同一套）
+                    galaxy_net::relay_tcp::relay_fallback(me.ms.clone(), peer2, me.cfg.server.clone(), token, relay_stop).await;
                 });
                 self.ms.spawn_prober(peer, stop_rx);
             }
