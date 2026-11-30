@@ -24,6 +24,8 @@ pub trait VideoSink: Send + Sync {
     fn on_config(&self, codec: VideoCodec, width: u32, height: u32);
     fn on_frame(&self, data: Vec<u8>, pts_us: u64, keyframe: bool);
     fn on_cursor(&self, x: i32, y: i32, visible: bool);
+    /// 光标形状变了（只在 `DisplayChannel::set_cursor_shapes(true)` 之后）。`id` 是形状指纹，同一形状 id 相同，界面可按 id 缓存。
+    fn on_cursor_shape(&self, _id: u64, _img: &galaxy_proto::peer::CursorImage) {}
     /// 画面不是我们自己停的却结束了：被控端结束了画面流、流断了、或者画面没有响应（见 open_display）。
     /// 每个画面最多一次；自己调 DisplayChannel::stop 时不会来。
     fn on_closed(&self, _reason: String) {}
@@ -559,6 +561,7 @@ impl PeerSession {
         let rec2 = recorder.clone();
         let close2 = close_once.clone();
         tokio::spawn(async move {
+            let mut shapes: std::collections::HashMap<u64, galaxy_proto::peer::CursorImage> = Default::default();
             let reason = loop {
                 let m = match frame::read::<DisplayOut>(&mut recv).await {
                     Ok(Some(m)) => m,
@@ -567,6 +570,23 @@ impl PeerSession {
                 };
                 match m {
                     DisplayOut::Cursor { x, y, visible } => sink2.on_cursor(x, y, visible),
+                    DisplayOut::CursorShape(s) => {
+                        // 第一次带图像，之后只发 id：按 id 缓存（不认识的 id 忽略，被控端下次会带图像重发）
+                        let img = match s.image {
+                            Some(img) if img.valid() => {
+                                if shapes.len() >= 64 {
+                                    shapes.clear();
+                                }
+                                shapes.insert(s.id, img.clone());
+                                Some(img)
+                            }
+                            Some(_) => None,
+                            None => shapes.get(&s.id).cloned(),
+                        };
+                        if let Some(img) = img {
+                            sink2.on_cursor_shape(s.id, &img);
+                        }
+                    }
                     DisplayOut::Resized { width, height } => {
                         dims.store(((width as u64) << 32) | height as u64, std::sync::atomic::Ordering::Relaxed);
                         if let Some(r) = rec2.lock().clone() {
@@ -849,6 +869,10 @@ impl DisplayChannel {
     /// 主控端自己画光标（被控端能力里有 "client_cursor" 才发）。
     pub async fn set_client_cursor(&self, on: bool) {
         let _ = frame::write(&mut *self.send.lock().await, &DisplayIn::ClientCursor(on)).await;
+    }
+    /// 要光标形状（被控端能力里有 "cursor_shape" 才发）：之后形状经 VideoSink::on_cursor_shape 送来，打开时先来一次当前形状。
+    pub async fn set_cursor_shapes(&self, on: bool) {
+        let _ = frame::write(&mut *self.send.lock().await, &DisplayIn::CursorShapes(on)).await;
     }
     pub async fn set_bitrate(&self, kbps: u32) {
         let _ = frame::write(&mut *self.send.lock().await, &DisplayIn::SetBitrate(kbps)).await;

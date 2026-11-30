@@ -22,6 +22,9 @@
 //! galaxy-dev --data <目录> shot <设备> <屏幕 id> <输出 .jpg>   截一张图存到本机
 //! galaxy-dev --data <目录> clip-text <设备> [set <文字>]      读（或写）远端剪贴板文字
 //! galaxy-dev --data <目录> type <设备> <屏幕 id> <文字> [x y]  打开画面，（先在 x,y 点一下）再输入文字
+//! galaxy-dev --data <目录> cursor-test <设备> <屏幕 id> <输出目录> <x,y>…     量画面里的光标画在哪（与不画光标的画面做差）
+//! galaxy-dev --data <目录> cursor-latency <设备> <屏幕 id> <输出目录> <x,y>…  光标跳到各点，记每帧到达时刻，量画面里箭头多久到位
+//! galaxy-dev --data <目录> cursor-shapes <设备> <屏幕 id> <输出目录> <x,y>…   本机画光标模式，收光标形状（存成 RGBA）与位置报告
 //! galaxy-dev --data <目录> assist <设备码> <验证码> <命令>
 //! galaxy-dev --data <目录> vault-test
 //! galaxy-dev release-sign <文件>            用环境变量 LEMONGALAXY_RELEASE_SIGNING_KEY（base64 私钥种子）签名，写出 <文件>.sig
@@ -412,6 +415,117 @@ async fn main() -> anyhow::Result<()> {
                     .map_err(|e| anyhow::anyhow!(e))?;
                     println!("已粘贴到本机：{n} 字节");
                 }
+                // cursor-test <设备> <屏幕 id> <输出目录> <x,y>…：量画面里的光标画在哪。先让被控端不画光标录一段（clean.h264），
+                // 再画光标、依次把光标移到各点，每点录一段（p0.h264、p1.h264…，每段开头要关键帧，可单独解码），与 clean 做差即得箭头位置
+                "cursor-test" => {
+                    use galaxy_proto::peer::InputEvent;
+                    let display: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let out = PathBuf::from(&args[3]);
+                    std::fs::create_dir_all(&out)?;
+                    let sink = Arc::new(FrameCount::default());
+                    let req = galaxy_proto::peer::DisplayRequest { display_id: display, codecs: vec![galaxy_proto::peer::VideoCodec::H264], max_fps: 30, bitrate_kbps: 12000, view_only: false };
+                    let ch = session.open_display(req, sink.clone()).await?;
+                    let seg = |name: &str| -> anyhow::Result<()> {
+                        *sink.dump.lock().unwrap() = Some(std::fs::File::create(out.join(name))?);
+                        Ok(())
+                    };
+                    // 光标先挪到右下角外侧附近，录不画光标的画面
+                    ch.send_input(InputEvent::MouseMove { x: 0, y: 0 }).await;
+                    ch.set_client_cursor(true).await;
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    seg("clean.h264")?;
+                    ch.request_keyframe().await;
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    ch.set_client_cursor(false).await;
+                    for (i, p) in args[4..].iter().enumerate() {
+                        let Some((x, y)) = p.split_once(',').and_then(|(a, b)| Some((a.parse::<i32>().ok()?, b.parse::<i32>().ok()?))) else { anyhow::bail!("坐标写成 x,y：{p}") };
+                        ch.send_input(InputEvent::MouseMove { x, y }).await;
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        seg(&format!("p{i}.h264"))?;
+                        ch.request_keyframe().await;
+                        tokio::time::sleep(Duration::from_millis(1000)).await;
+                        println!("p{i}：光标移到 ({x},{y})");
+                    }
+                    *sink.dump.lock().unwrap() = None;
+                    let (w, h) = *sink.size.lock().unwrap();
+                    println!("画面 {w}x{h}，共收到 {} 帧", sink.frames.load(std::sync::atomic::Ordering::Relaxed));
+                    ch.stop().await;
+                }
+                // cursor-latency <设备> <屏幕 id> <输出目录> <x,y>…：光标跳到各点，记下每帧到达时刻，量画面里箭头多久到位。
+                // 输出 all.h264（第一帧是关键帧）、frames.txt（第 i 帧到达毫秒）、moves.txt（每次移动的毫秒与坐标）
+                "cursor-latency" => {
+                    use galaxy_proto::peer::InputEvent;
+                    let display: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let out = PathBuf::from(&args[3]);
+                    std::fs::create_dir_all(&out)?;
+                    let pts: Vec<(i32, i32)> = args[4..].iter().filter_map(|p| p.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).collect();
+                    let sink = Arc::new(FrameCount::default());
+                    let req = galaxy_proto::peer::DisplayRequest { display_id: display, codecs: vec![galaxy_proto::peer::VideoCodec::H264], max_fps: 60, bitrate_kbps: 12000, view_only: false };
+                    let ch = session.open_display(req, sink.clone()).await?;
+                    ch.send_input(InputEvent::MouseMove { x: 5, y: 5 }).await;
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    let t0 = std::time::Instant::now();
+                    *sink.dump.lock().unwrap() = Some(std::fs::File::create(out.join("all.h264"))?);
+                    *sink.dump_t0.lock().unwrap() = Some(t0);
+                    ch.request_keyframe().await;
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    let mut moves = String::new();
+                    for (x, y) in &pts {
+                        moves += &format!("{} {x} {y}\n", t0.elapsed().as_millis());
+                        ch.send_input(InputEvent::MouseMove { x: *x, y: *y }).await;
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                    }
+                    *sink.dump.lock().unwrap() = None;
+                    let times = sink.dump_times.lock().unwrap().iter().map(|t| t.to_string()).collect::<Vec<_>>().join("\n");
+                    std::fs::write(out.join("frames.txt"), times)?;
+                    std::fs::write(out.join("moves.txt"), moves)?;
+                    let p = session.path();
+                    println!("路径 {:?} 往返 {} 毫秒；共 {} 帧", p.kind, p.rtt_ms, sink.dump_times.lock().unwrap().len());
+                    ch.stop().await;
+                }
+                // cursor-shapes <设备> <屏幕 id> <输出目录> <x,y>…：本机画光标模式（ClientCursor + CursorShapes），把光标依次移到各点，
+                // 收到的光标形状存成 <id>.rgba（宽 高 热点写在 shapes.txt；用 ffmpeg -f rawvideo -pix_fmt rgba -s 宽x高 转图片），位置报告打印出来
+                "cursor-shapes" => {
+                    use galaxy_proto::peer::InputEvent;
+                    struct Shapes {
+                        dir: PathBuf,
+                        log: std::sync::Mutex<Vec<String>>,
+                    }
+                    impl galaxy_client::session::VideoSink for Shapes {
+                        fn on_config(&self, _c: galaxy_proto::peer::VideoCodec, _w: u32, _h: u32) {}
+                        fn on_frame(&self, _d: Vec<u8>, _p: u64, _k: bool) {}
+                        fn on_cursor(&self, x: i32, y: i32, v: bool) {
+                            self.log.lock().unwrap().push(format!("位置 ({x},{y}) {}", if v { "显示" } else { "隐藏" }));
+                        }
+                        fn on_cursor_shape(&self, id: u64, img: &galaxy_proto::peer::CursorImage) {
+                            let _ = std::fs::write(self.dir.join(format!("{id:016x}.rgba")), &img.rgba);
+                            let opaque = img.rgba.chunks_exact(4).filter(|p| p[3] > 0).count();
+                            self.log.lock().unwrap().push(format!("形状 {id:016x} {}x{} 热点 ({},{}) 不透明像素 {opaque}", img.width, img.height, img.hot_x, img.hot_y));
+                        }
+                    }
+                    if !session.ack.capabilities.iter().any(|c| c == galaxy_proto::peer::CAP_CURSOR_SHAPE) {
+                        anyhow::bail!("被控端不支持光标形状（能力里没有 cursor_shape）");
+                    }
+                    let display: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let dir = PathBuf::from(&args[3]);
+                    std::fs::create_dir_all(&dir)?;
+                    let sink = Arc::new(Shapes { dir, log: Default::default() });
+                    let req = galaxy_proto::peer::DisplayRequest { display_id: display, codecs: vec![galaxy_proto::peer::VideoCodec::H264], max_fps: 30, bitrate_kbps: 4000, view_only: false };
+                    let ch = session.open_display(req, sink.clone()).await?;
+                    ch.set_client_cursor(true).await;
+                    ch.set_cursor_shapes(true).await;
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    for p in &args[4..] {
+                        let Some((x, y)) = p.split_once(',').and_then(|(a, b)| Some((a.parse::<i32>().ok()?, b.parse::<i32>().ok()?))) else { anyhow::bail!("坐标写成 x,y：{p}") };
+                        sink.log.lock().unwrap().push(format!("移到 ({x},{y})"));
+                        ch.send_input(InputEvent::MouseMove { x, y }).await;
+                        tokio::time::sleep(Duration::from_millis(800)).await;
+                    }
+                    for l in sink.log.lock().unwrap().iter() {
+                        println!("{l}");
+                    }
+                    ch.stop().await;
+                }
                 "type" => {
                     use galaxy_proto::peer::{InputEvent, MouseButton};
                     let display: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -493,6 +607,8 @@ struct FrameCount {
     sec_keys: std::sync::atomic::AtomicU32,
     sec_max: std::sync::atomic::AtomicU64,
     dump: std::sync::Mutex<Option<std::fs::File>>,
+    dump_t0: std::sync::Mutex<Option<std::time::Instant>>,
+    dump_times: std::sync::Mutex<Vec<u64>>,
 }
 
 impl galaxy_client::session::VideoSink for FrameCount {
@@ -511,6 +627,10 @@ impl galaxy_client::session::VideoSink for FrameCount {
         if let Some(f) = self.dump.lock().unwrap().as_mut() {
             use std::io::Write;
             let _ = f.write_all(&d);
+            // 写进文件的每一帧的到达时刻（cursor-latency 用）
+            if let Some(t0) = *self.dump_t0.lock().unwrap() {
+                self.dump_times.lock().unwrap().push(t0.elapsed().as_millis() as u64);
+            }
         }
     }
     fn on_cursor(&self, _x: i32, _y: i32, _v: bool) {}

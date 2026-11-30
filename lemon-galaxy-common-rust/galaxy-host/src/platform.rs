@@ -1,6 +1,6 @@
 //! 平台能力钩子：截屏编码、输入注入、剪贴板、控件树。由各端原生层实现（macOS Swift、Windows Win32）。
 
-use galaxy_proto::peer::{ClipOffer, ClipboardData, DisplayInfo, ImageData, InputEvent, VideoCodec};
+use galaxy_proto::peer::{ClipOffer, ClipboardData, CursorImage, DisplayInfo, ImageData, InputEvent, VideoCodec};
 use std::sync::Arc;
 
 /// 平台层编码好一帧后推给内核。
@@ -9,6 +9,9 @@ pub trait FrameSink: Send + Sync {
     fn resized(&self, width: u32, height: u32);
     /// 光标位置（这块屏的画面像素）变了。平台层在位置变化时调用，频率自己控制（约 30 次/秒以内）。
     fn cursor(&self, _x: i32, _y: i32, _visible: bool) {}
+    /// 光标形状变了（docs/protocol.md 8.3.1）。能力里报 "cursor_shape" 的平台在开始采集后报一次当前形状，之后形状变化时再报；
+    /// 位置照旧经 `cursor` 报（画面里不画光标时）。形状不合法（见 `CursorImage::valid`）的内核丢掉。
+    fn cursor_shape(&self, _img: CursorImage) {}
 }
 
 #[derive(Clone, Debug)]

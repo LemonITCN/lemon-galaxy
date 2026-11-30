@@ -289,7 +289,7 @@ async fn handle(host: Arc<HostService>, conn: quinn::Connection, sess: Arc<Activ
             let kbps_now = Arc::new(AtomicU32::new(req.bitrate_kbps.clamp(200, 200_000)));
             let queue = crate::vsend::start(conn.clone(), channel, kbps_now.clone());
             let backlog = queue.queued.clone();
-            let sink = Arc::new(VideoSender { queue: parking_lot::Mutex::new(Some(queue)), ctl: parking_lot::Mutex::new(None) });
+            let sink = Arc::new(VideoSender::new(queue));
             let (ctl_tx, mut ctl_rx) = mpsc::channel::<DisplayOut>(64);
             *sink.ctl.lock() = Some(ctl_tx);
             let platform = host.platform.read().clone();
@@ -358,6 +358,15 @@ async fn handle(host: Arc<HostService>, conn: quinn::Connection, sess: Arc<Activ
                     }
                     DisplayIn::Stop => break,
                     DisplayIn::ClientCursor(on) => host.captures.set_client_cursor(&platform, req.display_id, sub_id, on),
+                    DisplayIn::CursorShapes(on) => {
+                        sink.shapes.store(on, Ordering::Relaxed);
+                        // 刚打开：先补发当前形状（形状不变时平台层不会再报）
+                        if on {
+                            if let Some(img) = host.captures.cursor_shape(req.display_id) {
+                                sink.cursor_shape(img);
+                            }
+                        }
+                    }
                     DisplayIn::Nack(v) => {
                         // 新主控端打开画面后先发一个空的打招呼：它会补要分片，零星丢包不必降码率
                         rate.lock().set_retransmits(true);
@@ -688,6 +697,16 @@ async fn run_helper(exe: &std::path::Path, sess: &ActiveSession, op: FileOp, rec
 struct VideoSender {
     queue: parking_lot::Mutex<Option<crate::vsend::Queue>>,
     ctl: parking_lot::Mutex<Option<mpsc::Sender<DisplayOut>>>,
+    /// 主控端要光标形状（DisplayIn::CursorShapes）
+    shapes: std::sync::atomic::AtomicBool,
+    /// 已经带图像发过的形状 id（之后只发 id）
+    sent_shapes: parking_lot::Mutex<std::collections::HashSet<u64>>,
+}
+
+impl VideoSender {
+    fn new(queue: crate::vsend::Queue) -> Self {
+        Self { queue: parking_lot::Mutex::new(Some(queue)), ctl: parking_lot::Mutex::new(None), shapes: Default::default(), sent_shapes: Default::default() }
+    }
 }
 
 impl FrameSink for VideoSender {
@@ -704,6 +723,19 @@ impl FrameSink for VideoSender {
     fn cursor(&self, x: i32, y: i32, visible: bool) {
         if let Some(tx) = self.ctl.lock().as_ref() {
             let _ = tx.try_send(DisplayOut::Cursor { x, y, visible });
+        }
+    }
+    fn cursor_shape(&self, img: galaxy_proto::peer::CursorImage) {
+        if !self.shapes.load(Ordering::Relaxed) || !img.valid() {
+            return;
+        }
+        let id = img.id();
+        let first = self.sent_shapes.lock().insert(id);
+        let msg = DisplayOut::CursorShape(galaxy_proto::peer::CursorShape { id, image: first.then_some(img) });
+        let ok = self.ctl.lock().as_ref().map(|tx| tx.try_send(msg).is_ok()).unwrap_or(false);
+        // 控制消息排满了没发出去：下次还带图像发（主控端收到不认识的 id 会忽略）
+        if !ok && first {
+            self.sent_shapes.lock().remove(&id);
         }
     }
 }

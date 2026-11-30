@@ -812,6 +812,10 @@ impl HostService {
         if perms.view && pc.iter().any(|x| x == "client_cursor") {
             c.push("client_cursor".into());
         }
+        // 光标形状（主控端用本机光标按形状换图）：平台层能报形状，且能不在画面里画光标
+        if perms.view && pc.iter().any(|x| x == "client_cursor") && pc.iter().any(|x| x == galaxy_proto::peer::CAP_CURSOR_SHAPE) {
+            c.push(galaxy_proto::peer::CAP_CURSOR_SHAPE.into());
+        }
         if perms.view && pc.iter().any(|x| x == galaxy_proto::peer::CAP_VIDEO_KEEPALIVE) {
             c.push(galaxy_proto::peer::CAP_VIDEO_KEEPALIVE.into());
         }

@@ -4,7 +4,7 @@
 //! 码率取各会话要求里最低的那个，免得网络差的一方被网络好的一方带着丢包。
 
 use crate::platform::{CaptureStarted, FrameSink, HostPlatform};
-use galaxy_proto::peer::VideoCodec;
+use galaxy_proto::peer::{CursorImage, VideoCodec};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -23,6 +23,8 @@ struct Shared {
     applied_kbps: u32,
     /// 画面里现在画不画光标
     cursor_in_video: bool,
+    /// 平台层最近报的光标形状（新挂上、新要形状的会话先补发这一个）
+    shape: Option<CursorImage>,
 }
 
 pub struct CaptureHub {
@@ -55,6 +57,24 @@ impl FrameSink for FanSink {
         let sinks: Vec<Arc<dyn FrameSink>> = hub.displays.lock().get(&self.display).map(|s| s.subs.iter().map(|x| x.sink.clone()).collect()).unwrap_or_default();
         for s in sinks {
             s.cursor(x, y, visible);
+        }
+    }
+    fn cursor_shape(&self, img: CursorImage) {
+        if !img.valid() {
+            return;
+        }
+        let Some(hub) = self.hub.upgrade() else { return };
+        let sinks: Vec<Arc<dyn FrameSink>> = {
+            let mut g = hub.displays.lock();
+            let Some(s) = g.get_mut(&self.display) else { return };
+            if s.shape.as_ref() == Some(&img) {
+                return;
+            }
+            s.shape = Some(img.clone());
+            s.subs.iter().map(|x| x.sink.clone()).collect()
+        };
+        for s in sinks {
+            s.cursor_shape(img.clone());
         }
     }
     fn resized(&self, width: u32, height: u32) {
@@ -112,7 +132,7 @@ impl CaptureHub {
         }
         let fan: Arc<dyn FrameSink> = Arc::new(FanSink { hub: self.me.clone(), display });
         // 先登记再开始：平台层可能在 start_capture 返回前就推第一帧
-        self.displays.lock().insert(display, Shared { subs: vec![Sub { id, sink, kbps, client_cursor: false }], started: CaptureStarted { width: 0, height: 0, codec: VideoCodec::H264 }, applied_kbps: kbps, cursor_in_video: true });
+        self.displays.lock().insert(display, Shared { subs: vec![Sub { id, sink, kbps, client_cursor: false }], started: CaptureStarted { width: 0, height: 0, codec: VideoCodec::H264 }, applied_kbps: kbps, cursor_in_video: true, shape: None });
         match platform.start_capture(display, max_fps, kbps, codecs, fan) {
             Ok(started) => {
                 if let Some(s) = self.displays.lock().get_mut(&display) {
@@ -147,6 +167,11 @@ impl CaptureHub {
             self.apply_bitrate(platform, display);
             self.apply_cursor(platform, display);
         }
+    }
+
+    /// 平台层最近报的光标形状（会话刚要形状时补发）
+    pub fn cursor_shape(&self, display: u32) -> Option<CursorImage> {
+        self.displays.lock().get(&display).and_then(|s| s.shape.clone())
     }
 
     /// 某个会话改了「自己画光标」。所有在看的会话都自己画时，画面里才不画光标。
@@ -303,5 +328,36 @@ mod tests {
         assert_eq!(fp.cursor_off.load(Ordering::Relaxed), 1);
         hub.unsubscribe(&p, 0, a);
         hub.unsubscribe(&p, 0, b);
+    }
+
+    #[derive(Default)]
+    struct Shapes(Mutex<Vec<u64>>);
+    impl FrameSink for Shapes {
+        fn push(&self, _d: Vec<u8>, _p: u64, _k: bool) {}
+        fn resized(&self, _w: u32, _h: u32) {}
+        fn cursor_shape(&self, img: CursorImage) {
+            self.0.lock().push(img.id());
+        }
+    }
+
+    #[test]
+    fn cursor_shape_fan_out() {
+        let fp = Arc::new(FakePlatform::default());
+        let p: Arc<dyn HostPlatform> = fp.clone();
+        let hub = CaptureHub::new();
+        let a = Arc::new(Shapes::default());
+        hub.subscribe(&p, 0, 60, 8000, vec![], a.clone()).unwrap();
+        assert!(hub.cursor_shape(0).is_none());
+        let arrow = CursorImage { width: 2, height: 2, hot_x: 0, hot_y: 0, rgba: vec![255; 16] };
+        let beam = CursorImage { width: 2, height: 2, hot_x: 1, hot_y: 1, rgba: vec![0; 16] };
+        let sink = fp.sink.lock().clone().unwrap();
+        sink.cursor_shape(arrow.clone());
+        // 同一个形状再报一次不重复转发；不合法的丢掉
+        sink.cursor_shape(arrow.clone());
+        sink.cursor_shape(CursorImage { width: 2, height: 2, hot_x: 0, hot_y: 0, rgba: vec![0; 3] });
+        sink.cursor_shape(beam.clone());
+        assert_eq!(*a.0.lock(), vec![arrow.id(), beam.id()]);
+        // 后挂上的会话从 hub 取当前形状补发
+        assert_eq!(hub.cursor_shape(0), Some(beam));
     }
 }

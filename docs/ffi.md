@@ -102,10 +102,11 @@ async wake_on_lan(mac)
   `Transfer`：`cancel()`、`pause()`、`resume()`。
 - `DisplayChannel`：`send_input(InputEvent)`、`request_keyframe()`、`set_bitrate(kbps)`、`stop()`、
   `set_client_cursor(on)`（能力列表有 "client_cursor" 才调用：画面里不再画光标，界面自己画，被控端光标移动经 `on_cursor` 告知）；
+  `set_cursor_shapes(on)`（能力列表有 "cursor_shape" 才调用：远端光标形状经 `on_cursor_shape` 送来，打开时先来一次当前形状；桌面主控端与 `set_client_cursor(true)` 一起开，本机光标按形状换图，见 docs/protocol.md 8.3.1）；
   录像 `async start_recording(path, with_audio)`、`stop_recording() -> RecordingInfo{paths, duration_ms, bytes}`、`is_recording()`。
   录像在内核里把收到的 H.264 与 Opus 直接封装成分片 MP4（不重新编码，边录边写，异常退出已写部分仍可播放）；
   被控端分辨率变化时自动分段为 `名字-2.mp4` 等。Opus 音轨在 VLC、浏览器、ffmpeg 里能播，部分系统自带播放器可能只出画面。
-  `VideoSink`：`on_config(codec, width, height)`（分辨率变化时会再次调用）、`on_frame(annexb, pts_us, keyframe)`、`on_cursor(x, y, visible)`（画面像素，光标热点；开了 set_client_cursor 才有）、`on_closed(reason)`。
+  `VideoSink`：`on_config(codec, width, height)`（分辨率变化时会再次调用）、`on_frame(annexb, pts_us, keyframe)`、`on_cursor(x, y, visible)`（画面像素，光标热点；开了 set_client_cursor 才有）、`on_cursor_shape(CursorShapeInfo{id, width, height, hot_x, hot_y, rgba})`（RGBA 不预乘、被控端屏幕像素，按 `DisplayInfo.scale` 换成本机大小；同一形状 id 相同，可按 id 缓存；开了 set_cursor_shapes 才有）、`on_closed(reason)`。
 - `AudioPlayback`：`set_volume(0..1)`、`set_muted(Bool)`、`is_active()`、`stop()`。内核收 Opus 数据报、解码（丢包补偿）后直接用本机默认输出设备播放
   （macOS / iOS CoreAudio、Windows WASAPI、安卓 AAudio），界面层只放开关与音量。iOS 播放前要把 AVAudioSession 设成 playback；
   Mac 应用要链接 AudioToolbox 并弱链接 CoreAudio（内核引用了 macOS 14.2 才有的接口，弱链接后 macOS 13 照样能启动）。
@@ -178,13 +179,13 @@ recent_events(limit) -> [HostEvent]
 `HostPlatform`（界面层实现）：`list_displays`、`start_capture(display_id, CaptureOptions, EncodedFrameSink) -> CaptureStarted?`、`stop_capture`、`request_keyframe`、`set_bitrate`、
 `inject(InputEvent)`、`screenshot(display_id, max_w, max_h) -> ImageData?`、`ui_tree(display_id, max_nodes) -> String?`、`clipboard_get/set`、
 `set_privacy(on) -> Bool`、`set_cursor_in_video(display_id, show)`、`start_audio(AudioPcmSink) -> Bool`、`stop_audio()`、`capabilities() -> [String]`
-（支持 `set_cursor_in_video` 的平台在 capabilities 里列 "client_cursor"；show 为 false 时画面里不画光标，并用 `EncodedFrameSink.set_cursor` 报光标位置）
+（支持 `set_cursor_in_video` 的平台在 capabilities 里列 "client_cursor"；show 为 false 时画面里不画光标，并用 `EncodedFrameSink.set_cursor` 报光标位置；能取光标形状的平台再列 "cursor_shape"，开始采集后用 `EncodedFrameSink.set_cursor_shape` 报一次当前形状，之后形状变化时再报）
 （已获得系统授权的能力：`display`、`screenshot`、`input`、`ui_tree`、`clipboard`、`privacy`、`audio`）。
 虚拟屏（归属、上限、无头兜底屏的时机由内核 galaxy-host 的 vdisplay.rs 管，平台层只管加删；都在内核的阻塞线程里调，可以阻塞几秒）：
 `virtual_display_max() -> u32`（0 = 不支持）、`add_virtual_display(width, height, refresh) -> VirtualDisplayResult{display?, error?}`、
 `remove_virtual_display(display_id) -> String?`（成功或已不存在为空，失败为原因）、`virtual_display_ids() -> [u32]`、`needs_headless_display() -> Bool`（没有亮着的显示器，不算自己的虚拟屏）。
 macOS 用 CGVirtualDisplay 实现（`Platform/VirtualDisplays.swift`），安卓、iOS 不实现 HostPlatform；以后别的语言实现时不支持就返回 0 / 带原因的结果 / 空。
-`EncodedFrameSink`（内核实现）：`push(annexb, pts_us, keyframe)`、`set_resolution(width, height)`、`set_cursor(x, y, visible)`（画面像素，变化时调用）。
+`EncodedFrameSink`（内核实现）：`push(annexb, pts_us, keyframe)`、`set_resolution(width, height)`、`set_cursor(x, y, visible)`（画面像素，变化时调用）、`set_cursor_shape(width, height, hot_x, hot_y, rgba)`（RGBA 不预乘、最大 256×256、热点在图内）。
 `AudioPcmSink`（内核实现）：`push(pcm, sample_rate, channels)`，`pcm` 是交错排列的 32 位浮点样本（小端），格式随系统；内核统一转成 48 kHz 立体声、Opus 编码一次后分发给所有在听的会话。
 
 `HostListener`：`on_status`、`on_assist_request(request_id, from_user, from_device)`（弹窗后调 `respond_assist`）、`on_session_started`、`on_session_ended`、`on_ai_activity`。

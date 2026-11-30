@@ -212,6 +212,10 @@ pub const CAP_REMOTE_UPDATE: &str = "remote_update";
 /// 不报这个能力的被控端（如 macOS 被控端画面不变时不发帧）主控端不做这个判断。
 pub const CAP_VIDEO_KEEPALIVE: &str = "video_keepalive";
 
+/// 被控端能发光标形状（`DisplayOut::CursorShape`，docs/protocol.md 8.3.1）：主控端用本机光标、按远端的形状换图，
+/// 画面里不画光标（`DisplayIn::ClientCursor`），就不会有两个箭头，也没有画面延迟。主控端只在有这个能力时发 `DisplayIn::CursorShapes`。
+pub const CAP_CURSOR_SHAPE: &str = "cursor_shape";
+
 /// 被控端保留最近发过的画面分片，主控端发 `DisplayIn::Nack` 时补发（docs/protocol.md 8.3）。
 /// 没有这个能力的老被控端，主控端照旧丢帧后要关键帧。
 pub const CAP_VIDEO_NACK: &str = "video_nack";
@@ -511,6 +515,9 @@ pub enum DisplayIn {
     ClientCursor(bool),
     /// 丢片重传（docs/protocol.md 8.3）：这些帧缺的分片请再发一次。加在末尾，主控端只在能力列表有 "video_nack" 时才发。
     Nack(Vec<FragNack>),
+    /// 要不要光标形状：开着时被控端在形状变化时发 `DisplayOut::CursorShape`（打开时先发一次当前形状）。
+    /// 加在末尾，主控端只在能力列表有 "cursor_shape" 时才发。
+    CursorShapes(bool),
 }
 
 /// 一帧要重发的分片；`frags` 为空表示整帧（一片都没收到，不知道分了几片）。
@@ -526,6 +533,56 @@ pub enum DisplayOut {
     Resized { width: u32, height: u32 },
     Cursor { x: i32, y: i32, visible: bool },
     Error(PeerError),
+    /// 光标形状（只发给发过 `DisplayIn::CursorShapes(true)` 的主控端）。加在末尾。
+    CursorShape(CursorShape),
+}
+
+/// 光标形状。`id` 是图像内容的指纹；同一条画面流里某个 id 第一次发时带图像，之后只发 id（主控端用缓存）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CursorShape {
+    pub id: u64,
+    pub image: Option<CursorImage>,
+}
+
+/// 光标图像：RGBA（每像素 4 字节，行优先，不预乘），尺寸是被控端屏幕像素（主控端按这块屏的 `DisplayInfo.scale` 换成本机大小）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CursorImage {
+    pub width: u16,
+    pub height: u16,
+    /// 热点（点击落在哪个像素），在图像内
+    pub hot_x: u16,
+    pub hot_y: u16,
+    pub rgba: Vec<u8>,
+}
+
+impl CursorImage {
+    /// 最大边长（像素）。系统放大光标、高分屏时 Windows 光标可到 256
+    pub const MAX_SIDE: u16 = 256;
+
+    /// 尺寸、热点、数据长度都对得上
+    pub fn valid(&self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self.width <= Self::MAX_SIDE
+            && self.height <= Self::MAX_SIDE
+            && self.hot_x < self.width
+            && self.hot_y < self.height
+            && self.rgba.len() == self.width as usize * self.height as usize * 4
+    }
+
+    /// 内容指纹（FNV-1a 64 位：尺寸、热点、像素）
+    pub fn id(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut eat = |b: u8| {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        for v in [self.width, self.height, self.hot_x, self.hot_y] {
+            v.to_le_bytes().into_iter().for_each(&mut eat);
+        }
+        self.rgba.iter().copied().for_each(&mut eat);
+        h
+    }
 }
 
 /// 画面数据报头，见 docs/protocol.md 8.3。
@@ -652,6 +709,30 @@ mod tests {
         assert!(offer(&[("d", false), ("d/x", false)]).validate().is_err());
         assert!(offer(&[("a", false), ("a", false)]).validate().is_err());
         assert!(offer(&[]).validate().is_err());
+    }
+
+    #[test]
+    fn cursor_shape_messages() {
+        // 新变体追加在最后：老变体编号不变
+        assert_eq!(postcard::to_stdvec(&DisplayIn::Nack(vec![])).unwrap()[0], 5);
+        assert_eq!(postcard::to_stdvec(&DisplayIn::CursorShapes(true)).unwrap()[0], 6);
+        assert_eq!(postcard::to_stdvec(&DisplayOut::Error(PeerError::new("x", "y"))).unwrap()[0], 3);
+        let img = CursorImage { width: 2, height: 2, hot_x: 1, hot_y: 0, rgba: vec![255; 16] };
+        assert!(img.valid());
+        let m = DisplayOut::CursorShape(CursorShape { id: img.id(), image: Some(img.clone()) });
+        let b = postcard::to_stdvec(&m).unwrap();
+        assert_eq!(b[0], 4);
+        match postcard::from_bytes::<DisplayOut>(&b).unwrap() {
+            DisplayOut::CursorShape(c) => assert_eq!(c.image.as_ref(), Some(&img)),
+            other => panic!("{other:?}"),
+        }
+        // 指纹随内容、热点变化
+        let mut moved = img.clone();
+        moved.hot_x = 0;
+        assert_ne!(moved.id(), img.id());
+        assert!(!CursorImage { width: 2, height: 2, hot_x: 2, hot_y: 0, rgba: vec![0; 16] }.valid());
+        assert!(!CursorImage { width: 2, height: 2, hot_x: 0, hot_y: 0, rgba: vec![0; 15] }.valid());
+        assert!(!CursorImage { width: 300, height: 2, hot_x: 0, hot_y: 0, rgba: vec![0; 2400] }.valid());
     }
 
     #[test]

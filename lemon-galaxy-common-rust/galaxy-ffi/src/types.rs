@@ -492,6 +492,24 @@ pub struct DisplayOptions {
     pub view_only: bool,
 }
 
+/// 远端光标形状（docs/protocol.md 8.3.1）：RGBA（每像素 4 字节，行优先，不预乘），尺寸是被控端屏幕像素，
+/// 主控端按这块屏的 `DisplayInfo.scale` 换成本机大小。`id` 是形状指纹，同一形状 id 相同，界面可按 id 缓存做好的光标。
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct CursorShapeInfo {
+    pub id: u64,
+    pub width: u32,
+    pub height: u32,
+    pub hot_x: u32,
+    pub hot_y: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl CursorShapeInfo {
+    pub(crate) fn from_image(id: u64, img: &p::peer::CursorImage) -> Self {
+        Self { id, width: img.width as u32, height: img.height as u32, hot_x: img.hot_x as u32, hot_y: img.hot_y as u32, rgba: img.rgba.clone() }
+    }
+}
+
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct ImageData {
     pub mime: String,

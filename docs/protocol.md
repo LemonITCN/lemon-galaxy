@@ -176,7 +176,7 @@ HelloAck {
 | `Files(op)` | 一次文件操作一条流：`List{path}`、`Stat{path}`、`Read{path, offset, len}`（被控端回多个 `Chunk` + `End`）、`Write{path, offset, truncate, mode, expect_sha256}`（主控端发多个 `Chunk` + `End`，被控端回结果）、`Mkdir{path, parents}`、`Remove{path, recursive}`、`Rename{from, to, overwrite}`、`Chmod{path, mode}`、`Home`、`Realpath{path}`、`Search{root, pattern, max}` |
 | `Exec { command, shell, cwd, env, timeout_ms, origin, max_output }` | 被控端流式回 `Stdout(bytes)` / `Stderr(bytes)`，最后 `Done { code, signal, timed_out, truncated, duration_ms }`；主控端可发 `Stdin(bytes)` / `Cancel` |
 | `PortForward { host, port }` | 被控端回 `Ok` 后双向透传字节 |
-| `Display { display_id, codecs, max_fps, bitrate_kbps }` | 被控端回 `Started { width, height, codec, channel }`；画面走 DATAGRAM；本流上 主控→被控 `Input(InputEvent)` / `RequestKeyframe` / `SetBitrate` / `Stop` / `ClientCursor(bool)` / `Nack(Vec<FragNack>)`（能力 `video_nack`，见 8.3），被控→主控 `Cursor{x, y, visible}` / `Resized{...}`。`ClientCursor(true)` 表示主控端在本地画光标（跟手）：只有这块屏的所有观看者都要求时，被控端发出的画面才不画光标，并在光标变化时发 `Cursor`（画面像素，光标热点）；主控端只在能力列表有 `client_cursor` 时发 |
+| `Display { display_id, codecs, max_fps, bitrate_kbps }` | 被控端回 `Started { width, height, codec, channel }`；画面走 DATAGRAM；本流上 主控→被控 `Input(InputEvent)` / `RequestKeyframe` / `SetBitrate` / `Stop` / `ClientCursor(bool)` / `Nack(Vec<FragNack>)`（能力 `video_nack`，见 8.3），`CursorShapes(bool)`（能力 `cursor_shape`，见 8.3.1），被控→主控 `Cursor{x, y, visible}` / `Resized{...}` / `CursorShape{id, image}`。`ClientCursor(true)` 表示主控端在本地画光标（跟手）：只有这块屏的所有观看者都要求时，被控端发出的画面才不画光标，并在光标变化时发 `Cursor`（画面像素，光标热点）；主控端只在能力列表有 `client_cursor` 时发 |
 | `Clipboard` | 双向 `Update { kind, data }` |
 | `Audio { codecs, bitrate_kbps }` | 被控端回 `Started { codec, sample_rate, channels, channel }` 或 `Error`；声音走 DATAGRAM（8.5）；主控端发 `Stop` 或关流即停止 |
 
@@ -226,6 +226,28 @@ channel u8 | frame_id u32 LE | frag_idx u16 LE | frag_count u16 LE | flags u8 (b
 能发多久）与 QUIC 连接的丢包。连续两秒积压超过 300 毫秒，或两秒合计丢包至少 20 个且超过 25%，降到七成（2 秒内不再降）；连续 4 秒平稳升 30%，
 最低 300 kbps。以前按单秒丢包 3% 判拥塞、15 秒才升 25%，Wi-Fi 上零星丢包就把码率一路压到 300 kbps、几分钟回不来。
 主控端发 `SetBitrate` 视为用户主动选择，直接按新值重新开始。
+
+### 8.3.1 光标形状（本机光标）
+
+远端光标画进画面会比本机鼠标慢一截（采集、编码、网络、解码），桌面主控端上还会和本机光标叠成两个箭头。被控端能报光标形状时
+（能力 `cursor_shape`，要求同时有 `client_cursor`），桌面主控端的做法是：
+
+- 画面流上发 `ClientCursor(true)` 与 `CursorShapes(true)`：被控端发出的画面里不画光标，光标形状变化时发
+  `CursorShape { id, image }`（打开时先发一次当前形状），位置与是否显示照旧经 `Cursor { x, y, visible }`。
+- `image` 是 `CursorImage { width, height, hot_x, hot_y, rgba }`：RGBA 每像素 4 字节、行优先、不预乘，尺寸是被控端这块屏的像素
+  （最大 256×256），热点在图内。`id` 是图像内容的指纹（FNV-1a 64）；同一条画面流里某个 id 第一次带图像，之后只发 id，
+  主控端按 id 缓存。控制消息排满没发出去的，被控端下次照旧带图像重发；主控端收到不认识的 id 忽略。
+- 主控端用本机光标显示远端的形状（按 `DisplayInfo.scale` 换成本机大小，热点对齐），`visible` 为假时本机光标隐藏；
+  点击、移动照旧带坐标发出，不依赖画面。
+- 平台层（`HostPlatform`）报 `cursor_shape` 能力，在开始采集后报一次当前形状，之后形状变化时再报（`FrameSink::cursor_shape`，
+  FFI 是 `EncodedFrameSink.set_cursor_shape`）；同一块屏的多个观看者共用，内核记住最近的形状，新要形状的会话先补发一份。
+  macOS 被控端（`CursorShapeReporter.swift`）采集期间每 100 毫秒取一次 `NSCursor.currentSystem`（任何应用设的系统光标），按这块屏的缩放取像素，变了才报；
+  无人值守时由会话代理取、经本机通信转给后台服务。取不到（登录界面等）的那一次不报，主控端没收到形状时用默认箭头。
+- 被控端不报 `cursor_shape` 时（老版本），桌面主控端改为在远程画面上隐藏本机光标、只看画面里的远端光标，保证只有一个箭头。
+  录像时画面里要有光标，主控端录像期间同样改回画面里画光标。
+- 安卓、iOS 主控端鼠标模式下同样开这两个，本地画的指针按形状画（热点对齐，大小与画面里一致、随画面缩放，缩得很小时有下限）；`visible` 为假或形状全透明时
+  画半透明的内置箭头（鼠标模式下指针是唯一的位置参照，不隐藏）；触控模式两个都关，光标画在画面里。
+- Windows 主控端：只看时不开；能控制时形状做成 32 位带 alpha 的系统光标（像素 ÷ `scale` × 本机 DPI 缩放，按 id 与尺寸缓存），只在画面上换（画面外的黑边仍是普通箭头）；不报形状的被控端、录像期间画面上隐藏本机光标。
 
 ### 8.4 输入事件
 

@@ -28,6 +28,12 @@ impl EncodedFrameSink {
     pub fn set_cursor(&self, x: i32, y: i32, visible: bool) {
         self.inner.cursor(x, y, visible);
     }
+    /// 光标形状变了（能力里报 "cursor_shape" 时实现）：开始采集后报一次当前形状，之后形状变化时再报。
+    /// `rgba` 每像素 4 字节、行优先、不预乘，尺寸是这块屏的像素（最大 256×256），热点在图内。
+    pub fn set_cursor_shape(&self, width: u32, height: u32, hot_x: u32, hot_y: u32, rgba: Vec<u8>) {
+        let side = |v: u32| v.min(u16::MAX as u32) as u16;
+        self.inner.cursor_shape(pp::CursorImage { width: side(width), height: side(height), hot_x: side(hot_x), hot_y: side(hot_y), rgba });
+    }
 }
 
 /// 平台层采到系统声音后推给内核。

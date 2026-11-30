@@ -43,6 +43,8 @@ pub trait VideoSink: Send + Sync {
     fn on_frame(&self, data: Vec<u8>, pts_us: u64, keyframe: bool);
     /// 光标位置（编码画面像素，光标热点）
     fn on_cursor(&self, x: i32, y: i32, visible: bool);
+    /// 远端光标形状变了（只在 `DisplayChannel.set_cursor_shapes(true)` 之后；打开时先来一次当前形状）
+    fn on_cursor_shape(&self, shape: CursorShapeInfo);
     fn on_closed(&self, reason: String);
 }
 

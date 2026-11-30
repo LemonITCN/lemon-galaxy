@@ -151,6 +151,9 @@ impl PeerSession {
                 fn on_cursor(&self, x: i32, y: i32, visible: bool) {
                     self.0.on_cursor(x, y, visible)
                 }
+                fn on_cursor_shape(&self, id: u64, img: &pp::CursorImage) {
+                    self.0.on_cursor_shape(CursorShapeInfo::from_image(id, img))
+                }
                 fn on_closed(&self, reason: String) {
                     self.0.on_closed(reason)
                 }
@@ -666,6 +669,7 @@ enum DispCmd {
     Keyframe,
     Bitrate(u32),
     ClientCursor(bool),
+    CursorShapes(bool),
     Stop,
 }
 
@@ -696,6 +700,7 @@ impl DisplayChannel {
                     DispCmd::Keyframe => ch.request_keyframe().await,
                     DispCmd::Bitrate(k) => ch.set_bitrate(k).await,
                     DispCmd::ClientCursor(on) => ch.set_client_cursor(on).await,
+                    DispCmd::CursorShapes(on) => ch.set_cursor_shapes(on).await,
                     DispCmd::Stop => {
                         ch.stop().await;
                         sink.on_closed("stopped".into());
@@ -723,6 +728,11 @@ impl DisplayChannel {
     /// 只在对端能力列表有 "client_cursor" 时调用。
     pub fn set_client_cursor(&self, on: bool) {
         let _ = self.tx.send(DispCmd::ClientCursor(on));
+    }
+    /// 要远端光标形状（经 VideoSink.on_cursor_shape 送来）。只在对端能力列表有 "cursor_shape" 时调用。
+    /// 桌面主控端的用法：与 `set_client_cursor(true)` 一起开，本机光标按形状换图，画面里不画光标（docs/protocol.md 8.3.1）。
+    pub fn set_cursor_shapes(&self, on: bool) {
+        let _ = self.tx.send(DispCmd::CursorShapes(on));
     }
     pub fn stop(&self) {
         if self.ch.is_recording() {
