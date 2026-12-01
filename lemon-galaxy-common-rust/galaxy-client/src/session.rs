@@ -611,8 +611,10 @@ impl PeerSession {
             let mut last_tick = std::time::Instant::now();
             // 刚打开时被控端第一帧就是关键帧，先等一会再催
             let mut last_kf_req = std::time::Instant::now();
-            // 看门狗：最后一次收到画面数据的时间，以及这段静默里有没有探过（要过关键帧）
+            // 看门狗（被控端空闲时也每秒至少一帧，能力 video_keepalive）：最后一次收到画面数据、最后一次交出画面的时间，
+            // 交出过没有，以及这段停顿里有没有探过。只看「收到数据」不够：数据照常在来、重组却卡住交不出画面时也要发现
             let mut last_data = std::time::Instant::now();
+            let mut last_frame = std::time::Instant::now();
             let mut got_any = false;
             let mut probed = false;
             loop {
@@ -627,22 +629,30 @@ impl PeerSession {
                 if got.is_some() {
                     last_data = now;
                     got_any = true;
-                    probed = false;
                 }
                 if close_once.is_done() {
                     break;
                 }
                 if keepalive {
                     let quiet = now.duration_since(last_data);
-                    if quiet >= STALL_PROBE && !probed {
-                        // 被控端本该每秒至少一帧：先要个关键帧探一下
+                    let frozen = now.duration_since(last_frame);
+                    if frozen >= STALL_PROBE && !probed {
+                        // 被控端本该每秒至少一帧：要个关键帧探一下。不在等关键帧、却这么久一帧都没交出来，
+                        // 说明重组卡住了（数据照常在来，以前就一直停在最后一帧），清空从下一个关键帧重来
                         probed = true;
                         last_kf_req = now;
+                        let stuck = if nack_mode { !oasm.waiting_keyframe() } else { !asm.waiting_keyframe() };
+                        if stuck && quiet < STALL_PROBE {
+                            tracing::info!("画面数据在来，{} 秒没交出画面，重新从关键帧开始", frozen.as_secs());
+                            oasm.reset();
+                            asm = Reassembler::default();
+                        }
                         if let Some(c) = ch2.upgrade() {
                             c.request_keyframe().await;
                         }
                     }
-                    if quiet >= if got_any { STALL_DEAD } else { STALL_DEAD_FIRST } {
+                    if quiet >= if got_any { STALL_DEAD } else { STALL_DEAD_FIRST } || frozen >= STALL_FROZEN {
+                        tracing::info!("画面没有响应：{} 秒没收到画面数据，{} 秒没交出画面", quiet.as_secs(), frozen.as_secs());
                         close_once.fire("画面没有响应".into());
                         if let Some(c) = ch2.upgrade() {
                             c.stop().await;
@@ -676,6 +686,10 @@ impl PeerSession {
                     };
                     (step.frame.into_iter().collect(), vec![], step.new_loss, asm.waiting_keyframe())
                 };
+                if !frames.is_empty() {
+                    last_frame = now;
+                    probed = false;
+                }
                 for (data, pts, kf) in frames {
                     if let Some(r) = recorder.lock().clone() {
                         r.on_video(&data, kf);
@@ -903,6 +917,8 @@ const STALL_PROBE: Duration = Duration::from_secs(4);
 const STALL_DEAD: Duration = Duration::from_secs(10);
 /// 刚打开、一帧都还没收到时多给点时间（被控端可能在开虚拟桌面）
 const STALL_DEAD_FIRST: Duration = Duration::from_secs(20);
+/// 数据在来、却这么久一帧都没交出来（探过、重置过还不行）：结束画面让界面重开
+const STALL_FROZEN: Duration = Duration::from_secs(20);
 
 /// `a` 不晚于 `b`（帧号回绕也对）
 fn seq_le(a: u32, b: u32) -> bool {

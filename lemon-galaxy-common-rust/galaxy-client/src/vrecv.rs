@@ -209,10 +209,22 @@ impl OrderedAssembler {
         out
     }
 
+    /// 卡住时（调用方发现数据在来、画面却交不出去）清空重来：从下一个关键帧开始交。
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     /// 没有新分片时调用（约每 10 毫秒）：尾部丢片再要、要过没到的再要、补不回来的放弃。
     pub fn tick(&mut self, now: Instant, rtt: Duration) -> Out {
         let mut out = Out::default();
         let (tail, renack) = (tail_wait(rtt), renack_wait(rtt));
+        // 要交的下一帧没有记录、后面却已经有帧了：补个占位整帧要，补不回来照常放弃。
+        // 不补的话它既不会被要、也不会超时，后面的帧永远交不出去，画面一直停着而数据照常在来（看门狗也不报）
+        if let Some(n) = self.next {
+            if !self.slots.contains_key(&n) && self.slots.keys().any(|k| before(n, *k)) {
+                self.slots.insert(n, Slot::empty(now));
+            }
+        }
         let normal = self.next.is_some();
         let mut ids: Vec<u32> = self.slots.keys().copied().collect();
         ids.sort_by(|a, b| if before(*a, *b) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
@@ -252,12 +264,18 @@ impl OrderedAssembler {
                 }
             }
         } else {
-            // 等关键帧时，太旧的非关键帧不用留
+            // 等关键帧时，太旧的非关键帧不用留；最新的关键帧后面的帧留着（它收齐交出后要接着交）
             let limit = give_up_after(rtt) * 2;
-            self.slots.retain(|_, s| s.keyframe || now.duration_since(s.last_seen) < limit);
+            let key = self.newest_key();
+            self.slots.retain(|id, s| s.keyframe || key.is_some_and(|k| !before(*id, k)) || now.duration_since(s.last_seen) < limit);
         }
         self.deliver(&mut out);
         out
+    }
+
+    /// 记录里最新的关键帧（不管收没收齐）
+    fn newest_key(&self) -> Option<u32> {
+        self.slots.iter().filter(|(_, s)| s.keyframe).map(|(k, _)| *k).reduce(|a, b| if before(a, b) { b } else { a })
     }
 
     fn lose(&mut self, out: &mut Out) {
@@ -265,8 +283,14 @@ impl OrderedAssembler {
             self.next = None;
             out.new_loss = true;
             out.nacks.clear();
-            // 非关键帧都用不上了
-            self.slots.retain(|_, s| s.keyframe);
+            // 之后从收齐的关键帧接着交：关键帧和最早的关键帧后面的帧都留着，它前面的非关键帧用不上了。
+            // 以前把非关键帧全扔了：已经收齐的关键帧紧跟着就交出去，要接着交的下一帧却已经扔掉、再也不会来，
+            // 画面从此停住（被控端断网几秒后恢复时就是这样：断网期间的帧补不回来判丢帧，同一步里关键帧和后面几帧都已到齐）
+            let first_key = self.slots.iter().filter(|(_, s)| s.keyframe).map(|(k, _)| *k).reduce(|a, b| if before(b, a) { b } else { a });
+            match first_key {
+                Some(k) => self.slots.retain(|id, _| !before(*id, k)),
+                None => self.slots.clear(),
+            }
         }
     }
 
@@ -412,6 +436,80 @@ mod tests {
         assert!(ids(&push(&mut a, 3, 0, 1, false, now)).is_empty());
         assert_eq!(ids(&push(&mut a, 4, 0, 1, true, now)), vec![4]);
         assert_eq!(ids(&push(&mut a, 5, 0, 1, false, now)), vec![5]);
+    }
+
+    /// 实测（被控端网卡断开 5 秒再接上）：断网期间的帧补不回来，放弃时关键帧和它后面几帧都已收齐。
+    /// 以前放弃时把后面这几帧一起扔了，交出关键帧后等的下一帧再也不来，之后一帧都交不出去
+    #[test]
+    fn frames_after_keyframe_survive_give_up() {
+        let mut a = OrderedAssembler::default();
+        let t = Instant::now();
+        assert_eq!(ids(&push(&mut a, 0, 0, 1, true, t)), vec![0]);
+        // 断网：帧 1～5 没到；恢复后先到帧 6（整帧要 1～5，被控端早已不留，补不回来）
+        let o = push(&mut a, 6, 0, 1, false, t);
+        assert_eq!(o.nacks.len(), 5);
+        // 主控要的关键帧 7 与后面的 8、9 都收齐了，但还挡在帧 1 后面
+        push(&mut a, 7, 0, 2, true, t + ms(10));
+        push(&mut a, 7, 1, 2, true, t + ms(10));
+        push(&mut a, 8, 0, 1, false, t + ms(11));
+        assert!(push(&mut a, 9, 0, 1, false, t + ms(12)).frames.is_empty());
+        // 帧 1 补不回来：放弃，从关键帧 7 接着交，8、9 一起交
+        let o = a.tick(t + ms(450), RTT);
+        assert!(o.new_loss);
+        assert_eq!(ids(&o), vec![7, 8, 9]);
+        assert!(!a.waiting_keyframe());
+        assert_eq!(ids(&push(&mut a, 10, 0, 1, false, t + ms(460))), vec![10]);
+    }
+
+    /// 要交的下一帧没有记录、后面已有帧：补占位去要，补不回来就放弃改等关键帧，不能永远停在那里
+    #[test]
+    fn missing_head_without_slot_is_requested_then_given_up() {
+        let mut a = OrderedAssembler::default();
+        let t = Instant::now();
+        push(&mut a, 0, 0, 1, true, t);
+        push(&mut a, 2, 0, 1, false, t);
+        // 帧 1 的记录没了（模拟以前被误删）
+        a.slots.remove(&1);
+        let o = a.tick(t + ms(5), RTT);
+        assert_eq!(o.nacks, vec![FragNack { frame_id: 1, frags: vec![] }]);
+        let mut lost = false;
+        let mut now = t + ms(5);
+        while now < t + ms(600) {
+            now += ms(10);
+            lost |= a.tick(now, RTT).new_loss;
+        }
+        assert!(lost && a.waiting_keyframe());
+        assert_eq!(ids(&push(&mut a, 3, 0, 1, true, now)), vec![3]);
+    }
+
+    /// 等关键帧时关键帧缺片补了很久才齐：它后面已收齐的帧不能因为「太旧」被扔掉
+    #[test]
+    fn frames_after_slow_keyframe_kept_while_waiting() {
+        let mut a = OrderedAssembler::default();
+        let t = Instant::now();
+        push(&mut a, 5, 0, 3, true, t);
+        push(&mut a, 5, 2, 3, true, t);
+        push(&mut a, 6, 0, 1, false, t);
+        push(&mut a, 7, 0, 1, false, t);
+        let mut now = t;
+        while now < t + ms(1500) {
+            now += ms(10);
+            a.tick(now, RTT);
+        }
+        assert_eq!(ids(&push(&mut a, 5, 1, 3, true, now)), vec![5, 6, 7]);
+    }
+
+    #[test]
+    fn reset_waits_for_next_keyframe() {
+        let mut a = OrderedAssembler::default();
+        let t = Instant::now();
+        push(&mut a, 0, 0, 1, true, t);
+        push(&mut a, 2, 0, 1, false, t);
+        a.reset();
+        assert!(a.waiting_keyframe());
+        assert!(ids(&push(&mut a, 3, 0, 1, false, t)).is_empty());
+        assert_eq!(ids(&push(&mut a, 4, 0, 1, true, t)), vec![4]);
+        assert_eq!(ids(&push(&mut a, 5, 0, 1, false, t)), vec![5]);
     }
 
     #[test]
