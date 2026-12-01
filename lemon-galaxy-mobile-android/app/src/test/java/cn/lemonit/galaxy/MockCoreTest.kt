@@ -361,6 +361,10 @@ class MockCoreTest {
             events.add("started:$version")
         }
 
+        override fun onProgress(text: String) {
+            events.add("progress")
+        }
+
         override fun onOffline() {
             events.add("offline")
         }
@@ -382,7 +386,7 @@ class MockCoreTest {
         waitFor(10_000) { "offline" in r.events }
         assertFalse(client.devices().first { it.id == MockData.DEV_WEB_01 }.online)
         assertTrue(r.done.await(15, TimeUnit.SECONDS))
-        assertEquals(listOf("started:${MockData.UPGRADE_TO}", "offline", "finished:${MockData.UPGRADE_TO}"), r.events.toList())
+        assertEquals(listOf("started:${MockData.UPGRADE_TO}", "progress", "offline", "finished:${MockData.UPGRADE_TO}"), r.events.toList())
         val after = client.devices().first { it.id == MockData.DEV_WEB_01 }
         assertTrue(after.online)
         assertEquals(MockData.UPGRADE_TO, after.appVersion)

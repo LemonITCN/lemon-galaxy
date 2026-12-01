@@ -586,6 +586,15 @@ async fn mgmt(host: &Arc<HostService>, sess: &Arc<ActiveSession>, req: MgmtReq) 
                 }
             }
         }
+        MgmtReq::UpdateStatus => {
+            if !p.control || sess.account.is_none() {
+                return MgmtResp::Error(denied("没有控制权限"));
+            }
+            match host.updater.read().clone() {
+                Some(u) => MgmtResp::UpdateStatus(u.progress()),
+                None => MgmtResp::Error(PeerError::new("unsupported", "被控端不支持远程升级")),
+            }
+        }
         MgmtReq::SetPrivacy { on } => {
             if !p.control {
                 return MgmtResp::Error(denied("没有控制权限"));

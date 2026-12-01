@@ -321,6 +321,26 @@ async fn main() -> anyhow::Result<()> {
                     let (api, _s, _) = load(&dir, &id)?;
                     let t0 = std::time::Instant::now();
                     let mut went_offline = false;
+                    // 对方能报进度时先问进度（与主控端界面同一条路），连接随重启断开后改看设备列表
+                    let mut watch = session.ack.capabilities.iter().any(|c| c == galaxy_proto::peer::CAP_UPDATE_STATUS);
+                    let mut last = String::new();
+                    while watch {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        match tokio::time::timeout(Duration::from_secs(8), session.update_status()).await {
+                            Ok(Ok(Some(p))) => {
+                                if p.stage == galaxy_proto::peer::UpdateStage::Failed {
+                                    anyhow::bail!("新版本 {v} 没装上：{}", p.error);
+                                }
+                                let line = format!("{:?} {}/{}", p.stage, p.done, p.total);
+                                if line != last {
+                                    println!("进度：{line}");
+                                    last = line;
+                                }
+                            }
+                            Ok(Ok(None)) => {}
+                            _ => watch = false,
+                        }
+                    }
                     loop {
                         tokio::time::sleep(Duration::from_secs(3)).await;
                         let resp: galaxy_proto::api::ListResp<galaxy_proto::api::ClientDevice> = match api.get("/devices").await {

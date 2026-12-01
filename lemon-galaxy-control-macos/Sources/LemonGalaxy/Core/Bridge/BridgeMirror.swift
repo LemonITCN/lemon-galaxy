@@ -2997,6 +2997,12 @@ public protocol UpgradeListener: AnyObject, Sendable {
     func onStarted(version: String) 
     
     /**
+     * 升级进行到哪了（对方能报进度时每 2 秒一次）：一行给人看的文字，如「正在下载 3.2 / 8.0 MB（40%，85 KB/s）」，
+     * 显示在「正在升级到 x」下面；对方断开（on_offline）后不再来
+     */
+    func onProgress(text: String) 
+    
+    /**
      * 对方已离线（正在替换、重启）
      */
     func onOffline() 

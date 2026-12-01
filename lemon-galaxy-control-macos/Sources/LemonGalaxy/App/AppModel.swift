@@ -156,6 +156,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var waking: Set<String> = []
     /// 远程升级被控端的进度（设备 id → 状态；UI/Hosts/DeviceUpgrade.swift），离开详情再回来还能看到
     @Published var upgrades: [String: DeviceUpgrade] = [:]
+    /// 升级进行中对方报的进度（「正在下载 3.2 / 8.0 MB（40%，85 KB/s）」），按设备；对方断开或结束后清掉
+    @Published var upgradeDetail: [String: String] = [:]
 
     private var peers: [String: PeerConnection] = [:]
     private var assistNames: [String: String] = [:]

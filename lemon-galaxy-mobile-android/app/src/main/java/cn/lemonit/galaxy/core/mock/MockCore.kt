@@ -374,6 +374,8 @@ internal class MockClient(
                 return@launch
             }
             listener.onStarted(target)
+            // 下载进度（内核每 2 秒问一次对方，给一行文字）
+            listener.onProgress(tr("正在下载 3.4 / 8.0 MB（42%，520 KB/s）", "Downloading 3.4 / 8.0 MB (42%, 520 KB/s)"))
             delay(UPGRADE_INSTALL_MS)
             updateDevice(deviceId) { it.copy(online = false, lanSeen = false, lastSeenAt = System.currentTimeMillis()) }
             listener.onOffline()

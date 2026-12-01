@@ -59,6 +59,7 @@ extension AppModel {
     func upgradeDevice(_ id: String) {
         guard let d = device(id), canStartUpgrade(d) else { return }
         upgrades[id] = .requesting(d.updateVersion)
+        upgradeDetail[id] = nil
         client.upgradeDevice(deviceId: id, listener: DeviceUpgradeListener(deviceId: id, model: self))
     }
 
@@ -66,8 +67,14 @@ extension AppModel {
         upgrades[id] = .installing(version)
     }
 
+    func upgradeProgress(_ id: String, text: String) {
+        guard case .installing = upgrades[id] else { return }
+        upgradeDetail[id] = text
+    }
+
     func upgradeOffline(_ id: String) {
         upgrades[id] = .restarting(upgrades[id]?.targetVersion ?? device(id)?.updateVersion ?? "")
+        upgradeDetail[id] = nil
     }
 
     /// 正在看这台设备的详情（结果就地显示，不另弹提示）
@@ -79,6 +86,7 @@ extension AppModel {
         let started = upgrades[id]?.started ?? false
         let name = deviceName(id)
         let viewing = isViewingDevice(id)
+        upgradeDetail[id] = nil
         if let error, !error.isEmpty {
             upgrades[id] = .failed(error)
             if !viewing { showToast(L("upgrade.toast.failed", name, error), error: true) }
@@ -107,6 +115,11 @@ final class DeviceUpgradeListener: UpgradeListener, @unchecked Sendable {
     func onStarted(version: String) {
         let id = deviceId
         DispatchQueue.main.async { self.model?.upgradeStarted(id, version: version) }
+    }
+
+    func onProgress(text: String) {
+        let id = deviceId
+        DispatchQueue.main.async { self.model?.upgradeProgress(id, text: text) }
     }
 
     func onOffline() {
@@ -215,7 +228,9 @@ struct UpgradeCard: View {
         switch s {
         case .requesting(let v), .installing(let v):
             let text = v.isEmpty ? loc("upgrade.installingPlain") : loc("upgrade.installing", v)
-            return Line(icon: "", text: text, color: p.secondaryText)
+            // 对方报的进度（下载多少、速度、正在安装）跟在后面
+            let detail = app.upgradeDetail[device.id].map { "  " + $0 } ?? ""
+            return Line(icon: "", text: text + detail, color: p.secondaryText)
         case .restarting:
             return Line(icon: "", text: loc("upgrade.restarting"), color: p.secondaryText)
         case .done(let v):

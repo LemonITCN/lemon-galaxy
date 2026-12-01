@@ -72,6 +72,9 @@ pub async fn download(api: &Api, info: &UpdateInfo, dest: &Path, progress: &(dyn
     }
 }
 
+/// 下载更新包时连续这么久没收到数据就算断了
+const DOWNLOAD_STALL: std::time::Duration = std::time::Duration::from_secs(60);
+
 async fn download_one(api: &Api, info: &UpdateInfo, dest: &Path, progress: &(dyn Fn(u64, u64) + Send + Sync)) -> Result<()> {
     let part = dest.with_extension("part");
     let path = info.url.split('#').next().unwrap_or(&info.url);
@@ -80,7 +83,13 @@ async fn download_one(api: &Api, info: &UpdateInfo, dest: &Path, progress: &(dyn
     let mut h = Sha256::new();
     let mut done = 0u64;
     let mut s = resp.bytes_stream();
-    while let Some(c) = s.next().await {
+    // 整体只限 1 小时：慢没关系（跨境链路几十 KB/s 也要下完），但连接停住不动要尽早报出来，别让升级一直挂着
+    loop {
+        let c = match tokio::time::timeout(DOWNLOAD_STALL, s.next()).await {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            Err(_) => return Err(ClientError::Network(format!("下载更新包停住了：{} 秒没有收到数据（已下载 {done} / {} 字节）", DOWNLOAD_STALL.as_secs(), info.size))),
+        };
         let c = c.map_err(|e| ClientError::Network(e.to_string()))?;
         h.update(&c);
         f.write_all(&c).await.map_err(|e| ClientError::Other(e.to_string()))?;

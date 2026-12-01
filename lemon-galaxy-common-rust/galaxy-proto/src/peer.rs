@@ -182,6 +182,9 @@ pub enum MgmtReq {
     /// 自己走完整个升级（下载、核对、替换、重启成新版本、重新上线），全程不要人点。需要控制权限，能力列表有
     /// "remote_update"。放在最后，老版本的变体编号不变
     ApplyUpdate,
+    /// 远程升级进行到哪了（主控端发了 `ApplyUpdate` 后每隔几秒问一次，直到连接因重启断开）。应答 `MgmtResp::UpdateStatus`。
+    /// 需要控制权限，能力列表有 "update_status"。放在最后，老版本的变体编号不变
+    UpdateStatus,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -200,6 +203,33 @@ pub enum MgmtResp {
     /// 应答 `ApplyUpdate`：`version` 是要升级到的版本（被控端随后会断开、以新版本重新上线）；None 表示已是最新。
     /// 放在最后，老版本的变体编号不变
     Update { version: Option<String> },
+    /// 应答 `UpdateStatus`：这次运行以来最近一次升级的进度；None 表示没有进行过。放在最后，老版本的变体编号不变
+    UpdateStatus(Option<UpdateProgress>),
+}
+
+/// 被控端升级走到哪一步（`MgmtResp::UpdateStatus`）
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdateStage {
+    /// 查有没有新版本
+    Checking,
+    /// 下载新版本（`done` / `total` 字节，`total` 为 0 表示不知道大小）
+    Downloading,
+    /// 核对、替换程序或交给包管理器安装
+    Installing,
+    /// 已换上，服务马上重启（连接随之断开，之后以新版本重新上线）
+    Restarting,
+    /// 没装上：`error` 是原因，旧版本照常运行
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateProgress {
+    pub stage: UpdateStage,
+    /// 要升级到的版本（还没查到时为空）
+    pub version: String,
+    pub done: u64,
+    pub total: u64,
+    pub error: String,
 }
 
 /// AI 应用操作能力（docs/computer-use.md）
@@ -207,6 +237,10 @@ pub const CAP_COMPUTER_USE: &str = "computer_use";
 
 /// 被控端能被远程升级（`MgmtReq::ApplyUpdate`）。没有这个能力的老被控端要先在本机升级一次。
 pub const CAP_REMOTE_UPDATE: &str = "remote_update";
+
+/// 被控端能报远程升级的进度（`MgmtReq::UpdateStatus`）：主控端据此显示下载进度、失败时立即给出原因。
+/// 没有这个能力的被控端只能等它以新版本重新上线（最多 10 分钟）。
+pub const CAP_UPDATE_STATUS: &str = "update_status";
 
 /// 被控端空闲时也每秒至少发一帧画面（保活）。主控端据此判断画面卡死：几秒没数据先要关键帧，再没有就结束画面重连。
 /// 不报这个能力的被控端（如 macOS 被控端画面不变时不发帧）主控端不做这个判断。

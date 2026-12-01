@@ -1643,10 +1643,11 @@ internal static class SelfTest
         var retry = ButtonIn(root, "UpgradeCard", L.T("upgrade.retry"));
         Expect(retry is { IsEnabled: true }, "失败后没有可用的「重试」");
         retry?.PerformClick();
-        Wait("对方开始升级", () => up.Of("dev-build") is { Phase: UpgradePhase.Started });
+        Wait("对方开始升级", () => up.Of("dev-build") is { Phase: UpgradePhase.Started, Detail: not null });
         Shot($"{prefix}-1e-hosts-upgrade-started");
+        Expect(Shows(up.Of("dev-build")!.Detail!), "进行中没有显示对方报的下载进度");
         Expect(ButtonIn(root, "UpgradeCard", L.T("upgrade.running")) is { IsEnabled: false }, "升级进行中按钮应不可用");
-        Expect(Shows(L.T("upgrade.progress.title", v)) && Shows(L.T("upgrade.progress.started")), "进行中没有显示「正在升级到」");
+        Expect(Shows(L.T("upgrade.progress.title", v)), "进行中没有显示「正在升级到」");
         Expect(Shows(L.T("upgrade.mark.running")), "列表上没有显示「升级中」");
         steps.Release();
         Wait("对方离线", () => up.Of("dev-build") is { Phase: UpgradePhase.Offline } && app.Device("dev-build") is { Online: false });

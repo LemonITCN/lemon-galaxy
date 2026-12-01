@@ -785,7 +785,9 @@ impl galaxy_host::update::RemoteUpdater for RemoteUpdate {
             let Some(found) = upgrade::check(self.os.as_ref(), &self.dir).await? else { return Ok(None) };
             let version = found.info.version.clone();
             tracing::info!("主控端要求远程升级到 {version}");
-            let (os, dir) = (self.os.clone(), self.dir.clone());
+            // 回复前先记上，主控端紧接着来问进度时不会看到上一次的结果
+            upgrade::set_progress(galaxy_proto::peer::UpdateStage::Checking, &version, 0, 0, "");
+            let (os, dir, target) = (self.os.clone(), self.dir.clone(), version.clone());
             let t0 = std::time::Instant::now();
             tokio::spawn(async move {
                 match upgrade::update_now(os, &dir, true).await {
@@ -798,12 +800,23 @@ impl galaxy_host::update::RemoteUpdater for RemoteUpdate {
                         exit_for_update(&dir);
                     }
                     Ok(Some(a)) => tracing::info!("远程升级：开始安装 {}，装好后服务自动重启", a.version),
-                    Ok(None) => tracing::info!("远程升级：已是最新版本"),
+                    Ok(None) => {
+                        tracing::info!("远程升级：已是最新版本");
+                        upgrade::set_progress(galaxy_proto::peer::UpdateStage::Failed, &target, 0, 0, t!("再查时没有可装的新版本", "No installable update was found on the second check"));
+                    }
                     Err(e) => tracing::warn!("远程升级失败：{e}"),
                 }
             });
             Ok(Some(version))
         })
+    }
+
+    fn reports_progress(&self) -> bool {
+        true
+    }
+
+    fn progress(&self) -> Option<galaxy_proto::peer::UpdateProgress> {
+        upgrade::progress(&self.dir)
     }
 }
 

@@ -49,10 +49,12 @@ public enum DeviceUpgrade: Equatable {
 /// 远程升级进度回调 → 闭包（内核线程，由使用者切主线程）
 public final class UpgradeListenerAdapter: UpgradeListener, @unchecked Sendable {
     public var started: ((String) -> Void)?
+    public var progress: ((String) -> Void)?
     public var offline: (() -> Void)?
     public var finished: ((String?, String?) -> Void)?
     public init() {}
     public func onStarted(version: String) { started?(version) }
+    public func onProgress(text: String) { progress?(text) }
     public func onOffline() { offline?() }
     public func onFinished(version: String?, error: String?) { finished?(version, error) }
 }

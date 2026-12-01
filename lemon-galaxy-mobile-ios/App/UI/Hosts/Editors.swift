@@ -527,7 +527,7 @@ private struct UpgradeSection: View {
     @ViewBuilder private func statusRow(_ s: DeviceUpgrade?, hasUpdate: Bool) -> some View {
         switch s {
         case .requesting(let v), .installing(let v):
-            progressRow(v.isEmpty ? loc("upgrade.installingPlain") : loc("upgrade.installing", v))
+            progressRow(v.isEmpty ? loc("upgrade.installingPlain") : loc("upgrade.installing", v), detail: account.upgradeDetail[device.id])
         case .restarting:
             progressRow(loc("upgrade.restarting"))
         case .done(let v):
@@ -545,10 +545,16 @@ private struct UpgradeSection: View {
         }
     }
 
-    private func progressRow(_ text: String) -> some View {
+    /// `detail`：对方报的进度（下载多少、速度、正在安装），另起一行小字
+    private func progressRow(_ text: String, detail: String? = nil) -> some View {
         HStack(spacing: 8) {
             ProgressView()
-            Text(text).font(.callout).foregroundStyle(p.secondaryText)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(text).font(.callout).foregroundStyle(p.secondaryText)
+                if let detail, !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(p.secondaryText).monospacedDigit()
+                }
+            }
         }
     }
 

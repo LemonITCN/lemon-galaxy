@@ -822,8 +822,13 @@ impl HostService {
             c.push("privacy".into());
         }
         // 远程升级：要有控制权限，运行内核的程序装了升级做法才有
-        if perms.control && self.updater.read().is_some() {
-            c.push(galaxy_proto::peer::CAP_REMOTE_UPDATE.into());
+        if perms.control {
+            if let Some(u) = self.updater.read().as_ref() {
+                c.push(galaxy_proto::peer::CAP_REMOTE_UPDATE.into());
+                if u.reports_progress() {
+                    c.push(galaxy_proto::peer::CAP_UPDATE_STATUS.into());
+                }
+            }
         }
         // 虚拟屏：要有控制权限，平台层有驱动才有
         if perms.control {

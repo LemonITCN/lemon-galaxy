@@ -43,6 +43,10 @@ final class UpgradeTests: XCTestCase {
         let sub = a.$upgrades.sink { all in
             if let s = all["dev-build"], seen.last != s { seen.append(s) }
         }
+        var details: [String] = []
+        let sub2 = a.$upgradeDetail.sink { all in
+            if let t = all["dev-build"], details.last != t { details.append(t) }
+        }
         var finished: (String, DeviceUpgrade)?
         a.onUpgradeFinished = { id, s in finished = (id, s) }
         a.upgradeDevice("dev-build")
@@ -51,7 +55,12 @@ final class UpgradeTests: XCTestCase {
         a.upgradeDevice("dev-build")
         try await waitFor("升级完成") { finished != nil }
         sub.cancel()
+        sub2.cancel()
         XCTAssertEqual(seen, [.requesting("0.2.0"), .installing("0.2.0"), .restarting("0.2.0"), .done("0.2.0")])
+        // 对方报的进度（下载、安装）显示过，结束后清掉
+        XCTAssertTrue(details.contains { $0.contains("MB") }, "\(details)")
+        XCTAssertEqual(details.last.map { $0.contains("安装") || $0.contains("Installing") }, true, "\(details)")
+        XCTAssertNil(a.upgradeDetail["dev-build"])
         XCTAssertEqual(finished?.0, "dev-build")
         XCTAssertEqual(finished?.1, .done("0.2.0"))
         try await waitFor("设备列表刷新") { a.device("dev-build")?.appVersion == "0.2.0" }

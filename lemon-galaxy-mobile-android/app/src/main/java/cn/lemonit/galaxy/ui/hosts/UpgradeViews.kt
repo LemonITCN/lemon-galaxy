@@ -120,7 +120,7 @@ private fun upgradeTexts(device: DeviceInfo, state: DeviceUpgrade?): Pair<String
     null -> stringResource(R.string.upgrade_new_version, device.updateVersion) to stringResource(R.string.update_idle, device.appVersion)
     is DeviceUpgrade.Requesting -> stringResource(R.string.upgrade_requesting) to
         if (state.version.isNotEmpty()) stringResource(R.string.update_versions, device.appVersion, state.version) else stringResource(R.string.update_idle, device.appVersion)
-    is DeviceUpgrade.Installing -> upgradingTo(state.version) to stringResource(R.string.upgrade_installing_detail)
+    is DeviceUpgrade.Installing -> upgradingTo(state.version) to (state.detail ?: stringResource(R.string.upgrade_installing_detail))
     is DeviceUpgrade.Restarting -> upgradingTo(state.version) to stringResource(R.string.upgrade_restarting_detail)
     is DeviceUpgrade.Done -> when {
         state.alreadyLatest -> stringResource(R.string.upgrade_latest) to stringResource(R.string.update_idle, state.version.ifEmpty { device.appVersion })

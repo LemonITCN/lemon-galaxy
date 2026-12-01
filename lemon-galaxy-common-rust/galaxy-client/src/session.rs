@@ -780,6 +780,18 @@ impl PeerSession {
         }
     }
 
+    /// 远程升级的进度（能力列表要有 "update_status"）：None 表示对方这次运行以来没有升级过。
+    pub async fn update_status(&self) -> Result<Option<galaxy_proto::peer::UpdateProgress>> {
+        if !self.ack.capabilities.iter().any(|c| c == galaxy_proto::peer::CAP_UPDATE_STATUS) {
+            return Err(ClientError::Protocol("对方版本太旧，不报升级进度".into()));
+        }
+        match self.mgmt(MgmtReq::UpdateStatus).await? {
+            MgmtResp::UpdateStatus(p) => Ok(p),
+            MgmtResp::Error(e) => Err(peer_err(e)),
+            _ => Err(ClientError::Protocol("应答错误".into())),
+        }
+    }
+
     pub async fn clipboard_get(&self) -> Result<Option<ClipboardData>> {
         match self.mgmt(MgmtReq::ClipboardGet).await? {
             MgmtResp::Clipboard(c) => Ok(c),

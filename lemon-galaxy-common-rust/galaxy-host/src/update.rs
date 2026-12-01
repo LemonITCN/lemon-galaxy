@@ -11,6 +11,14 @@ use std::pin::Pin;
 /// 以新版本重新上线），没有返回 None，出错返回原因。必须全程不需要人操作。
 pub trait RemoteUpdater: Send + Sync {
     fn start(&self) -> Pin<Box<dyn Future<Output = Result<Option<String>, String>> + Send + '_>>;
+    /// 能不能报进度（报了 "update_status" 能力，主控端才会来问）
+    fn reports_progress(&self) -> bool {
+        false
+    }
+    /// 这次运行以来最近一次升级的进度（`MgmtReq::UpdateStatus`）
+    fn progress(&self) -> Option<galaxy_proto::peer::UpdateProgress> {
+        None
+    }
 }
 
 /// 本程序的更新通道「组件/平台/架构」，与发布文件的分类（galaxy_proto::update::classify_asset）一致。

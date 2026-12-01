@@ -17,8 +17,8 @@ sealed class DeviceUpgrade {
     /** 已点「升级被控端」，内核正在连对方发请求；[version] 是服务器报的新版本（可能为空）。 */
     data class Requesting(val version: String) : DeviceUpgrade()
 
-    /** 对方开始升级到 [version]（下载、核对、安装）。 */
-    data class Installing(val version: String) : DeviceUpgrade()
+    /** 对方开始升级到 [version]（下载、核对、安装）；[detail] 是对方报的进度（「正在下载 3.2 / 8.0 MB（40%，85 KB/s）」）。 */
+    data class Installing(val version: String, val detail: String? = null) : DeviceUpgrade()
 
     /** 对方已断开，正在替换、重启。 */
     data class Restarting(val version: String) : DeviceUpgrade()
@@ -79,6 +79,10 @@ class DeviceUpgradeController(
         set(id, DeviceUpgrade.Requesting(device.updateVersion))
         val listener = object : UpgradeListener {
             override fun onStarted(version: String) = post(id, round) { set(id, DeviceUpgrade.Installing(version)) }
+
+            override fun onProgress(text: String) = post(id, round) {
+                (state(id) as? DeviceUpgrade.Installing)?.let { set(id, it.copy(detail = text)) }
+            }
 
             override fun onOffline() = post(id, round) {
                 set(id, DeviceUpgrade.Restarting(targetOf(state(id)) ?: device.updateVersion))

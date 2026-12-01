@@ -274,7 +274,8 @@ internal sealed class MockClient : ICoreClient
         // 对方查了一遍已是最新：不开始升级，直接结束
         if (target.Length == 0) { progress.OnFinished(d.AppVersion, null); return; }
         progress.OnStarted(target);
-        // 对方下载、核对新版本
+        // 对方下载、核对新版本（内核每 2 秒问一次对方进度，给一行文字）
+        progress.OnProgress(Z("正在下载 3.4 / 8.0 MB（42%，520 KB/s）", "Downloading 3.4 / 8.0 MB (42%, 520 KB/s)"));
         await UpgradeStep(12000);
         var lan = d.LanSeen;
         UpdateDevice(deviceId, x => x with { Online = false, LanSeen = false, LastSeenAt = MockData.Now });

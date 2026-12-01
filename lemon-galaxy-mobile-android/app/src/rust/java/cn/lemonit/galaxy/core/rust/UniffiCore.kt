@@ -181,6 +181,7 @@ internal class UniffiClient(private val c: FGalaxyClient) : GalaxyClientInterfac
             deviceId,
             object : FUpgradeListener {
                 override fun onStarted(version: String) = listener.onStarted(version)
+                override fun onProgress(text: String) = listener.onProgress(text)
                 override fun onOffline() = listener.onOffline()
                 override fun onFinished(version: String?, error: String?) = listener.onFinished(version, error)
             },

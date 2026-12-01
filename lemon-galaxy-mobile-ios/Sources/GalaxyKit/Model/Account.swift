@@ -44,6 +44,8 @@ public final class GalaxyAccount: ObservableObject {
     @Published public internal(set) var rdpForwards: [RdpForward] = []
     /// 远程升级被控端的进度（设备 id → 状态；Logic/DeviceUpgrade.swift），离开详情再回来还能看到
     @Published public private(set) var upgrades: [String: DeviceUpgrade] = [:]
+    /// 升级进行中对方报的进度（「正在下载 3.2 / 8.0 MB（40%，85 KB/s）」），按设备；对方断开或结束后清掉
+    @Published public private(set) var upgradeDetail: [String: String] = [:]
 
     /// 服务器吊销了本机会话（回登录页，界面提示一下）
     public var onSessionRevoked: (() -> Void)?
@@ -124,6 +126,7 @@ public final class GalaxyAccount: ObservableObject {
         devices = []
         vault = []
         upgrades = [:]
+        upgradeDetail = [:]
         clientState = client.state()
     }
 
@@ -209,8 +212,15 @@ public final class GalaxyAccount: ObservableObject {
     public func upgradeDevice(_ id: String) {
         guard let d = device(id), canStartUpgrade(d) else { return }
         upgrades[id] = .requesting(d.updateVersion)
+        upgradeDetail[id] = nil
         let l = UpgradeListenerAdapter()
         l.started = { [weak self] v in onMain { self?.upgrades[id] = .installing(v) } }
+        l.progress = { [weak self] t in
+            onMain {
+                guard let self, case .installing = self.upgrades[id] else { return }
+                self.upgradeDetail[id] = t
+            }
+        }
         l.offline = { [weak self] in onMain { self?.upgradeWentOffline(id) } }
         l.finished = { [weak self] v, e in onMain { self?.upgradeFinished(id, version: v, error: e) } }
         client.upgradeDevice(deviceId: id, listener: l)
@@ -218,10 +228,12 @@ public final class GalaxyAccount: ObservableObject {
 
     private func upgradeWentOffline(_ id: String) {
         upgrades[id] = .restarting(upgrades[id]?.targetVersion ?? device(id)?.updateVersion ?? "")
+        upgradeDetail[id] = nil
     }
 
     private func upgradeFinished(_ id: String, version: String?, error: String?) {
         let prev = upgrades[id]
+        upgradeDetail[id] = nil
         let result: DeviceUpgrade
         if let error, !error.isEmpty {
             result = .failed(error)

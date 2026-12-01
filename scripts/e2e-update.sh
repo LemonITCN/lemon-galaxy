@@ -323,14 +323,28 @@ fi
 out="$(to 90 "$BIN/galaxy-dev" --data "$WORK/ctl" exec "" "echo after-rollback" 2>&1 || true)"
 echo "$out" | grep -q "after-rollback" || fail "换回后主控端连不上被控端：$out"
 
-V5=9.8.7.6005
-step "主控端远程升级被控端到 $V5（设备详情里的「升级被控端」，与立即更新同一条路）"
-release "$V5" none
 DEV="$($SUDO cat "$SVC/keys/device_id" | od -An -tx1 | tr -d ' \n')"
+if [ "$DEB" = 0 ]; then
+  V5=9.8.7.6005
+  step "主控端远程升级到装不上的版本 $V5（文件坏了）：被控端试跑发现，主控端经升级进度立即拿到原因，不用等到超时"
+  release "$V5" broken
+  t0=$(date +%s)
+  out="$(to 120 "$BIN/galaxy-dev" --data "$WORK/ctl" remote-update "${DEV:0:8}" 300 2>&1 || true)"
+  echo "$out" | grep -v -E 'INFO|DEBUG|WARN' | tail -3
+  echo "$out" | grep -q "没装上" || fail "远程升级装不上时主控端没有拿到原因"
+  echo "$out" | grep -Eq "起不来|cannot start" || fail "原因里没有「起不来」"
+  [ $(($(date +%s) - t0)) -lt 90 ] || fail "装不上的原因拿得太慢"
+  wait_version "$V1" 30
+fi
+
+V6=9.8.7.6006
+step "主控端远程升级被控端到 $V6（设备详情里的「升级被控端」，与立即更新同一条路）"
+release "$V6" none
 out="$(to 400 "$BIN/galaxy-dev" --data "$WORK/ctl" remote-update "${DEV:0:8}" 300 2>&1 || true)"
-echo "$out" | grep -v -E 'INFO|DEBUG|WARN' | tail -3
-echo "$out" | grep -q "已以新版本 $V5 重新上线" || fail "远程升级后没有以 $V5 重新上线"
-wait_version "$V5" 60
+echo "$out" | grep -v -E 'INFO|DEBUG|WARN' | tail -4
+echo "$out" | grep -q "已以新版本 $V6 重新上线" || fail "远程升级后没有以 $V6 重新上线"
+echo "$out" | grep -q "进度：" || fail "远程升级时没有问到进度"
+wait_version "$V6" 60
 wait_phase committed 90
 
 echo

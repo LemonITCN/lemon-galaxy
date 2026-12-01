@@ -19,6 +19,7 @@ pub(crate) mod zip;
 
 use crate::{t, WorkerOs, VERSION};
 use galaxy_client::update::UpdateInfo;
+use galaxy_proto::peer::{UpdateProgress, UpdateStage};
 use galaxy_proto::update::{this_arch, version_newer, WORKER_DESKTOP};
 use sha2::{Digest, Sha256};
 use state::{Kind, Phase, Replaced, State};
@@ -165,25 +166,71 @@ pub(crate) struct Applied {
 
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// 这次运行以来最近一次更新的进度（主控端远程升级时经 `MgmtReq::UpdateStatus` 来问，见 docs/auto-update.md 1 节）。
+/// 定时自动更新、「立即更新」、远程升级走同一条路，都记在这里。
+static PROGRESS: std::sync::Mutex<Option<UpdateProgress>> = std::sync::Mutex::new(None);
+
+pub(crate) fn set_progress(stage: UpdateStage, version: &str, done: u64, total: u64, error: &str) {
+    *PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = Some(UpdateProgress { stage, version: version.into(), done, total, error: error.into() });
+}
+
+/// 给主控端看的进度。包管理器那一步在更新守护进程里做，装没装上以 `state.json` 为准；
+/// 换回旧版本后服务重启过（内存里没有了），近 10 分钟内没装上的那次也照报，主控端据此说明原因。
+pub(crate) fn progress(dir: &Path) -> Option<UpdateProgress> {
+    let st = State::load(dir);
+    let failed = matches!(st.phase, Phase::Failed | Phase::RolledBack) && !st.reason.is_empty();
+    match PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        Some(mut p) => {
+            if matches!(p.stage, UpdateStage::Installing | UpdateStage::Restarting) && failed && st.to == p.version {
+                p.stage = UpdateStage::Failed;
+                p.error = st.reason;
+            }
+            Some(p)
+        }
+        None if failed && st.to != VERSION && now_ms() - st.finished_at < 600_000 => {
+            Some(UpdateProgress { stage: UpdateStage::Failed, version: st.to, done: 0, total: 0, error: st.reason })
+        }
+        None => None,
+    }
+}
+
 /// 检查、下载、换上新版本（定时自动更新与「立即更新」共用）。`supervised`：有服务管理器负责拉起新版本。
 pub(crate) async fn update_now(os: Arc<dyn WorkerOs>, dir: &Path, supervised: bool) -> Result<Option<Applied>, String> {
     let _g = LOCK.lock().await;
-    let st = State::load(dir);
-    if st.phase.pending() && state::guard_alive(dir) {
-        return Err(t!("上一次更新还在进行中，请稍后再试。", "The previous update is still in progress. Try again later.").into());
+    set_progress(UpdateStage::Checking, "", 0, 0, "");
+    let mut version = String::new();
+    let r = async {
+        let st = State::load(dir);
+        if st.phase.pending() && state::guard_alive(dir) {
+            return Err(t!("上一次更新还在进行中，请稍后再试。", "The previous update is still in progress. Try again later.").into());
+        }
+        let Some(found) = check(os.as_ref(), dir).await? else { return Ok(None) };
+        version = found.info.version.clone();
+        tracing::info!("开始更新：{VERSION} → {}（{}）", found.info.version, found.info.file_name);
+        set_progress(UpdateStage::Downloading, &version, 0, found.info.size, "");
+        let (found, file) = download(dir, found).await?;
+        version = found.info.version.clone();
+        set_progress(UpdateStage::Installing, &version, 0, 0, "");
+        let dir2 = dir.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let staged = stage(&dir2, &found, &file)?;
+            apply(&dir2, &found, &staged, supervised)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map(Some)
     }
-    let Some(found) = check(os.as_ref(), dir).await? else { return Ok(None) };
-    tracing::info!("开始更新：{VERSION} → {}（{}）", found.info.version, found.info.file_name);
-    let (found, file) = download(dir, found).await?;
-    let dir2 = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        let staged = stage(&dir2, &found, &file)?;
-        apply(&dir2, &found, &staged, supervised)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map(Some)
-    .inspect_err(|e| tracing::warn!("更新没有完成：{e}"))
+    .await;
+    match &r {
+        // 只换程序的退出重启；安装包由守护进程装（装好后包脚本重启服务），装的结果看 state.json
+        Ok(Some(a)) => set_progress(if a.exit { UpdateStage::Restarting } else { UpdateStage::Installing }, &a.version, 0, 0, ""),
+        Ok(None) => *PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = None,
+        Err(e) => {
+            tracing::warn!("更新没有完成：{e}");
+            set_progress(UpdateStage::Failed, &version, 0, 0, e);
+        }
+    }
+    r
 }
 
 fn sha256_file(p: &Path) -> Result<String, String> {
@@ -201,7 +248,8 @@ async fn download(dir: &Path, mut found: Found) -> Result<(Found, PathBuf), Stri
     std::fs::create_dir_all(&staging).map_err(|e| format!("{}：{e}", staging.display()))?;
     let name: String = found.info.file_name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).collect();
     let file = staging.join(if name.is_empty() { "update.bin".to_string() } else { name });
-    galaxy_client::update::download(&api, &found.info, &file, &|_, _| {}).await.map_err(|e| e.to_string())?;
+    let version = found.info.version.clone();
+    galaxy_client::update::download(&api, &found.info, &file, &|done, total| set_progress(UpdateStage::Downloading, &version, done, total, "")).await.map_err(|e| e.to_string())?;
     // 检查之后服务器清掉了那个版本、又有了更新的版本时，download 会改下最新的：按文件的 SHA-256 认出实际是哪个版本
     let got = sha256_file(&file)?;
     if !got.eq_ignore_ascii_case(&found.info.sha256) {
@@ -1034,6 +1082,34 @@ mod tests {
         // 已有结论：不会再换一次
         assert!(!rollback(&os, &d, "again", true));
         assert_eq!(os.stops.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 主控端看到的进度：内存里的阶段；装包在守护进程里失败时以 state.json 的原因为准；服务重启过（内存没了）也报近 10 分钟的失败
+    #[test]
+    fn progress_reports_package_failure() {
+        let d = tmp("progress");
+        std::fs::create_dir_all(&d).unwrap();
+        set_progress(UpdateStage::Downloading, "9.9.9.9", 10, 100, "");
+        assert_eq!(progress(&d).map(|p| (p.stage, p.done)), Some((UpdateStage::Downloading, 10)));
+        set_progress(UpdateStage::Installing, "9.9.9.9", 0, 0, "");
+        assert_eq!(progress(&d).map(|p| p.stage), Some(UpdateStage::Installing));
+        assert!(State::update(&d, |s| {
+            s.phase = Phase::Failed;
+            s.to = "9.9.9.9".into();
+            s.reason = "rpm 失败：依赖不满足".into();
+            s.finished_at = now_ms();
+            true
+        }));
+        let p = progress(&d).unwrap();
+        assert_eq!((p.stage, p.error.as_str()), (UpdateStage::Failed, "rpm 失败：依赖不满足"));
+        *PROGRESS.lock().unwrap() = None;
+        assert_eq!(progress(&d).map(|p| (p.stage, p.version)), Some((UpdateStage::Failed, "9.9.9.9".to_string())));
+        assert!(State::update(&d, |s| {
+            s.finished_at = now_ms() - 700_000;
+            true
+        }));
+        assert!(progress(&d).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 

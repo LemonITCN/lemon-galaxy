@@ -144,6 +144,9 @@ pub trait UpdateRequestHandler: Send + Sync {
 pub trait UpgradeListener: Send + Sync {
     /// 对方开始升级到 `version`（之后会断开、以新版本重新上线）
     fn on_started(&self, version: String);
+    /// 升级进行到哪了（对方能报进度时每 2 秒一次）：一行给人看的文字，如「正在下载 3.2 / 8.0 MB（40%，85 KB/s）」，
+    /// 显示在「正在升级到 x」下面；对方断开（on_offline）后不再来
+    fn on_progress(&self, text: String);
     /// 对方已离线（正在替换、重启）
     fn on_offline(&self);
     /// 结束：成功时 `version` 是对方现在的版本（已是最新时也走这里，`error` 为空），失败时 `error` 是原因

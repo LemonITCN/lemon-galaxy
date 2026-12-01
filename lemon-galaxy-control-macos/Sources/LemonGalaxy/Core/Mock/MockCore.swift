@@ -363,7 +363,16 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
                 return
             }
             listener.onStarted(version: target)
-            pause(2500)
+            // 下载进度（内核每 2 秒问一次对方，给一行文字）
+            for (done, rate) in [(1.2, 410), (3.4, 520), (6.1, 560), (8.0, 0)] where rate > 0 {
+                pause(600)
+                let pct = Int(done / 8.0 * 100)
+                listener.onProgress(text: zh ? String(format: "正在下载 %.1f / 8.0 MB（%d%%，%d KB/s）", done, pct, rate)
+                                             : String(format: "Downloading %.1f / 8.0 MB (%d%%, %d KB/s)", done, pct, rate))
+            }
+            pause(600)
+            listener.onProgress(text: zh ? "正在安装" : "Installing")
+            pause(700)
             self.mockUpdateDevice(deviceId) { $0.online = false; $0.lanSeen = false }
             listener.onOffline()
             pause(4000)

@@ -280,6 +280,10 @@ impl Inner {
                                 d.online = online;
                             }
                             me.listener.on_devices_changed();
+                            // 重新上线时版本可能变了（自己定时更新过）：整份重新取，版本号与「可升级」跟着变
+                            if online {
+                                let _ = me.refresh_devices().await;
+                            }
                         }
                         Ok(WsMsg::DevicesChanged) => { let _ = me.refresh_devices().await; }
                         Ok(WsMsg::VaultChanged { .. }) => { let _ = me.sync_vault().await; }
@@ -663,8 +667,9 @@ impl GalaxyClient {
             .collect()
     }
 
-    /// 远程升级被控端（设备详情里的「升级被控端」，不用先开远程桌面）：连上对方发请求，对方自己走完整个零交互升级；
-    /// 这里接着轮询设备列表，直到它以新版本重新上线（最多 10 分钟）。进度经 listener，立即返回。
+    /// 远程升级被控端（设备详情里的「升级被控端」，不用先开远程桌面）：连上对方发请求，对方自己走完整个零交互升级。
+    /// 对方能报进度（能力 "update_status"）时每 2 秒问一次，经 `on_progress` 给界面看下载进度，没装上立即结束并给出原因；
+    /// 连接随对方重启断开后，轮询设备列表直到它以新版本重新上线。进度经 listener，立即返回。
     pub fn upgrade_device(&self, device_id: String, listener: Arc<dyn crate::callbacks::UpgradeListener>) {
         let inner = self.inner.clone();
         crate::rt().spawn(async move {
@@ -673,45 +678,82 @@ impl GalaxyClient {
             let tr = move |c: String, e: String| if zh { c } else { e };
             let r: std::result::Result<Option<String>, String> = async {
                 let d = parse_dev(&device_id).map_err(|e| e.to_string())?;
-                let target = {
-                    let s = inner.session_for(d).await.map_err(|e| e.to_string())?;
-                    if !s.ack.capabilities.iter().any(|c| c == galaxy_proto::peer::CAP_REMOTE_UPDATE) {
-                        return Err(tr(
-                            "对方版本太旧，不支持远程升级，需要先在那台设备上更新一次".into(),
-                            "This device is too old for remote upgrade. Update it once on the device itself.".into(),
-                        ));
+                let s = inner.session_for(d).await.map_err(|e| e.to_string())?;
+                if !s.ack.capabilities.iter().any(|c| c == galaxy_proto::peer::CAP_REMOTE_UPDATE) {
+                    return Err(tr(
+                        "对方版本太旧，不支持远程升级，需要先在那台设备上更新一次".into(),
+                        "This device is too old for remote upgrade. Update it once on the device itself.".into(),
+                    ));
+                }
+                let target = match s.apply_update().await {
+                    Ok(v) => v,
+                    Err(galaxy_client::ClientError::Permission(_)) => {
+                        return Err(tr("没有控制这台设备的权限，不能升级".into(), "You don't have control permission on this device, so it can't be upgraded.".into()))
                     }
-                    match s.apply_update().await {
-                        Ok(v) => v,
-                        Err(galaxy_client::ClientError::Permission(_)) => {
-                            return Err(tr("没有控制这台设备的权限，不能升级".into(), "You don't have control permission on this device, so it can't be upgraded.".into()))
-                        }
-                        Err(e) => return Err(e.to_string()),
-                    }
+                    Err(e) => return Err(e.to_string()),
                 };
                 let Some(target) = target else {
-                    let cur = inner.devices.lock().iter().find(|x| x.id == d).map(|x| x.app_version.clone());
-                    return Ok(cur);
+                    // 对方已是最新：报它自己连上时说的版本。设备列表可能还是它自己更新之前的（以前这里显示列表里的旧版本号）
+                    let _ = inner.refresh_devices().await;
+                    let live = s.ack.host.app_version.clone();
+                    return Ok(Some(live).filter(|v| !v.is_empty()).or_else(|| inner.devices.lock().iter().find(|x| x.id == d).map(|x| x.app_version.clone())));
                 };
                 listener.on_started(target.clone());
-                // 对方断开后旧会话作废，别再复用
+                // 对方断开后旧会话作废，别再复用；这里留着它问进度，直到连接随重启断开
                 inner.sessions.lock().remove(&d);
+                let mut watch = s.ack.capabilities.iter().any(|c| c == galaxy_proto::peer::CAP_UPDATE_STATUS).then_some(s);
+                let reports = watch.is_some();
                 let t0 = std::time::Instant::now();
+                // 最近一次进度有变化的时刻：下载慢但一直在走时不算超时
+                let mut moved = std::time::Instant::now();
+                let mut last: Option<(galaxy_proto::peer::UpdateStage, u64)> = None;
+                let mut speed = Speed::default();
                 let mut told_offline = false;
                 // 断开后又以旧版本上线的时刻：持续一分钟仍是旧版本就算没装上（短暂断网再连上时还会继续等）
                 let mut back_old: Option<std::time::Instant> = None;
+                let mut asked_why = false;
                 loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    if let Some(sess) = watch.as_ref() {
+                        match tokio::time::timeout(std::time::Duration::from_secs(8), sess.update_status()).await {
+                            Ok(Ok(Some(p))) if p.version.is_empty() || p.version == target => {
+                                if p.stage == galaxy_proto::peer::UpdateStage::Failed {
+                                    return Err(upgrade_failed(zh, &target, &p.error));
+                                }
+                                if last != Some((p.stage, p.done)) {
+                                    last = Some((p.stage, p.done));
+                                    moved = std::time::Instant::now();
+                                }
+                                listener.on_progress(progress_text(zh, &p, speed.sample(p.done)));
+                            }
+                            Ok(Ok(_)) => {}
+                            // 连接断了（正在重启）或者问不动了：之后只看设备列表
+                            _ => watch = None,
+                        }
+                    }
                     let _ = inner.refresh_devices().await;
                     let (online, ver) = inner.devices.lock().iter().find(|x| x.id == d).map(|x| (x.online, x.app_version.clone())).unwrap_or((false, String::new()));
                     if !online && !told_offline {
                         told_offline = true;
+                        watch = None;
                         listener.on_offline();
                     }
                     if online && ver == target {
                         return Ok(Some(ver));
                     }
                     if told_offline && online && !ver.is_empty() {
+                        // 以旧版本回来了：多半是没装上、换回了旧版本，问一次原因（新连接）
+                        if reports && !asked_why {
+                            asked_why = true;
+                            inner.sessions.lock().remove(&d);
+                            if let Ok(Ok(sess)) = tokio::time::timeout(std::time::Duration::from_secs(15), inner.session_for(d)).await {
+                                if let Ok(Ok(Some(p))) = tokio::time::timeout(std::time::Duration::from_secs(8), sess.update_status()).await {
+                                    if p.stage == galaxy_proto::peer::UpdateStage::Failed && p.version == target {
+                                        return Err(upgrade_failed(zh, &target, &p.error));
+                                    }
+                                }
+                            }
+                        }
                         let since = *back_old.get_or_insert_with(std::time::Instant::now);
                         if since.elapsed() > std::time::Duration::from_secs(60) {
                             return Err(tr(
@@ -722,7 +764,9 @@ impl GalaxyClient {
                     } else {
                         back_old = None;
                     }
-                    if t0.elapsed() > std::time::Duration::from_secs(600) {
+                    // 对方报进度时，下载慢但一直在走就接着等（最多 1 小时）；不报进度的老被控端照旧 10 分钟
+                    let stuck = if reports { moved.elapsed() > std::time::Duration::from_secs(180) } else { true };
+                    if (t0.elapsed() > std::time::Duration::from_secs(600) && stuck) || t0.elapsed() > std::time::Duration::from_secs(3600) {
                         let ver = if ver.is_empty() { "?".to_string() } else { ver };
                         return Err(tr(
                             format!("10 分钟内没有以新版本 {target} 重新上线（现在 {ver}，{}）", if online { "在线" } else { "离线" }),
@@ -1452,5 +1496,96 @@ impl SecretPrompt for NoPrompt {
     }
     fn confirm_host_key(&self, _host: String, _port: u16, _key_type: String, _fingerprint: String, _changed: bool) -> bool {
         false
+    }
+}
+
+/// 远程升级没装上的说明
+fn upgrade_failed(zh: bool, target: &str, error: &str) -> String {
+    let error = if error.is_empty() { if zh { "原因不明" } else { "unknown reason" } } else { error };
+    if zh {
+        format!("新版本 {target} 没有装上：{error}（旧版本照常运行）")
+    } else {
+        format!("{target} was not installed: {error} (the old version keeps running)")
+    }
+}
+
+/// 下载速度：按相邻两次进度算，取近几次的平均
+#[derive(Default)]
+struct Speed {
+    prev: Option<(std::time::Instant, u64)>,
+    recent: std::collections::VecDeque<f64>,
+}
+
+impl Speed {
+    /// 返回字节 / 秒（还算不出来时 None）
+    fn sample(&mut self, done: u64) -> Option<f64> {
+        let now = std::time::Instant::now();
+        if let Some((t, d)) = self.prev {
+            let dt = now.duration_since(t).as_secs_f64();
+            if dt > 0.2 && done >= d {
+                self.recent.push_back((done - d) as f64 / dt);
+                if self.recent.len() > 4 {
+                    self.recent.pop_front();
+                }
+            }
+        }
+        self.prev = Some((now, done));
+        (!self.recent.is_empty()).then(|| self.recent.iter().sum::<f64>() / self.recent.len() as f64)
+    }
+}
+
+/// 给界面的进度文字（在「正在升级到 x」下面显示）
+fn progress_text(zh: bool, p: &galaxy_proto::peer::UpdateProgress, speed: Option<f64>) -> String {
+    use galaxy_proto::peer::UpdateStage::*;
+    let mb = |b: u64| b as f64 / 1_048_576.0;
+    match p.stage {
+        Checking => (if zh { "正在检查新版本" } else { "Checking the update" }).into(),
+        Downloading => {
+            let rate = match speed {
+                Some(v) if v >= 1_048_576.0 => Some(format!("{:.1} MB/s", v / 1_048_576.0)),
+                Some(v) => Some(format!("{:.0} KB/s", v / 1024.0)),
+                None => None,
+            };
+            let (size, extra) = if p.total > 0 {
+                (format!("{:.1} / {:.1} MB", mb(p.done), mb(p.total)), [Some(format!("{}%", p.done * 100 / p.total)), rate].into_iter().flatten().collect::<Vec<_>>())
+            } else {
+                (format!("{:.1} MB", mb(p.done)), rate.into_iter().collect())
+            };
+            let (open, sep, close) = if zh { ("（", "，", "）") } else { (" (", ", ", ")") };
+            let tail = if extra.is_empty() { String::new() } else { format!("{open}{}{close}", extra.join(sep)) };
+            format!("{}{size}{tail}", if zh { "正在下载 " } else { "Downloading " })
+        }
+        Installing => (if zh { "正在安装" } else { "Installing" }).into(),
+        Restarting => (if zh { "已装好，正在重启被控端" } else { "Installed, restarting" }).into(),
+        Failed => upgrade_failed(zh, &p.version, &p.error),
+    }
+}
+
+#[cfg(test)]
+mod upgrade_text_tests {
+    use super::*;
+    use galaxy_proto::peer::{UpdateProgress, UpdateStage};
+
+    fn p(stage: UpdateStage, done: u64, total: u64, error: &str) -> UpdateProgress {
+        UpdateProgress { stage, version: "0.1.0.91".into(), done, total, error: error.into() }
+    }
+
+    #[test]
+    fn progress_lines() {
+        assert_eq!(progress_text(true, &p(UpdateStage::Downloading, 3 * 1_048_576, 8 * 1_048_576, ""), Some(87_040.0)), "正在下载 3.0 / 8.0 MB（37%，85 KB/s）");
+        assert_eq!(progress_text(false, &p(UpdateStage::Downloading, 3 * 1_048_576, 8 * 1_048_576, ""), Some(2.5 * 1_048_576.0)), "Downloading 3.0 / 8.0 MB (37%, 2.5 MB/s)");
+        assert_eq!(progress_text(true, &p(UpdateStage::Downloading, 1_048_576, 0, ""), None), "正在下载 1.0 MB");
+        assert_eq!(progress_text(true, &p(UpdateStage::Installing, 0, 0, ""), None), "正在安装");
+        assert_eq!(upgrade_failed(true, "0.1.0.91", "下载更新包停住了"), "新版本 0.1.0.91 没有装上：下载更新包停住了（旧版本照常运行）");
+        assert_eq!(upgrade_failed(false, "0.1.0.91", ""), "0.1.0.91 was not installed: unknown reason (the old version keeps running)");
+    }
+
+    #[test]
+    fn speed_needs_two_samples() {
+        let mut s = Speed::default();
+        assert_eq!(s.sample(0), None);
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let v = s.sample(100_000).expect("两次之后有速度");
+        assert!(v > 100_000.0 && v < 450_000.0, "{v}");
     }
 }

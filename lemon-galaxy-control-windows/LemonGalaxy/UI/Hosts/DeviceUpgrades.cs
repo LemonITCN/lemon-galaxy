@@ -15,6 +15,8 @@ internal sealed class UpgradeProgress
     public string? Error;
     /// <summary>对方查了一遍已是最新（没开始升级就结束）</summary>
     public bool AlreadyLatest;
+    /// <summary>对方报的进度（「正在下载 3.2 / 8.0 MB（40%，85 KB/s）」「正在安装」）；对方断开后清掉</summary>
+    public string? Detail;
 
     public bool Running => Phase is UpgradePhase.Requesting or UpgradePhase.Started or UpgradePhase.Offline;
 }
@@ -78,10 +80,18 @@ internal sealed class UpgradeHub
         app.Data.Notify();
     }
 
+    private void Progressed(string id, UpgradeProgress p, string text)
+    {
+        if (!Current(id, p) || p.Phase != UpgradePhase.Started || p.Detail == text) return;
+        p.Detail = text;
+        app.Data.Notify();
+    }
+
     private void Offline(string id, UpgradeProgress p)
     {
         if (!Current(id, p)) return;
         p.Phase = UpgradePhase.Offline;
+        p.Detail = null;
         app.Data.Notify();
     }
 
@@ -123,6 +133,7 @@ internal sealed class UpgradeHub
         private readonly UpgradeProgress p;
         public Listener(UpgradeHub hub, string id, UpgradeProgress p) { this.hub = hub; this.id = id; this.p = p; }
         public void OnStarted(string version) => Ui.Post(() => hub.Started(id, p, version));
+        public void OnProgress(string text) => Ui.Post(() => hub.Progressed(id, p, text));
         public void OnOffline() => Ui.Post(() => hub.Offline(id, p));
         public void OnFinished(string? version, string? error) => Ui.Post(() => hub.Finish(id, p, version, error));
     }

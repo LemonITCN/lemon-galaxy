@@ -483,7 +483,8 @@ internal static class HostsViews
         {
             case UpgradePhase.Requesting or UpgradePhase.Started or UpgradePhase.Offline:
                 title = L.T("upgrade.progress.title", p.Target);
-                sub = L.T(p.Phase switch
+                // 对方报了进度（下载多少、速度、正在安装）就显示它，否则显示这一步的说明
+                sub = p.Phase == UpgradePhase.Started && p.Detail is { Length: > 0 } detail ? detail : L.T(p.Phase switch
                 {
                     UpgradePhase.Requesting => "upgrade.progress.requesting",
                     UpgradePhase.Started => "upgrade.progress.started",
