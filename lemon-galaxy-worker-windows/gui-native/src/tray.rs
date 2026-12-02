@@ -356,7 +356,7 @@ fn compose(o: Overall, size: i32) -> HICON {
         let ring = (s * 0.07).max(1.0);
         let (cx, cy) = (s - r - ring * 0.5, s - r - ring * 0.5);
         let fill_c = hex(c);
-        let ring_c = hex(0x0A1719);
+        let ring_c = hex(0x0E1016);
         for y in 0..n {
             for x in 0..n {
                 let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();

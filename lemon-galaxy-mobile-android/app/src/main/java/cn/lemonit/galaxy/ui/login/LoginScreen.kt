@@ -1,6 +1,7 @@
 package cn.lemonit.galaxy.ui.login
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +58,7 @@ import cn.lemonit.galaxy.app.LoginStep
 import cn.lemonit.galaxy.app.LoginUiState
 import cn.lemonit.galaxy.ui.components.InfoButton
 import cn.lemonit.galaxy.ui.components.Pill
-import cn.lemonit.galaxy.ui.icons.PlatformIcons
+import cn.lemonit.galaxy.ui.icons.AppMark
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
@@ -110,7 +111,7 @@ fun LoginScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(24.dp))
-                Icon(PlatformIcons.Galaxy, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp))
+                Image(AppMark, null, Modifier.size(56.dp))
                 Spacer(Modifier.height(12.dp))
                 Text(
                     stringResource(R.string.app_name),

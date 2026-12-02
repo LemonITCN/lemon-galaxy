@@ -156,7 +156,7 @@ internal sealed class Tray : IDisposable
         {
             var gray = o is Overall.NotRunning or Overall.Connecting;
             var s = (double)size;
-            var bg = gray ? new LinearGradientBrush(Palettes.Hex("#4A5058"), Palettes.Hex("#2E3238"), 90) : new LinearGradientBrush(Palettes.Hex("#15363A"), Palettes.Hex("#0A1719"), 90);
+            var bg = gray ? new LinearGradientBrush(Palettes.Hex("#4A5058"), Palettes.Hex("#2E3238"), 90) : new LinearGradientBrush(Palettes.Hex("#1B1F2A"), Palettes.Hex("#0E1016"), 90);
             dc.DrawRoundedRectangle(bg, null, new Rect(0, 0, s, s), s * 0.22, s * 0.22);
             var pad = s * 0.17;
             var inner = s - pad * 2;
@@ -186,7 +186,7 @@ internal sealed class Tray : IDisposable
             {
                 var r = s * 0.2;
                 var p = new Point(s - r - 0.5, s - r - 0.5);
-                dc.DrawEllipse(new SolidColorBrush(d), new Pen(new SolidColorBrush(Palettes.Hex("#0A1719")), Math.Max(1, s * 0.06)), p, r, r);
+                dc.DrawEllipse(new SolidColorBrush(d), new Pen(new SolidColorBrush(Palettes.Hex("#0E1016")), Math.Max(1, s * 0.06)), p, r, r);
             }
         }
         var rtb = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);

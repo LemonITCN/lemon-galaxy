@@ -230,16 +230,17 @@ extension PageTitle where Trailing == EmptyView {
     }
 }
 
-/// 应用标志：与主控端同一套星系弧线，底色换成深青，便于在应用列表里区分被控端
+/// 应用标志：与主控端的 AppMark 完全一样（所有端统一用这一个图标，见 scripts/icons/make_icons.py）
 struct WorkerMark: View {
     var size: CGFloat = 40
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.24)
-                .fill(LinearGradient(colors: [Color(hex: "#15363A"), Color(hex: "#0A1719")], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: [Color(hex: "#1B1F2A"), Color(hex: "#0E1016")], startPoint: .top, endPoint: .bottom))
+            // 拐角用圆角：addArc 前的 move 落点与弧起点有微小浮点差，会补一段极短连线，尖角拐角会在线头冒出尖刺
             MarkArcs()
                 .stroke(LinearGradient(colors: [Color(hex: "#F5D90A"), Color(hex: "#7BD35A")], startPoint: .topLeading, endPoint: .bottomTrailing),
-                        style: StrokeStyle(lineWidth: size * 0.055, lineCap: .round))
+                        style: StrokeStyle(lineWidth: size * 0.055, lineCap: .round, lineJoin: .round))
                 .padding(size * 0.2)
             Circle().fill(Color(hex: "#F5D90A")).frame(width: size * 0.13, height: size * 0.13)
         }

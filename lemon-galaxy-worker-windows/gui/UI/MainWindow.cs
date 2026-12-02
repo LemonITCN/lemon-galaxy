@@ -248,11 +248,11 @@ internal static class Shell
         };
     }
 
-    /// <summary>被控端标志：深青底的星轨弧线（与 Mac 被控端相同，便于和主控端区分）</summary>
+    /// <summary>应用标志：与主控端同一个（深色圆角方块 + 黄绿渐变的星轨弧线，所有端统一，见 scripts/icons/make_icons.py）</summary>
     public static FrameworkElement AppMark(double size)
     {
         var g = new Grid { Width = size, Height = size };
-        g.Children.Add(new Border { CornerRadius = new CornerRadius(size * 0.24), Background = new LinearGradientBrush(Palettes.Hex("#15363A"), Palettes.Hex("#0A1719"), 90) });
+        g.Children.Add(new Border { CornerRadius = new CornerRadius(size * 0.24), Background = new LinearGradientBrush(Palettes.Hex("#1B1F2A"), Palettes.Hex("#0E1016"), 90) });
         var pad = size * 0.2;
         var inner = size - pad * 2;
         var c = new Point(pad + inner / 2, pad + inner / 2);

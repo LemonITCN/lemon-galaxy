@@ -30,7 +30,7 @@ function onLang(info: { key: string | number }) {
     </svg>
     <header class="top">
       <div class="brand">
-        <BrandLogo :size="26" tile />
+        <BrandLogo :size="26" />
         <span class="name">LemonGalaxy</span>
       </div>
       <div class="tools">

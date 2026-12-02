@@ -158,7 +158,7 @@ const adminName = computed(() => session.admin?.username ?? '')
       class="sider"
     >
       <div class="brand" @click="router.push('/admin')">
-        <BrandLogo :size="28" ring-color="#FFFFFF" />
+        <BrandLogo :size="28" />
         <div v-if="!prefs.siderCollapsed" class="brand-text">
           <div class="brand-name">LemonGalaxy</div>
           <div class="brand-sub">{{ t('brand.console') }}</div>

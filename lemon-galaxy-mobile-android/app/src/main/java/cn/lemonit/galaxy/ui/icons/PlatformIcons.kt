@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * 平台标识（自绘矢量）。Apple、Linux 路径取自 Simple Icons（CC0 1.0，https://simpleicons.org），
- * Windows 为四格窗标，LemonGalaxy 标识与应用图标一致。全部单色，由调用方着色。
+ * Windows 为四格窗标。全部单色，由调用方着色（应用自己的标志见 AppMark.kt，自带颜色）。
  */
 object PlatformIcons {
     private fun icon(name: String, d: String, viewport: Float = 24f, evenOdd: Boolean = false) =
@@ -29,22 +29,5 @@ object PlatformIcons {
 
     val Windows: ImageVector by lazy {
         icon("Windows", "M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z")
-    }
-
-    /** 品牌标识：星球 + 轨道。 */
-    val Galaxy: ImageVector by lazy {
-        ImageVector.Builder("Galaxy", 24.dp, 24.dp, 24f, 24f)
-            .addPath(addPathNodes("M12 7.2a4.8 4.8 0 1 0 0 9.6a4.8 4.8 0 1 0 0-9.6z"), fill = SolidColor(Color.Black))
-            .addPath(
-                addPathNodes("M2.6 14.9c-.6-1.6 3-4.4 8-6.2s9.6-2 10.2-.4"),
-                stroke = SolidColor(Color.Black), strokeLineWidth = 1.4f, fill = null,
-                strokeAlpha = 0.55f,
-            )
-            .addPath(
-                addPathNodes("M20.8 8.3c.6 1.6-3 4.4-8 6.2s-9.6 2-10.2.4"),
-                stroke = SolidColor(Color.Black), strokeLineWidth = 1.4f, fill = null,
-            )
-            .addPath(addPathNodes("M21.3 7.1a1.3 1.3 0 1 0 0.01 0z"), fill = SolidColor(Color.Black))
-            .build()
     }
 }

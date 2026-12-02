@@ -81,6 +81,7 @@ cargo build -p lemon-galaxy-server -p lemon-galaxy-worker-linux -p galaxy-dev &&
 - Mac：`scripts/build-ffi-apple.sh` 编内核，再 `lemon-galaxy-control-macos/scripts/build.sh [--dmg]`。
 - 安卓：`cd lemon-galaxy-mobile-android && ./gradlew assembleRelease`（会自动编内核并生成绑定）。
 - Windows：在 Mac 上可用 `scripts/check-windows.sh` 交叉检查（`TARGET=i686-pc-windows-gnullvm` 查 32 位）；正式包由 GitHub Actions 在 Windows 上用 MSVC 编译，老系统兼容版用 `scripts/build-windows-legacy.sh`（nightly 的 win7 目标 + YY-Thunks / VC-LTL5，并核对导入表）。
+- 应用图标：所有端（主控端、被控端、手机、服务器网页）用同一个图标，按 Mac 主控端的标志画。图标文件都由 `scripts/icons/make_icons.py` 生成（macOS 上跑，要 rsvg-convert 与 Pillow），改画法后重跑并一起提交；各端界面里自绘的标志（AppMark / BrandLogo）用同一组尺寸和颜色。
 
 每次推送到 main，GitHub Actions 构建并测试全部工程，通过后自动发布 Release。发布文件附 SHA-256 清单与发布签名，客户端自动更新只安装签名有效的版本。
 

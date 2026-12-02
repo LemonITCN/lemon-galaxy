@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,7 +66,7 @@ import cn.lemonit.galaxy.ui.hosts.HostKeyDialog
 import cn.lemonit.galaxy.ui.hosts.RdpForwardBanner
 import cn.lemonit.galaxy.ui.hosts.RdpMissingClientDialog
 import cn.lemonit.galaxy.ui.hosts.SecretAskDialog
-import cn.lemonit.galaxy.ui.icons.PlatformIcons
+import cn.lemonit.galaxy.ui.icons.AppMark
 import cn.lemonit.galaxy.ui.login.LoginRoute
 import cn.lemonit.galaxy.ui.theme.GalaxyTheme
 
@@ -121,7 +122,7 @@ fun LockScreen(onUnlock: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(PlatformIcons.Galaxy, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp))
+            Image(AppMark, null, Modifier.size(56.dp))
             Spacer(Modifier.height(16.dp))
             Text(stringResource(R.string.lock_title), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(24.dp))
@@ -183,7 +184,7 @@ fun MainRoute(container: AppContainer, navigator: Navigator = remember { Navigat
         top != null && top.fullscreen -> RouteContent(top, container, nav, showBack = true, openUrl = openUrl)
         wide -> Row(Modifier.fillMaxSize()) {
             NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, header = {
-                Icon(PlatformIcons.Galaxy, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 12.dp).size(28.dp))
+                Image(AppMark, null, Modifier.padding(vertical = 12.dp).size(28.dp))
             }) {
                 TABS.forEach { t ->
                     NavigationRailItem(

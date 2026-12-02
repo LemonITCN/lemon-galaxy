@@ -72,10 +72,7 @@ struct LoginView: View {
 
     private var header: some View {
         VStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(LinearGradient(colors: [Color(hex: "#0B0D12"), Color(hex: "#1A2133")], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 72, height: 72)
-                .overlay(Image(systemName: "sparkles").font(.system(size: 30, weight: .medium)).foregroundStyle(Color(hex: "#C6E35A")))
+            AppMark(size: 72)
                 .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
             Text("LemonGalaxy").font(.largeTitle.weight(.bold)).foregroundStyle(p.text)
             Text(loc(step == .credentials ? "login.title" : (step == .totp ? "login.totpTitle" : "login.changeTitle")))
