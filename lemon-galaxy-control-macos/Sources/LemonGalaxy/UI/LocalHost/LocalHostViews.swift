@@ -8,7 +8,6 @@ extension LocalHostPage {
         case .accounts: return "person.badge.key"
         case .assist: return "person.line.dotted.person"
         case .events: return "list.bullet.rectangle"
-        case .permissions: return "lock.shield"
         }
     }
 }
@@ -53,8 +52,6 @@ struct LocalHostNav: View {
             if !host.status.sessions.isEmpty { Text("\(host.status.sessions.count)").font(.system(size: 11, weight: .semibold)).foregroundStyle(p.accentText).padding(.horizontal, 6).background(Capsule().fill(host.aiActive ? p.warning : p.success)) }
         case .assist:
             if host.status.assist != nil { StatusDot(state: .online, size: 7) }
-        case .permissions:
-            if host.needsPermissions { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 12)).foregroundStyle(p.warning) }
         default: EmptyView()
         }
     }
@@ -86,11 +83,9 @@ struct LocalHostPageView: View {
             case .accounts: LocalAccounts()
             case .assist: LocalAssist()
             case .events: LocalEvents()
-            case .permissions: LocalPermissions()
             }
         }
-        .onAppear { host.refresh(); host.watchPermissions(app.localPage == .permissions) }
-        .onChange(of: app.localPage) { p in host.watchPermissions(p == .permissions) }
+        .onAppear { host.refresh(); host.refreshPermissions() }
     }
 }
 
@@ -123,7 +118,7 @@ struct LocalOverview: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(p.warning)
                     Text(loc("local.perm.missing")).font(.system(size: 12.5))
                     Spacer()
-                    Button(loc("local.perm.go")) { app.localPage = .permissions }.buttonStyle(PrimaryButtonStyle())
+                    Button(loc("local.perm.go")) { app.showPermissions() }.buttonStyle(PrimaryButtonStyle())
                 }
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 9).fill(p.warning.opacity(0.1)))
@@ -485,49 +480,6 @@ struct LocalEvents: View {
                         if i < list.count - 1 { Rectangle().fill(p.separator).frame(height: 1) }
                     }
                     if list.isEmpty { Text(loc("local.events.empty")).font(.system(size: 12.5)).foregroundStyle(p.tertiaryText).padding(16) }
-                }
-            }
-        }
-    }
-}
-
-// MARK: 系统授权
-
-struct LocalPermissions: View {
-    @EnvironmentObject var host: LocalHostModel
-    @Environment(\.palette) var p
-    @Environment(\.loc) var loc
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            PageTitle(text: loc("local.page.permissions"), info: loc("local.perm.info"))
-            permRow(icon: "rectangle.dashed.badge.record", title: loc("local.perm.screen"), info: loc("local.perm.screen.info"),
-                    granted: host.screenGranted) { SystemPermissions.requestScreenRecording() }
-            permRow(icon: "accessibility", title: loc("local.perm.accessibility"), info: loc("local.perm.accessibility.info"),
-                    granted: host.accessibilityGranted) { SystemPermissions.requestAccessibility() }
-            if !host.needsPermissions {
-                Label(loc("local.perm.allSet"), systemImage: "checkmark.seal.fill").font(.system(size: 13)).foregroundStyle(p.success)
-            }
-        }
-    }
-
-    private func permRow(icon: String, title: String, info: String, granted: Bool, action: @escaping () -> Void) -> some View {
-        Card {
-            HStack(spacing: 14) {
-                Image(systemName: icon).font(.system(size: 22, weight: .light)).foregroundStyle(granted ? p.success : p.warning).frame(width: 34)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 5) {
-                        Text(title).font(.system(size: 13.5, weight: .semibold))
-                        InfoButton(text: info)
-                    }
-                    Text(granted ? loc("local.perm.granted") : loc("local.perm.notGranted"))
-                        .font(.system(size: 12)).foregroundStyle(granted ? p.success : p.warning)
-                }
-                Spacer()
-                if granted {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(p.success)
-                } else {
-                    Button(loc("local.perm.open"), action: action).buttonStyle(PrimaryButtonStyle())
                 }
             }
         }

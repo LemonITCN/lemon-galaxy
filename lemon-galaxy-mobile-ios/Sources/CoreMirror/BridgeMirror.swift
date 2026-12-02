@@ -1086,6 +1086,104 @@ public struct Permissions: Equatable, Hashable {
 extension Permissions: Sendable {}
 #endif
 
+public struct QrCodeImage: Equatable, Hashable {
+    /**
+     * 画进二维码的文字
+     */
+    public var text: String
+    /**
+     * 点阵边长（不含四周留白，画的时候四周留 4 格）
+     */
+    public var size: UInt32
+    /**
+     * size×size 个格子，按行排列，1 = 深色
+     */
+    public var modules: Data
+    /**
+     * 有效秒数
+     */
+    public var expiresIn: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * 画进二维码的文字
+         */text: String, 
+        /**
+         * 点阵边长（不含四周留白，画的时候四周留 4 格）
+         */size: UInt32, 
+        /**
+         * size×size 个格子，按行排列，1 = 深色
+         */modules: Data, 
+        /**
+         * 有效秒数
+         */expiresIn: UInt32) {
+        self.text = text
+        self.size = size
+        self.modules = modules
+        self.expiresIn = expiresIn
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension QrCodeImage: Sendable {}
+#endif
+
+public struct QrScanInfo: Equatable, Hashable {
+    public var deviceName: String
+    /**
+     * control / worker / mobile
+     */
+    public var deviceKind: String
+    public var platform: String
+    public var osVersion: String
+    public var appVersion: String
+    /**
+     * 服务器看到的对方公网 IP
+     */
+    public var ip: String
+    public var expiresAtMs: Int64
+    /**
+     * 确认后对方能远程控制那台设备（被控端、带本机被控的主控端）
+     */
+    public var grantsControl: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(deviceName: String, 
+        /**
+         * control / worker / mobile
+         */deviceKind: String, platform: String, osVersion: String, appVersion: String, 
+        /**
+         * 服务器看到的对方公网 IP
+         */ip: String, expiresAtMs: Int64, 
+        /**
+         * 确认后对方能远程控制那台设备（被控端、带本机被控的主控端）
+         */grantsControl: Bool) {
+        self.deviceName = deviceName
+        self.deviceKind = deviceKind
+        self.platform = platform
+        self.osVersion = osVersion
+        self.appVersion = appVersion
+        self.ip = ip
+        self.expiresAtMs = expiresAtMs
+        self.grantsControl = grantsControl
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension QrScanInfo: Sendable {}
+#endif
+
 public struct RdpTarget: Equatable, Hashable {
     public var label: String
     /**
@@ -2013,6 +2111,39 @@ public enum PointerButton: Equatable, Hashable {
 extension PointerButton: Sendable {}
 #endif
 
+public enum QrLoginState: Equatable, Hashable {
+    
+    case waiting
+    /**
+     * 手机已扫到，等手机上确认
+     */
+    case scanned(username: String, displayName: String
+    )
+    /**
+     * 被控端：手机已确认，等本机确认（qr_login_finish）后才登录
+     */
+    case approved(username: String, displayName: String, approver: String
+    )
+    /**
+     * 已登录
+     */
+    case done(username: String, displayName: String, approver: String
+    )
+    case expired
+    case rejected
+    case failed(message: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension QrLoginState: Sendable {}
+#endif
+
 public enum RiskLevel: Equatable, Hashable {
     
     case read
@@ -2465,6 +2596,36 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
      */
     func openRdp(hostId: String) async throws  -> RdpTarget
     
+    /**
+     * 手机上确认登录（对象是最近一次 qr_scan 的那台设备）。
+     */
+    func qrApprove() async throws 
+    
+    /**
+     * 关掉二维码：作废这张票据。
+     */
+    func qrLoginCancel() 
+    
+    /**
+     * 等扫码登录的状态变化（最多 wait_ms 毫秒，上限 25 秒）。手机确认后直接完成登录，返回 Done。
+     */
+    func qrLoginPoll(waitMs: UInt32) async throws  -> QrLoginState
+    
+    /**
+     * 扫码登录：向服务器要一张二维码（重新调用即换一张）。之后反复 qr_login_poll 等手机确认。
+     */
+    func qrLoginStart(server: String) async throws  -> QrCodeImage
+    
+    /**
+     * 手机上拒绝登录。
+     */
+    func qrReject() async throws 
+    
+    /**
+     * 手机扫到二维码后：看是哪台设备要登录（同时让那台设备显示「已扫码」）。不是登录二维码时报错 qr_invalid。
+     */
+    func qrScan(text: String) async throws  -> QrScanInfo
+    
     func refreshDevices() async throws 
     
     func removeDevice(deviceId: String) async throws 
@@ -2496,8 +2657,9 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
     func totpVerify(code: String) async throws 
     
     /**
-     * 远程升级被控端（设备详情里的「升级被控端」，不用先开远程桌面）：连上对方发请求，对方自己走完整个零交互升级；
-     * 这里接着轮询设备列表，直到它以新版本重新上线（最多 10 分钟）。进度经 listener，立即返回。
+     * 远程升级被控端（设备详情里的「升级被控端」，不用先开远程桌面）：连上对方发请求，对方自己走完整个零交互升级。
+     * 对方能报进度（能力 "update_status"）时每 2 秒问一次，经 `on_progress` 给界面看下载进度，没装上立即结束并给出原因；
+     * 连接随对方重启断开后，轮询设备列表直到它以新版本重新上线。进度经 listener，立即返回。
      */
     func upgradeDevice(deviceId: String, listener: UpgradeListener) 
     
@@ -3060,6 +3222,27 @@ public protocol WorkerHostProtocol: AnyObject, Sendable {
     func logout(userId: UInt64) async throws 
     
     /**
+     * 关掉二维码 / 本机不同意：作废票据；手机已确认的会话也退掉。
+     */
+    func qrLoginCancel() 
+    
+    /**
+     * 本机确认扫码登录（qr_login_poll 返回 Approved 之后）。`system_user` 同 login。
+     */
+    func qrLoginFinish(systemUser: String?) async throws  -> WorkerLoginResult
+    
+    /**
+     * 等扫码登录的状态变化（最多 wait_ms 毫秒，上限 25 秒）。手机确认后返回 Approved：
+     * 界面显示是哪个账号、请本机确认，确认后调 qr_login_finish 才真正登录（扫码的人不一定是本机的人）。
+     */
+    func qrLoginPoll(waitMs: UInt32) async throws  -> QrLoginState
+    
+    /**
+     * 扫码登录：向服务器要一张二维码（重新调用即换一张）。之后反复 qr_login_poll。
+     */
+    func qrLoginStart(server: String) async throws  -> QrCodeImage
+    
+    /**
      * 已登录账号所在的服务器地址；还没登录过为空。
      */
     func server()  -> String?
@@ -3211,6 +3394,12 @@ open class GalaxyClient: GalaxyClientProtocol, @unchecked Sendable {
     open func newConversation(config: ConversationConfig, listener: AgentListener) async throws  -> AgentConversation { bridgeUnimplemented() }
     open func openConversation(id: String, config: ConversationConfig?, listener: AgentListener) async throws  -> AgentConversation { bridgeUnimplemented() }
     open func openRdp(hostId: String) async throws  -> RdpTarget { bridgeUnimplemented() }
+    open func qrApprove() async throws { bridgeUnimplemented() }
+    open func qrLoginCancel() { bridgeUnimplemented() }
+    open func qrLoginPoll(waitMs: UInt32) async throws  -> QrLoginState { bridgeUnimplemented() }
+    open func qrLoginStart(server: String) async throws  -> QrCodeImage { bridgeUnimplemented() }
+    open func qrReject() async throws { bridgeUnimplemented() }
+    open func qrScan(text: String) async throws  -> QrScanInfo { bridgeUnimplemented() }
     open func refreshDevices() async throws { bridgeUnimplemented() }
     open func removeDevice(deviceId: String) async throws { bridgeUnimplemented() }
     open func restore()  -> Bool { bridgeUnimplemented() }
@@ -3365,6 +3554,10 @@ open class WorkerHost: WorkerHostProtocol, @unchecked Sendable {
     open func downloadUpdate(info: UpdateInfo, dest: String, listener: TransferListener) { bridgeUnimplemented() }
     open func login(server: String, username: String, password: String, totp: String?, newPassword: String?, systemUser: String?) async throws  -> WorkerLoginResult { bridgeUnimplemented() }
     open func logout(userId: UInt64) async throws { bridgeUnimplemented() }
+    open func qrLoginCancel() { bridgeUnimplemented() }
+    open func qrLoginFinish(systemUser: String?) async throws  -> WorkerLoginResult { bridgeUnimplemented() }
+    open func qrLoginPoll(waitMs: UInt32) async throws  -> QrLoginState { bridgeUnimplemented() }
+    open func qrLoginStart(server: String) async throws  -> QrCodeImage { bridgeUnimplemented() }
     open func server()  -> String? { bridgeUnimplemented() }
     open func service()  -> HostService? { bridgeUnimplemented() }
     open func setServer(server: String) async throws  -> HostService? { bridgeUnimplemented() }

@@ -55,8 +55,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import cn.lemonit.galaxy.R
+import cn.lemonit.galaxy.app.AccountController
 import cn.lemonit.galaxy.app.AppContainer
 import cn.lemonit.galaxy.app.Navigator
+import cn.lemonit.galaxy.app.QrLink
 import cn.lemonit.galaxy.app.RdpLinks
 import cn.lemonit.galaxy.app.Route
 import cn.lemonit.galaxy.app.SecretPromptBroker
@@ -87,6 +89,17 @@ fun GalaxyApp(container: AppContainer, locked: Boolean, onUnlock: () -> Unit) {
         val locale = LocalConfiguration.current.locales[0]
         LaunchedEffect(locale) { container.setCoreLocale(locale.language == "zh") }
         LaunchedEffect(Unit) { container.messages.collect { snackbar.showSnackbar(it) } }
+        // 系统相机 / 浏览器打开的 lemongalaxy://login? 链接（已登录时由 MainRoute 接手进确认页）：
+        // 未登录时，管理后台的服务器地址码填进登录页，扫码登录的码提示先登录
+        val pendingLink by container.qr.pendingLink.collectAsState()
+        val signInFirst = stringResource(R.string.qr_sign_in_first)
+        LaunchedEffect(restored, signedIn, pendingLink) {
+            // 以账号的最新状态为准（恢复登录刚完成时界面上的 signedIn 可能还没跟上）
+            if (pendingLink == null || !restored || container.account.signedIn.value) return@LaunchedEffect
+            val link = container.qr.takeLink() ?: return@LaunchedEffect
+            val server = AccountController.parseScanned(link)
+            if (server != null) container.account.edit { it.copy(server = server) } else container.toast(signInFirst)
+        }
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 when {
@@ -176,6 +189,28 @@ fun MainRoute(container: AppContainer, navigator: Navigator = remember { Navigat
     val openUrl: (String) -> Unit = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
     val wide = isWideLayout()
     val top = nav.top
+    // 系统相机 / 浏览器打开的扫码登录链接：进确认页（不是登录二维码时提示）
+    val pendingLink by container.qr.pendingLink.collectAsState()
+    val notLoginCode = stringResource(R.string.qr_scan_not_ours)
+    LaunchedEffect(pendingLink) {
+        val link = pendingLink?.let { container.qr.takeLink() } ?: return@LaunchedEffect
+        val code = QrLink.normalized(link)
+        if (code == null) {
+            container.toast(notLoginCode)
+            return@LaunchedEffect
+        }
+        // 正开着确认页时先取消上一个请求
+        if (nav.top == Route.QrConfirm) container.qr.leave()
+        container.qr.inspect(code)
+        if (nav.top == Route.QrScan || nav.top == Route.QrConfirm) nav.replace(Route.QrConfirm) else nav.push(Route.QrConfirm)
+    }
+    // 确认页离开时（返回、切换标签等）没确认的请求告诉服务器取消
+    val qrOpen = nav.stack.any { it == Route.QrConfirm }
+    var qrWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(qrOpen) {
+        if (qrWasOpen && !qrOpen) container.qr.leave()
+        qrWasOpen = qrOpen
+    }
     val rdpForwards by container.rdp.forwards.collectAsState()
     val rdpMissing by container.rdp.missingClient.collectAsState()
     if (rdpMissing) RdpMissingClientDialog(onInstall = { openUrl(RdpLinks.PLAY_STORE) }, onDismiss = container.rdp::dismissMissingClient)

@@ -211,6 +211,24 @@ enum SelfTest {
             wait("登录报错") { f.error != nil && !f.busy }
         }
         shot("\(prefix)-06-login-error", window: window, host: freshHost)
+        // 扫码登录：等待扫码、已扫码、手机已确认等本机确认
+        if let f = fresh.loginForm {
+            let text = "lemongalaxy://login?v=1&s=demo&t=selftest-ticket-0123456789&k=c2VsZnRlc3Qtb25lLXRpbWUta2V5LWZvci1zaG90cy0"
+            let m = QRMatrix.make(text)
+            if m.size < 21 { problems.append("模拟二维码点阵不对：\(m.size)") }
+            f.error = nil
+            f.mode = .qr
+            f.qr = QrCodeImage(text: text, size: UInt32(m.size), modules: m.modules, expiresIn: 180)
+            f.qrState = .waiting
+            shot("\(prefix)-06c-login-qr", window: window, host: freshHost)
+            f.qrState = .scanned(username: "alice", displayName: "Alice")
+            shot("\(prefix)-06d-login-qr-scanned", window: window, host: freshHost)
+            f.qrState = .approved(username: "alice", displayName: "Alice", approver: "iPhone")
+            shot("\(prefix)-06e-login-qr-approved", window: window, host: freshHost)
+            f.mode = .password
+            f.qr = nil
+            f.qrState = nil
+        }
         // 再用正确密码登录：账号出现在列表里
         if let f = fresh.loginForm {
             f.password = "password"
@@ -240,6 +258,19 @@ enum SelfTest {
             wait("换服务器后登录") { fresh.loginForm == nil }
             if fresh.serverAddress != other { problems.append("换服务器后服务器地址没变") }
             if fresh.accounts.map(\.username) != ["carol"] { problems.append("换服务器后应只剩新服务器上的账号：\(fresh.accounts.map(\.username))") }
+            fresh.notice = nil
+        }
+        // 真走一遍模拟扫码登录：拿二维码 → 已扫码 → 手机确认后停下等本机确认 → 确认后账号出现
+        fresh.openLogin()
+        if let f = fresh.loginForm {
+            f.mode = .qr
+            fresh.startQr(f)
+            wait("扫码：手机确认") { if case .approved = f.qrState { return true }; return f.error != nil }
+            if f.error != nil { problems.append("模拟扫码登录出错：\(f.error ?? "")") }
+            if fresh.hasAccounts && fresh.accounts.contains(where: { $0.username == "alice" }) { problems.append("手机确认后、本机确认前不应已经登录") }
+            fresh.finishQr(f)
+            wait("扫码：本机确认后登录") { fresh.loginForm == nil || f.error != nil }
+            if !fresh.accounts.contains(where: { $0.username == "alice" }) { problems.append("扫码登录后账号没有出现：\(fresh.accounts.map(\.username))") }
             fresh.notice = nil
         }
         window.contentView = nil

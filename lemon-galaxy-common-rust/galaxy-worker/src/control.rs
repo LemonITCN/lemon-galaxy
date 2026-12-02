@@ -135,6 +135,15 @@ pub enum Request {
         confirm_root: bool,
     },
     LoginCancel,
+    /// 扫码登录：要一张二维码（再发一次即换一张）。更换服务器同 Login 的 `replace_server`。
+    LoginQrStart {
+        server: String,
+        #[serde(default)]
+        replace_server: bool,
+    },
+    /// 扫码登录进行到哪了：界面每秒问一次，回 `LoginQr`。手机确认后回 `Login { step: ChooseSystemUser }`
+    /// （带 `approver`），界面写明是哪个账号、请本机确认，再发 LoginFinish；不同意发 LoginCancel。
+    LoginQrStatus,
     Logout { user_id: u64 },
     SetPolicy {
         user_id: u64,
@@ -203,6 +212,8 @@ pub enum Response {
         superuser: String,
     },
     Login { step: LoginStep },
+    /// 扫码登录的二维码与状态
+    LoginQr { qr: QrLogin },
     Settings { settings: Settings },
     Events { events: Vec<LogEntry> },
     Assist { assist: AssistInfo },
@@ -414,8 +425,45 @@ pub enum LoginStep {
     /// 换服务器会退出本机所有账号：确认后带 `replace_server` 再发一次
     ConfirmServerChange { current_server: String, accounts: u32 },
     /// 选系统用户：发 LoginFinish
-    ChooseSystemUser { username: String, display_name: String, default_user: String, users: Vec<String>, can_choose: bool, superuser: String },
+    ChooseSystemUser {
+        username: String,
+        display_name: String,
+        default_user: String,
+        users: Vec<String>,
+        can_choose: bool,
+        superuser: String,
+        /// 扫码登录时是确认的那台手机：界面要写明是哪个账号、请本机确认（扫码的人不一定是本机的人）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approver: Option<String>,
+    },
     Done { username: String, display_name: String, system_user: String },
+}
+
+/// 扫码登录：要显示的二维码与当前状态
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct QrLogin {
+    /// 画进二维码的文字
+    pub text: String,
+    /// 点阵边长（不含四周留白，画的时候四周留 4 格）
+    pub size: u32,
+    /// size×size 个 '0' / '1'，按行排列，'1' = 深色
+    pub modules: String,
+    /// 还剩几秒过期
+    pub expires_in: u32,
+    pub state: QrStep,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QrStep {
+    Waiting,
+    /// 手机已扫到，等手机上确认
+    Scanned { username: String, display_name: String },
+    /// 过期了：界面显示「刷新」，点了再发 LoginQrStart
+    Expired,
+    /// 手机上拒绝了
+    Rejected,
+    Failed { message: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -540,6 +588,8 @@ mod tests {
             Request::LoginSetPassword { new_password: "12345678".into() },
             Request::LoginFinish { system_user: "root".into(), confirm_root: true },
             Request::LoginCancel,
+            Request::LoginQrStart { server: "h:7443#sha256-x".into(), replace_server: false },
+            Request::LoginQrStatus,
             Request::Logout { user_id: 7 },
             Request::SetPolicy { user_id: 7, policy, confirm_root: false },
             Request::SetRemoteEnabled { enabled: false },
@@ -588,7 +638,9 @@ mod tests {
             Response::Login { step: LoginStep::NeedTotp },
             Response::Login { step: LoginStep::NeedNewPassword { username: "u".into(), display_name: "U".into() } },
             Response::Login { step: LoginStep::ConfirmServerChange { current_server: "a".into(), accounts: 2 } },
-            Response::Login { step: LoginStep::ChooseSystemUser { username: "u".into(), display_name: "U".into(), default_user: "alice".into(), users: vec!["alice".into()], can_choose: true, superuser: "root".into() } },
+            Response::Login { step: LoginStep::ChooseSystemUser { username: "u".into(), display_name: "U".into(), default_user: "alice".into(), users: vec!["alice".into()], can_choose: true, superuser: "root".into(), approver: None } },
+            Response::Login { step: LoginStep::ChooseSystemUser { username: "u".into(), display_name: "U".into(), default_user: "alice".into(), users: vec![], can_choose: false, superuser: "root".into(), approver: Some("iPhone".into()) } },
+            Response::LoginQr { qr: QrLogin { text: "lemongalaxy://login?v=1".into(), size: 21, modules: "01".repeat(220), expires_in: 179, state: QrStep::Scanned { username: "u".into(), display_name: "U".into() } } },
             Response::Login { step: LoginStep::Done { username: "u".into(), display_name: "U".into(), system_user: "alice".into() } },
             Response::Settings {
                 settings: Settings {

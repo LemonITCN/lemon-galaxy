@@ -316,7 +316,12 @@ dependencies {
 
     // 扫码填服务器地址（不依赖 Google Play 服务，国内手机也能用）
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // 扫一扫（扫码登录）：CameraX 取景 + ZXing core 解码（纯 Java，同样不依赖 Google Play 服务）
     implementation("com.google.zxing:core:3.5.3")
+    val cameraX = "1.4.2"
+    implementation("androidx.camera:camera-camera2:$cameraX")
+    implementation("androidx.camera:camera-lifecycle:$cameraX")
+    implementation("androidx.camera:camera-view:$cameraX")
 
     testImplementation("junit:junit:4.13.2")
     // 主机 JVM 上跑真内核冒烟测试要用带桌面本地库的 JNA（安卓用的 @aar 只有安卓 .so）

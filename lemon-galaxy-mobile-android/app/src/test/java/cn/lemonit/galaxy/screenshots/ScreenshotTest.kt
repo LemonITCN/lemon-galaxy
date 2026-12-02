@@ -1,5 +1,21 @@
 package cn.lemonit.galaxy.screenshots
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.onNodeWithContentDescription
+import cn.lemonit.galaxy.app.AppPermission
+import cn.lemonit.galaxy.app.PermissionState
+import cn.lemonit.galaxy.app.PermissionStatus
+import cn.lemonit.galaxy.app.QrConfirmState
+import cn.lemonit.galaxy.app.QrProblem
+import cn.lemonit.galaxy.core.bridge.QrScanInfo
+import cn.lemonit.galaxy.ui.qr.CameraAccess
+import cn.lemonit.galaxy.ui.qr.QrConfirmScreen
+import cn.lemonit.galaxy.ui.qr.QrScanScreen
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import cn.lemonit.galaxy.ui.settings.UpdateDialog
@@ -925,6 +941,10 @@ class ScreenshotTest {
             biometricAvailable = true,
             actions = noSettingsActions,
             update = UpdateState.Available(MockData.update(zh)),
+            permissions = listOf(
+                PermissionState(AppPermission.CAMERA, if (dark) PermissionStatus.REQUEST else PermissionStatus.SETTINGS),
+                PermissionState(AppPermission.INSTALL_PACKAGES, PermissionStatus.GRANTED),
+            ),
         )
     }
 
@@ -1067,5 +1087,121 @@ class ScreenshotTest {
         val c = appContainer(false)
         val nav = Navigator(Tab.HOSTS)
         app("app_hosts", false, c, nav, settle = 600)
+    }
+
+    // ---------------- 扫码登录（手机确认别的设备登录） ----------------
+
+    private val qrCode = "lemongalaxy://login?v=1&s=galaxy.example.com%3A7443%23sha256-q3Vb1oX9mH2c7uY0kN4t&t=abc-DEF_123&k=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+
+    /** 截图里代替相机画面：深色背景上一块显示器，屏上一张白底二维码。 */
+    @Composable
+    private fun FakeCameraView() {
+        val matrix = remember { com.google.zxing.qrcode.QRCodeWriter().encode(qrCode, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0, mapOf(com.google.zxing.EncodeHintType.MARGIN to 0)) }
+        Box(Modifier.fillMaxSize().background(Color(0xFF8A8F98)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(320.dp, 380.dp).background(Color(0xFF2A2D33)), contentAlignment = Alignment.Center) {
+                androidx.compose.foundation.Canvas(Modifier.size(200.dp).background(Color.White).padding(16.dp)) {
+                    val cell = size.width / matrix.width
+                    for (y in 0 until matrix.height) for (x in 0 until matrix.width) {
+                        if (matrix.get(x, y)) drawRect(Color.Black, Offset(x * cell, y * cell), androidx.compose.ui.geometry.Size(cell + 0.5f, cell + 0.5f))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun qrScan(dark: Boolean, name: String, access: CameraAccess, message: String? = null, lookingUp: Boolean = false) = shot(name, dark) {
+        QrScanScreen(access, message, onBack = {}, onOpenSettings = {}, lookingUp = lookingUp, preview = { FakeCameraView() })
+    }
+
+    @Test @Config(qualifiers = PHONE_LAND_EN)
+    fun qrScanLandEnDark() = qrScan(true, "qr_scan", CameraAccess.GRANTED, "Not a LemonGalaxy sign-in QR code")
+
+    /** 扫到登录二维码，正在读取 */
+    @Test fun qrScanLookingUpZhDark() = qrScan(true, "qr_scan_looking_up", CameraAccess.GRANTED, lookingUp = true)
+
+    /** 读取失败（过期）在扫码页提示，接着扫 */
+    @Test fun qrScanExpiredZhLight() = qrScan(false, "qr_scan_expired", CameraAccess.GRANTED, "二维码已过期，请在那台设备上刷新后重新扫码")
+
+    @Test fun qrScanZhLight() = qrScan(false, "qr_scan", CameraAccess.GRANTED)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun qrScanNotOursEnDark() = qrScan(true, "qr_scan_not_ours", CameraAccess.GRANTED, "Not a LemonGalaxy sign-in QR code")
+
+    @Test fun qrScanDeniedZhLight() = qrScan(false, "qr_scan_denied", CameraAccess.DENIED)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun qrScanDeniedEnDark() = qrScan(true, "qr_scan_denied", CameraAccess.DENIED)
+
+    private val qrWorker = QrScanInfo("DESKTOP-7Q2K1", "worker", "windows", "Windows 11 24H2", "0.1.42", "203.0.113.24", MockData.NOW + 150_000, true)
+    private val qrMac = QrScanInfo("Alice-MacBook-Pro", "control", "macos", "macOS 27.2", "0.1.42", "203.0.113.24", MockData.NOW + 150_000, true)
+    private val qrIpad = QrScanInfo("Alice-iPad", "mobile", "ios", "iPadOS 27.1", "0.1.42", "198.51.100.7", MockData.NOW + 150_000, false)
+
+    private fun qrConfirm(dark: Boolean, name: String, state: QrConfirmState) = shot(name, dark) {
+        QrConfirmScreen(state, Fixtures.user, onApprove = {}, onCancel = {}, onRescan = {})
+    }
+
+    @Test fun qrConfirmZhLight() = qrConfirm(false, "qr_confirm", QrConfirmState.Ready(qrWorker))
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun qrConfirmEnDark() = qrConfirm(true, "qr_confirm", QrConfirmState.Ready(qrWorker))
+
+    @Test fun qrConfirmMacZhDark() = qrConfirm(true, "qr_confirm_mac", QrConfirmState.Ready(qrMac))
+
+    /** 只登录、不涉及远程控制（iPad） */
+    @Test @Config(qualifiers = PHONE_EN)
+    fun qrConfirmIpadEnLight() = qrConfirm(false, "qr_confirm_ipad", QrConfirmState.Ready(qrIpad))
+
+    @Test fun qrConfirmIpadZhLight() = qrConfirm(false, "qr_confirm_ipad", QrConfirmState.Ready(qrIpad))
+
+    @Test fun qrConfirmApprovingZhLight() = qrConfirm(false, "qr_confirm_approving", QrConfirmState.Approving(qrWorker))
+
+    @Test fun qrConfirmCheckingZhDark() = qrConfirm(true, "qr_confirm_checking", QrConfirmState.Checking)
+
+    @Test fun qrConfirmOtherServerZhLight() =
+        qrConfirm(false, "qr_confirm_failed", QrConfirmState.Failed(QrProblem.OtherServer("other.example.net:7443", "galaxy.example.com:7443")))
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun qrConfirmExpiredEnDark() = qrConfirm(true, "qr_confirm_failed", QrConfirmState.Failed(QrProblem.Expired))
+
+    @Test @Config(qualifiers = PHONE_LAND_ZH)
+    fun qrConfirmLandZhLight() = qrConfirm(false, "qr_confirm", QrConfirmState.Ready(qrWorker))
+
+    /** 真实 AppContainer + 模拟内核：系统相机打开登录链接 → 进确认页 → 确认后提示并返回。 */
+    @Test @Config(qualifiers = TABLET_ZH)
+    fun tabletQrLinkZhLight() {
+        val c = appContainer(false)
+        val nav = Navigator(Tab.HOSTS)
+        c.qr.offerLink(qrCode)
+        app("app_qr_confirm", false, c, nav, settle = 3000) { c.qr.state.value is QrConfirmState.Ready }
+        assertEquals(Route.QrConfirm, nav.top)
+        assertTrue(c.qr.state.value is QrConfirmState.Ready)
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("qr_approve").performClick()
+        compose.mainClock.autoAdvance = false
+        val end = System.currentTimeMillis() + 3000
+        while (System.currentTimeMillis() < end && nav.top == Route.QrConfirm) {
+            pump(60)
+            compose.mainClock.advanceTimeBy(100)
+        }
+        assertEquals(null, nav.top)
+        assertEquals(QrConfirmState.Idle, c.qr.state.value)
+    }
+
+    /** 主界面顶栏的「扫一扫」进扫码页（模拟环境没有相机权限：显示说明和去设置开启） */
+    @Test
+    fun appScanEntryZhDark() {
+        val c = appContainer(true)
+        val nav = Navigator(Tab.HOSTS)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            GalaxyTheme(mode = ThemeMode.DARK) {
+                Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) { MainRoute(c, remember { nav }) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithContentDescription("扫一扫").performClick()
+        compose.waitForIdle()
+        assertEquals(Route.QrScan, nav.top)
     }
 }

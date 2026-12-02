@@ -91,6 +91,8 @@ import cn.lemonit.galaxy.ui.remote.RemoteDesktopScreen
 import cn.lemonit.galaxy.ui.remote.Recordings
 import cn.lemonit.galaxy.ui.remote.RecordingSavedDialog
 import cn.lemonit.galaxy.ui.settings.LicensesScreen
+import cn.lemonit.galaxy.ui.qr.QrConfirmRoute
+import cn.lemonit.galaxy.ui.qr.QrScanRoute
 import cn.lemonit.galaxy.ui.terminal.SessionsPanel
 import cn.lemonit.galaxy.ui.terminal.TerminalActions
 import cn.lemonit.galaxy.ui.terminal.TerminalScreen
@@ -111,6 +113,8 @@ fun RouteContent(route: Route, container: AppContainer, nav: Navigator, showBack
         is Route.NewConversation -> ChatRoute(null, route.target, container, nav, showBack)
         is Route.EditEntry -> EditorRoute(route, container, nav)
         Route.Licenses -> LicensesScreen(onBack = { nav.pop() }, onOpen = openUrl)
+        Route.QrScan -> QrScanRoute(container, nav)
+        Route.QrConfirm -> QrConfirmRoute(container, nav)
     }
 }
 

@@ -100,6 +100,15 @@ public final class GalaxyAccount: ObservableObject {
         try await client.changePassword(oldPassword: old, newPassword: new, totp: totp)
     }
 
+    // MARK: 扫码登录（这台手机确认别的设备登录）
+
+    /// 扫到登录二维码后：看是哪台设备要登录（对方同时显示「已扫码」）
+    public func qrScan(_ text: String) async throws -> QrScanInfo { try await client.qrScan(text: text) }
+    /// 确认登录（对象是最近一次 qrScan 的那台设备；不论成败这次扫码都用掉了，再试要重新扫）
+    public func qrApprove() async throws { try await client.qrApprove() }
+    /// 拒绝登录
+    public func qrReject() async throws { try await client.qrReject() }
+
     public func totpSetup() async throws -> TotpSetup { try await client.totpSetup() }
 
     public func totpVerify(_ code: String) async throws {

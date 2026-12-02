@@ -729,6 +729,20 @@ enum SelfTest {
             LoginView(preset: { m in m.server = "galaxy.lemonit.cn:7443"; m.username = "alice"; m.error = zh ? "用户名或密码错误" : "Incorrect username or password" })
         }
 
+        // 扫码登录：等待扫码、手机已扫码
+        let qrText = "lemongalaxy://login?v=1&s=galaxy.lemonit.cn%3A7443&t=selftest-ticket-0123456789&k=c2VsZnRlc3Qtb25lLXRpbWUta2V5LWZvci1zaG90cy0"
+        let qrm = QRMatrix.make(qrText)
+        let qrImg = QrCodeImage(text: qrText, size: UInt32(qrm.size), modules: qrm.modules, expiresIn: 180)
+        shotView("\(prefix)-05-login-qr", app, dark: dark, size: size) {
+            LoginView(preset: { m in m.server = server; m.qrServer = server; m.mode = .qr; m.qr = qrImg; m.qrState = .waiting })
+        }
+        shotView("\(prefix)-06-login-qr-scanned", app, dark: dark, size: size) {
+            LoginView(preset: { m in m.server = server; m.qrServer = server; m.mode = .qr; m.qr = qrImg; m.qrState = .scanned(username: "alice", displayName: "Alice") })
+        }
+        shotView("\(prefix)-07-login-qr-expired", app, dark: dark, size: size) {
+            LoginView(preset: { m in m.server = server; m.qrServer = server; m.mode = .qr; m.qr = qrImg; m.qrState = .expired })
+        }
+
         // 登录（模拟内核立即返回）
         var loggedIn = false
         Task {
@@ -1065,9 +1079,7 @@ enum SelfTest {
         shot("\(prefix)-72-local-assist", app, window: window, host: host)
         app.localPage = .events
         shot("\(prefix)-73-local-events", app, window: window, host: host)
-        app.localPage = .permissions
         app.host.refreshPermissions()
-        shot("\(prefix)-74-local-permissions", app, window: window, host: host)
 
         // 悬浮提示条、协助请求面板（独立窗口里的视图）
         shotView("\(prefix)-75-control-banner", app, dark: dark, size: CGSize(width: 380, height: 110)) {

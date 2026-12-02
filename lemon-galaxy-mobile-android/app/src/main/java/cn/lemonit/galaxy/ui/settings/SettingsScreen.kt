@@ -28,6 +28,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import cn.lemonit.galaxy.app.AppPermission
+import cn.lemonit.galaxy.app.PermissionState
+import cn.lemonit.galaxy.app.PermissionStatus
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -88,6 +97,12 @@ interface SettingsActions {
 
     /** 关于 - 检查更新；有新版本时点它重新打开更新弹框。 */
     fun onCheckUpdate() = Unit
+
+    /** 账号 - 扫码登录其他设备（打开扫一扫）。 */
+    fun onScanLogin() = Unit
+
+    /** 系统权限：没授权时申请或跳系统设置。 */
+    fun onPermission(permission: PermissionState) = Unit
 }
 
 data class AboutInfo(val appVersion: String, val coreVersion: String, val mockCore: Boolean)
@@ -104,6 +119,7 @@ fun SettingsScreen(
     biometricAvailable: Boolean,
     actions: SettingsActions,
     update: UpdateState = UpdateState.Idle,
+    permissions: List<PermissionState> = emptyList(),
 ) {
     Scaffold(topBar = { GalaxyTopBar(stringResource(R.string.settings_title)) }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -133,6 +149,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    Row2(Icons.Rounded.QrCodeScanner, stringResource(R.string.settings_scan_login), onClick = actions::onScanLogin) { Chevron() }
                     Row2(Icons.Rounded.Password, stringResource(R.string.settings_change_password), onClick = actions::onChangePassword) { Chevron() }
                     if (totpEnabled != null) {
                         Row2(Icons.Rounded.Key, stringResource(R.string.settings_two_factor), onClick = actions::onTwoFactor) {
@@ -200,6 +217,13 @@ fun SettingsScreen(
                     }
                 }
             }
+            if (permissions.isNotEmpty()) {
+                item("permissions") {
+                    Section(stringResource(R.string.settings_permissions)) {
+                        permissions.forEach { p -> PermissionRow(p) { actions.onPermission(p) } }
+                    }
+                }
+            }
             item("defaults") {
                 Section(stringResource(R.string.settings_defaults)) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -246,6 +270,45 @@ fun SettingsScreen(
                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 系统权限的一行：图标、名称、i（用途），右侧是状态或按钮（申请 / 去系统设置）。 */
+@Composable
+private fun PermissionRow(state: PermissionState, onAction: () -> Unit) {
+    val (icon, title, info) = when (state.permission) {
+        AppPermission.CAMERA -> Triple(Icons.Rounded.PhotoCamera, R.string.perm_camera, R.string.perm_camera_info)
+        AppPermission.INSTALL_PACKAGES -> Triple(Icons.Rounded.InstallMobile, R.string.perm_install, R.string.perm_install_info)
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (state.status != PermissionStatus.GRANTED) Modifier.clickable(onClick = onAction) else Modifier)
+            .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)
+            .height(48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(title), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            InfoButton(stringResource(info))
+        }
+        Spacer(Modifier.width(8.dp))
+        when (state.status) {
+            PermissionStatus.GRANTED -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = cn.lemonit.galaxy.ui.theme.Galaxy.colors.success, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.perm_granted), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(4.dp))
+            }
+            PermissionStatus.REQUEST -> FilledTonalButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                Text(stringResource(R.string.perm_allow))
+            }
+            PermissionStatus.SETTINGS -> OutlinedButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                Text(stringResource(R.string.perm_open_settings))
             }
         }
     }

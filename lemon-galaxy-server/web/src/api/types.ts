@@ -274,6 +274,7 @@ export const AUDIT_ACTIONS = [
   'user.reset_totp',
   'user.revoke_sessions',
   'user.login',
+  'user.login_qr',
   'user.login_failed',
   'user.locked',
   'user.password_change',

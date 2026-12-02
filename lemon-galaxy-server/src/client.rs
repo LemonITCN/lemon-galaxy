@@ -40,6 +40,7 @@ pub fn routes() -> Router<St> {
         .route("/vault/{id}", put(vault_put).delete(vault_delete))
         .route("/updates/latest", get(crate::update::latest))
         .route("/updates/files/{id}", get(crate::update::file))
+        .merge(crate::qr::routes())
 }
 
 async fn info(State(st): State<St>) -> Json<ServerInfoResp> {
@@ -55,26 +56,26 @@ async fn info(State(st): State<St>) -> Json<ServerInfoResp> {
 
 // ---------------- 登录 ----------------
 
-struct UserRow {
-    id: i64,
-    username: String,
-    display_name: String,
-    record: Vec<u8>,
-    disabled: bool,
-    must_change: bool,
-    totp_secret: Option<Vec<u8>>,
-    totp_enabled: bool,
-    epoch: i64,
-    pubkey: Option<Vec<u8>>,
-    wrapped: Option<Vec<u8>>,
-    nonce: Option<Vec<u8>>,
-    ai_enabled: bool,
+pub(crate) struct UserRow {
+    pub(crate) id: i64,
+    pub(crate) username: String,
+    pub(crate) display_name: String,
+    pub(crate) record: Vec<u8>,
+    pub(crate) disabled: bool,
+    pub(crate) must_change: bool,
+    pub(crate) totp_secret: Option<Vec<u8>>,
+    pub(crate) totp_enabled: bool,
+    pub(crate) epoch: i64,
+    pub(crate) pubkey: Option<Vec<u8>>,
+    pub(crate) wrapped: Option<Vec<u8>>,
+    pub(crate) nonce: Option<Vec<u8>>,
+    pub(crate) ai_enabled: bool,
     #[allow(dead_code)]
-    failed: i64,
-    locked_until: i64,
+    pub(crate) failed: i64,
+    pub(crate) locked_until: i64,
 }
 
-async fn load_user(st: &St, username: String) -> anyhow::Result<Option<UserRow>> {
+pub(crate) async fn load_user(st: &St, username: String) -> anyhow::Result<Option<UserRow>> {
     st.db
         .call(move |c| {
             c.query_row(
@@ -188,9 +189,38 @@ async fn login_finish(State(st): State<St>, ctx: Ctx, Json(req): Json<LoginFinis
     if dev.device_pubkey.len() != 32 || dev.device_id.is_zero() {
         return Err(AppError::bad_request("device").lang(ctx.lang));
     }
+    let Some(token) = register_session(&st, user.id, dev, ctx.ip.clone(), user.must_change).await? else {
+        return Err(AppError::conflict("device_conflict").lang(ctx.lang));
+    };
+    bump_stat(&st, "logins", 1).await;
+    let actor = audit::Actor { kind: "user", id: user.id.to_string(), name: user.username.clone(), ip: ctx.ip.clone() };
+    audit::log(&st, &actor, "user.login", Target::new("device", req.device.device_id.to_hex(), &req.device.hostname), json!({ "kind": req.device.kind.as_str(), "platform": req.device.platform.as_str() })).await;
+
+    Ok(Json(LoginFinishResp {
+        session_token: token,
+        user: UserSelf {
+            id: user.id as u64,
+            username: user.username.clone(),
+            display_name: user.display_name.clone(),
+            ai_enabled: user.ai_enabled,
+            totp_enabled: user.totp_enabled,
+        },
+        must_change_password: user.must_change,
+        account: AccountMaterial {
+            epoch: user.epoch as u32,
+            pubkey: if user.must_change { None } else { user.pubkey.clone() },
+            wrapped_secrets: if user.must_change { None } else { user.wrapped.clone() },
+            nonce: if user.must_change { None } else { user.nonce.clone() },
+        },
+    }))
+}
+
+/// 登记（或更新）设备并给它建一个会话，返回会话令牌；同一设备 ID 已登记了别的公钥时返回 None（device_conflict）。
+/// 密码登录与扫码登录共用。
+pub(crate) async fn register_session(st: &St, user_id: i64, dev: DeviceRegistration, ip: String, restricted: bool) -> anyhow::Result<Option<String>> {
+    let now = galaxy_proto::now_ms();
     let token = new_token();
     let th = token_hash(&token);
-    let (uid_i, ip, must) = (user.id, ctx.ip.clone(), user.must_change);
     let conflict = st
         .db
         .call(move |c| {
@@ -215,37 +245,14 @@ async fn login_finish(State(st): State<St>, ctx: Ctx, Json(req): Json<LoginFinis
             }
             tx.execute(
                 "INSERT INTO sessions(token_hash, user_id, device_id, restricted, ip, created_at, last_used_at) VALUES(?1,?2,?3,?4,?5,?6,?6)",
-                params![th, uid_i, raw, must as i64, ip, now],
+                params![th, user_id, raw, restricted as i64, ip, now],
             )?;
-            tx.execute("UPDATE users SET failed_logins = 0, last_login_at = ?1 WHERE id = ?2", params![now, uid_i])?;
+            tx.execute("UPDATE users SET failed_logins = 0, last_login_at = ?1 WHERE id = ?2", params![now, user_id])?;
             tx.commit()?;
             Ok(false)
         })
         .await?;
-    if conflict {
-        return Err(AppError::conflict("device_conflict").lang(ctx.lang));
-    }
-    bump_stat(&st, "logins", 1).await;
-    let actor = audit::Actor { kind: "user", id: user.id.to_string(), name: user.username.clone(), ip: ctx.ip.clone() };
-    audit::log(&st, &actor, "user.login", Target::new("device", req.device.device_id.to_hex(), &req.device.hostname), json!({ "kind": req.device.kind.as_str(), "platform": req.device.platform.as_str() })).await;
-
-    Ok(Json(LoginFinishResp {
-        session_token: token,
-        user: UserSelf {
-            id: user.id as u64,
-            username: user.username.clone(),
-            display_name: user.display_name.clone(),
-            ai_enabled: user.ai_enabled,
-            totp_enabled: user.totp_enabled,
-        },
-        must_change_password: user.must_change,
-        account: AccountMaterial {
-            epoch: user.epoch as u32,
-            pubkey: if user.must_change { None } else { user.pubkey.clone() },
-            wrapped_secrets: if user.must_change { None } else { user.wrapped.clone() },
-            nonce: if user.must_change { None } else { user.nonce.clone() },
-        },
-    }))
+    Ok(if conflict { None } else { Some(token) })
 }
 
 async fn password_start(State(st): State<St>, UserAny(s): UserAny, Json(req): Json<PasswordStartReq>) -> AppResult<Json<PasswordStartResp>> {

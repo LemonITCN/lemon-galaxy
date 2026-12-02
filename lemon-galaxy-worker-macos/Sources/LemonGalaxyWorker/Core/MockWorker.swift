@@ -99,6 +99,40 @@ final class MockWorkerHost: WorkerHost, @unchecked Sendable {
         return .success(userId: uid, username: username)
     }
 
+    // 扫码登录（模拟：约 3 秒后「已扫码」，再约 3 秒手机确认；本机确认后才登录）
+    private var qrServer = ""
+    private var qrStep = 0
+
+    override func qrLoginStart(server: String) async throws -> QrCodeImage {
+        await delay(300)
+        let addr = server.trimmingCharacters(in: .whitespaces)
+        guard addr.contains("#sha256-") else {
+            throw GalaxyError.Auth(code: "bad_server", detail: zh ? "服务器地址格式不对：应为 主机:端口#sha256-指纹" : "Invalid server address: expected host:port#sha256-fingerprint")
+        }
+        lock.locked { qrServer = addr; qrStep = 0 }
+        let text = "lemongalaxy://login?v=1&s=" + (addr.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "") + "&t=mock-ticket-0123456789&k=bW9jay1vbmUtdGltZS1rZXktZm9yLWRlbW8tb25seS0"
+        let m = QRMatrix.make(text)
+        return QrCodeImage(text: text, size: UInt32(m.size), modules: m.modules, expiresIn: 180)
+    }
+
+    override func qrLoginPoll(waitMs: UInt32) async throws -> QrLoginState {
+        await delay(3000)
+        let (step, server) = lock.locked { () -> (Int, String) in qrStep += 1; return (qrStep, qrServer) }
+        if server.isEmpty { throw GalaxyError.Other(detail: zh ? "扫码登录已取消" : "QR sign-in was cancelled") }
+        return step == 1 ? .scanned(username: "alice", displayName: "Alice") : .approved(username: "alice", displayName: "Alice", approver: "iPhone")
+    }
+
+    override func qrLoginFinish(systemUser: String?) async throws -> WorkerLoginResult {
+        let server = lock.locked { qrServer }
+        guard !server.isEmpty else { throw GalaxyError.Other(detail: zh ? "扫码登录已失效，请重新扫码" : "The QR sign-in expired. Scan again.") }
+        lock.locked { qrServer = "" }
+        return try await login(server: server, username: "alice", password: "password", totp: nil, newPassword: nil, systemUser: systemUser)
+    }
+
+    override func qrLoginCancel() {
+        lock.locked { qrServer = ""; qrStep = 0 }
+    }
+
     override func logout(userId: UInt64) async throws {
         await delay(300)
         mockService?.removeAccount(userId: userId)

@@ -48,7 +48,8 @@
    - 服务器（CLI）：`./lemon-galaxy-worker login`，再 `sudo ./lemon-galaxy-worker install-service`。想远程看桌面就装 Xvfb 和一个桌面环境（如 `sudo apt install xvfb xfce4`），连上时自动开虚拟桌面。
    - Ubuntu 22.04 起默认是 Wayland：GNOME 不用额外设置；KDE 等第一次连接要有人在被控机上点一次「允许」。Wayland 锁屏时系统禁止远程桌面：远程期间被控端会阻止自动锁屏；无人值守的电脑可在被控端设置里打开「远程连入时自动解锁」（`sudo lemon-galaxy-worker unlock-on-connect on`，远程结束后自动重新锁上）。没人登录时自动开虚拟桌面（有 Xvfb 用 Xvfb，没有就用系统自带的 GNOME 无头桌面）。GNOME 48 及更早的 GDM 登录界面可用 `sudo lemon-galaxy-worker login-screen x11 on` 改成 X11，远程就能看到。
 4. Windows 被控端：桌面端解压 `LemonGalaxyWorker-<版本>-windows-x64.zip`（ARM64 电脑用 arm64；老系统用 windows7-x64 / windows7-x86 / windowsxp-x86 那几个，不用另装任何东西），双击 `LemonGalaxyWorker.exe` 点「安装」，装好后在窗口里登录账号，关掉窗口留在托盘（设计见 [docs/spec.md](docs/spec.md) 3.0.2）。CLI：以管理员身份打开 PowerShell，运行 `.\lemon-galaxy-worker.exe login`，再 `.\lemon-galaxy-worker.exe install-service`。桌面端与 CLI 是同一个以 SYSTEM 运行的服务，锁屏和 UAC 界面也能远程操作。XP / Vista 没有 PowerShell 时用管理员身份的命令提示符，命令相同；老系统用哪个文件见 [docs/research/windows-xp-32bit.md](docs/research/windows-xp-32bit.md)。
-5. 在 Mac、Windows 或手机上用同一个服务器地址和账号登录。
+5. 在 Mac、Windows 或手机上用同一个服务器地址和账号登录。手机登录后，其他各端（含被控端命令行 `login --qr`）都可以选「扫码登录」：填服务器地址出二维码，用手机「扫一扫」确认即可，不用输账号密码（设计见 [docs/security.md](docs/security.md) 3.1）。
+6. Mac 被远程控制要「屏幕录制」「辅助功能」两项系统授权：主控端在「设置 → 系统权限」，被控端在「系统权限」页，点一下即弹出系统授权或跳到系统设置；有人连进来时缺授权会自动打开这个页面。
 
 被控端命令一览：`lemon-galaxy-worker help`。
 
@@ -75,7 +76,7 @@ cargo test --workspace --exclude galaxy-ffi
 cargo build -p lemon-galaxy-server -p lemon-galaxy-worker-linux -p galaxy-dev && scripts/e2e.sh target/debug
 ```
 
-端到端测试在本机起服务器、被控端和命令行主控端，验证登录、直连与强制 UDP / TCP 中转、命令执行、终端断线继承、远端声音（测试音）、文件传输和远程开机。
+端到端测试在本机起服务器、被控端和命令行主控端，验证登录、扫码登录、直连与强制 UDP / TCP 中转、命令执行、终端断线继承、远端声音（测试音）、文件传输和远程开机。
 `scripts/server-service-test.sh <二进制目录>` 会真的把服务器装成系统服务、启停、改参数再卸载（Linux 与 macOS 要免密 sudo，Windows 要管理员），只在 CI 的一次性机器上跑。
 
 - Mac：`scripts/build-ffi-apple.sh` 编内核，再 `lemon-galaxy-control-macos/scripts/build.sh [--dmg]`。

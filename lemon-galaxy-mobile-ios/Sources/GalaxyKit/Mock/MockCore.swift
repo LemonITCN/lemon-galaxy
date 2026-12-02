@@ -6,6 +6,7 @@ import Foundation
 //   - 用户名含 totp：先要求两步验证码（任意 6 位数字通过）；
 //   - 用户名含 new：登录后必须改密码；
 //   - 其余任意用户名密码都能登录。
+// 扫码确认登录（qrScan）：任意 lemongalaxy://login?v=1&s=…&t=…&k=… 都能扫，票据决定模拟哪种情况（见 qrScan）。
 
 final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
     required init(unsafeFromHandle handle: UInt64) { fatalError("模拟对象不能由内核指针构造") }
@@ -416,6 +417,59 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
     }
     override func deleteConversation(id: String) {
         lock.locked { savedConversations[id] = nil }
+    }
+
+    // MARK: 扫码登录（手机确认别的设备）
+
+    private var qrPending: QrScanInfo?
+
+    /// 模拟 qr_scan。不是登录二维码报 qr_invalid（内核这条只有中文）；票据（t=）里带 expired 报过期、带 other 报别的服务器；
+    /// 带 mac 的是一台要登录的 Mac 主控端，带 phone 的是一台安卓手机，其余是一台 Windows 被控端（3 分钟后过期）
+    override func qrScan(text: String) async throws -> QrScanInfo {
+        await delay(500)
+        guard let code = LoginQR.normalized(text) else {
+            throw GalaxyError.Auth(code: "qr_invalid", detail: "不是 LemonGalaxy 的登录二维码")
+        }
+        guard currentUser() != nil else { throw GalaxyError.Other(detail: zh ? "未登录" : "Not signed in") }
+        let ticket = LoginQR.param(code, "t") ?? ""
+        if ticket.contains("expired") {
+            throw GalaxyError.Auth(code: "qr_expired", detail: zh ? "二维码已过期，请在要登录的设备上刷新二维码"
+                                                                  : "The QR code has expired. Refresh it on the device you are signing in to")
+        }
+        if ticket.contains("other") {
+            let mine = server().flatMap { ServerAddress.parse($0.address)?.hostPort } ?? ""
+            throw GalaxyError.Auth(code: "qr_other_server", detail: "这个二维码来自服务器 192.0.2.80:7443，这台手机登录的是 \(mine)")
+        }
+        let info: QrScanInfo
+        if ticket.contains("mac") {
+            info = QrScanInfo(deviceName: "MacBook Pro", deviceKind: "control", platform: "macos", osVersion: "macOS 15.3",
+                              appVersion: "0.1.0", ip: "198.51.100.23", expiresAtMs: MockData.now + 180_000, grantsControl: true)
+        } else if ticket.contains("phone") {
+            info = QrScanInfo(deviceName: "Pixel 9", deviceKind: "mobile", platform: "android", osVersion: "Android 16",
+                              appVersion: "0.1.0", ip: "198.51.100.41", expiresAtMs: MockData.now + 180_000, grantsControl: false)
+        } else {
+            info = QrScanInfo(deviceName: "DESKTOP-7Q2K9LM", deviceKind: "worker", platform: "windows", osVersion: "Windows 11 23H2",
+                              appVersion: "0.1.0", ip: "198.51.100.23", expiresAtMs: MockData.now + 180_000, grantsControl: true)
+        }
+        lock.locked { qrPending = info }
+        return info
+    }
+
+    /// 与内核一致：确认时把这次扫码用掉，失败了也要重新扫
+    override func qrApprove() async throws {
+        await delay(700)
+        guard let info = lock.locked({ () -> QrScanInfo? in defer { qrPending = nil }; return qrPending }) else {
+            throw GalaxyError.Other(detail: zh ? "请重新扫码" : "Scan the QR code again")
+        }
+        if MockData.now > info.expiresAtMs {
+            throw GalaxyError.Auth(code: "qr_expired", detail: zh ? "二维码已过期，请在要登录的设备上刷新二维码"
+                                                                  : "The QR code has expired. Refresh it on the device you are signing in to")
+        }
+    }
+
+    override func qrReject() async throws {
+        await delay(300)
+        lock.locked { qrPending = nil }
     }
 
     // MARK: 后台模拟

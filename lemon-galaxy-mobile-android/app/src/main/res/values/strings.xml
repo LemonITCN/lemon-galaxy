@@ -600,4 +600,44 @@
     <string name="upgrade_done_plain">Upgraded</string>
     <string name="upgrade_latest">Already up to date</string>
     <string name="upgrade_failed">Upgrade failed</string>
+
+    <!-- 扫一扫：扫码确认别的设备登录 -->
+    <string name="qr_scan_title">Scan</string>
+    <string name="qr_scan_hint">Point at the sign-in QR code on the other device</string>
+    <string name="qr_scan_not_ours">Not a LemonGalaxy sign-in QR code</string>
+    <string name="qr_camera_denied_title">Camera access is off</string>
+    <string name="qr_camera_denied_body">Scanning needs the camera. Allow LemonGalaxy to use the camera in system settings.</string>
+    <string name="qr_camera_open_settings">Open settings</string>
+    <string name="qr_camera_failed">The camera could not be started</string>
+    <string name="qr_confirm_title">Confirm sign-in</string>
+    <string name="qr_checking">Reading the sign-in request…</string>
+    <string name="qr_kind_control">Controller</string>
+    <string name="qr_kind_worker">Controlled device</string>
+    <string name="qr_kind_mobile">Mobile</string>
+    <string name="qr_field_system">System</string>
+    <string name="qr_field_app_version">App version</string>
+    <string name="qr_field_ip">IP address</string>
+    <string name="qr_field_account">Account</string>
+    <string name="qr_account_format">%1$s (%2$s)</string>
+    <string name="qr_grants_control">After you confirm, this device signs in to your account, and your account can control it remotely</string>
+    <string name="qr_grants_login">After you confirm, this device signs in to your account</string>
+    <string name="qr_approve">Confirm sign-in</string>
+    <string name="qr_approved">Sign-in confirmed</string>
+    <string name="qr_cancelled">Sign-in cancelled</string>
+    <string name="qr_failed_title">Cannot confirm sign-in</string>
+    <string name="qr_expired">This QR code has expired. Refresh it on that device and scan again.</string>
+    <string name="qr_other_server">This QR code is from server %1$s, but this phone is signed in to %2$s</string>
+    <string name="qr_rescan">Scan again</string>
+    <string name="qr_sign_in_first">Sign in to LemonGalaxy first, then scan the sign-in QR code again</string>
+    <string name="settings_scan_login">Scan to sign in another device</string>
+
+    <!-- 设置 - 系统权限 -->
+    <string name="settings_permissions">System permissions</string>
+    <string name="perm_camera">Camera</string>
+    <string name="perm_camera_info">Used to scan sign-in QR codes shown on other devices and server address QR codes.</string>
+    <string name="perm_install">Install unknown apps</string>
+    <string name="perm_install_info">Used to install a new version after it has been downloaded by Check for updates.</string>
+    <string name="perm_granted">Allowed</string>
+    <string name="perm_allow">Allow</string>
+    <string name="perm_open_settings">Open settings</string>
 </resources>

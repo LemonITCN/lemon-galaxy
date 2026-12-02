@@ -14,9 +14,24 @@ internal sealed class LoginModel : Observable
     public bool Busy;
     public string? Error;
     public bool RememberServer = true;
+
+    /// <summary>扫码登录（两段切换的第二段），服务器地址与账号密码共用</summary>
+    public bool Qr;
+    public QrPhase QrPhase = QrPhase.Idle;
+    public bool[]? QrModules;
+    public int QrSize;
+    /// <summary>已扫码的账号显示名</summary>
+    public string QrScanned = "";
+    /// <summary>每要一张新二维码 / 作废一次加一：旧的结果不算</summary>
+    public int QrGen;
 }
 
-/// <summary>登录：服务器地址（含证书指纹）、用户名密码 → 两步验证 → 首次登录改密码</summary>
+/// <summary>
+/// 登录：上方两段切换「账号密码 / 扫码登录」，服务器地址（含证书指纹）两种方式共用。
+/// 账号密码：用户名密码 → 两步验证 → 首次登录改密码。
+/// 扫码登录：内核 QrLoginStart 拿二维码，循环 QrLoginPoll 等手机确认，确认后内核直接完成登录（两步验证也不用再输）。
+/// 过期、手机上取消、出错时二维码变淡盖一层说明与按钮，点了重新获取（不自动刷新）；切回账号密码、改服务器地址时 QrLoginCancel。
+/// </summary>
 internal static class LoginView
 {
     public static FrameworkElement Build(AppModel app, Action<LoginModel>? preset = null)
@@ -45,7 +60,7 @@ internal static class LoginView
         });
 
         // 只在步骤变化时重建卡片（输入框要保持焦点）
-        var card = new Region(() => Card(app, m)).Keyed(() => m.Step).On(m);
+        var card = new Region(() => Card(app, m)).Keyed(() => (m.Step, m.Qr)).On(m);
         var col = K.Col(22,
             K.Center(K.Col(10, K.Center(K.AppMark(54)), K.Center(K.Semi("LemonGalaxy", 23)))),
             new Border
@@ -92,7 +107,7 @@ internal static class LoginView
         {
             LoginStep.Totp => Totp(app, m),
             LoginStep.ChangePassword => ChangePassword(app, m),
-            _ => Credentials(app, m),
+            _ => m.Qr ? QrCredentials(app, m) : Credentials(app, m),
         };
         return K.Col(16, body, error);
     }
@@ -122,11 +137,159 @@ internal static class LoginView
         Update();
         return K.Col(14,
             K.Semi(L.T("login.title"), 17),
+            Tabs(app, m),
             Field(L.T("login.server"), K.Col(5, server, invalid), L.T("login.server.info")),
             Field(L.T("login.username"), user),
             Field(L.T("login.password"), pwd),
             remember,
             signIn);
+    }
+
+    // ---------------- 扫码登录 ----------------
+
+    /// <summary>两段切换：账号密码 / 扫码登录</summary>
+    private static FrameworkElement Tabs(AppModel app, LoginModel m)
+        => K.Segmented(new[] { (false, L.T("login.tab.password")), (true, L.T("login.tab.qr")) }, m.Qr, v => SetMode(app, m, v), itemMinWidth: 168, height: 32);
+
+    private static void SetMode(AppModel app, LoginModel m, bool qr)
+    {
+        if (m.Qr == qr || m.Busy) return;
+        m.Qr = qr;
+        m.Error = null;
+        if (!qr) QrStop(app, m);
+        m.Notify();
+        // 切到扫码页时已有有效的服务器地址：直接要二维码
+        if (qr && ServerAddress.Parse(m.Server.Trim()) != null) QrStart(app, m);
+    }
+
+    private static FrameworkElement QrCredentials(AppModel app, LoginModel m)
+    {
+        var server = K.TextField("galaxy.example.com:7443#sha256-…", m.Server, mono: true, fontSize: 12.5);
+        var invalid = K.Text(L.T("login.server.invalid"), 12, Th.Danger);
+        void Update()
+        {
+            server.Invalid = m.Server.Length > 0 && ServerAddress.Parse(m.Server) == null;
+            invalid.Visibility = server.Invalid ? Visibility.Visible : Visibility.Collapsed;
+        }
+        server.Changed += v =>
+        {
+            m.Server = v;
+            Update();
+            // 二维码是旧服务器的：作废
+            if (m.QrPhase != QrPhase.Idle)
+            {
+                QrStop(app, m);
+                m.Error = null;
+            }
+            m.Notify();
+        };
+        server.Submitted += () => QrStart(app, m);
+        Update();
+        var box = new Region(() => QrLoginBox.Panel(m.QrPhase, m.QrModules, m.QrSize, m.QrScanned, () => QrStart(app, m), ServerAddress.Parse(m.Server.Trim()) != null, L.T("login.qr.info")))
+            .Keyed(() => (m.QrPhase, m.QrModules, m.QrScanned, ServerAddress.Parse(m.Server.Trim()) != null))
+            .On(m);
+        return K.Col(14,
+            K.Semi(L.T("login.title"), 17),
+            Tabs(app, m),
+            Field(L.T("login.server"), K.Col(5, server, invalid), L.T("login.server.info")),
+            box);
+    }
+
+    /// <summary>作废当前的二维码（内核作废票据）</summary>
+    private static void QrStop(AppModel app, LoginModel m)
+    {
+        if (m.QrPhase == QrPhase.Idle) return;
+        m.QrGen++;
+        try { app.Client.QrLoginCancel(); }
+        catch (Exception e) { Log.Error("取消扫码登录：" + e.Message); }
+        m.QrPhase = QrPhase.Idle;
+        m.QrModules = null;
+        m.QrSize = 0;
+        m.QrScanned = "";
+    }
+
+    /// <summary>要一张二维码（再要一次即换一张），然后等手机确认</summary>
+    private static void QrStart(AppModel app, LoginModel m)
+    {
+        if (!m.Qr || m.Busy || m.QrPhase == QrPhase.Loading) return;
+        var addr = m.Server.Trim();
+        if (ServerAddress.Parse(addr) == null)
+        {
+            m.Error = L.T("login.server.invalid");
+            m.Notify();
+            return;
+        }
+        var gen = ++m.QrGen;
+        m.QrPhase = QrPhase.Loading;
+        m.QrModules = null;
+        m.QrScanned = "";
+        m.Error = null;
+        m.Notify();
+        Ui.Run(async () =>
+        {
+            try
+            {
+                var img = await app.Client.QrLoginStart(addr);
+                if (gen != m.QrGen) return;
+                m.QrModules = QrLoginBox.FromBytes(img.Modules, (int)img.Size);
+                m.QrSize = (int)img.Size;
+                m.QrPhase = m.QrModules == null ? QrPhase.Failed : QrPhase.Waiting;
+                m.Notify();
+                if (m.QrModules != null) await QrWait(app, m, gen, addr);
+            }
+            catch (Exception e)
+            {
+                if (gen != m.QrGen) return;
+                m.QrPhase = QrPhase.Failed;
+                m.Error = Fmt.Error(e);
+                m.Notify();
+            }
+        });
+    }
+
+    /// <summary>长轮询内核（每次最多 20 秒）：已扫码 → 手机确认后内核已登录</summary>
+    private static async Task QrWait(AppModel app, LoginModel m, int gen, string addr)
+    {
+        while (gen == m.QrGen)
+        {
+            var st = await app.Client.QrLoginPoll(20000);
+            if (gen != m.QrGen) return;
+            switch (st)
+            {
+                case QrLoginState.Scanned s:
+                    var name = s.DisplayName.Length > 0 ? s.DisplayName : s.Username;
+                    if (m.QrPhase != QrPhase.Scanned || m.QrScanned != name)
+                    {
+                        m.QrPhase = QrPhase.Scanned;
+                        m.QrScanned = name;
+                        m.Notify();
+                    }
+                    break;
+                case QrLoginState.Done d:
+                    m.QrGen++;
+                    m.QrPhase = QrPhase.Idle;
+                    m.QrModules = null;
+                    app.Settings.LastUsername = d.Username;
+                    app.Settings.LastServer = m.RememberServer ? addr : "";
+                    m.Password = m.NewPassword = m.ConfirmPassword = "";
+                    app.DidLogin();
+                    return;
+                case QrLoginState.Expired:
+                    m.QrPhase = QrPhase.Expired;
+                    m.Notify();
+                    return;
+                case QrLoginState.Rejected:
+                    m.QrPhase = QrPhase.Rejected;
+                    m.Notify();
+                    return;
+                case QrLoginState.Failed f:
+                    m.QrPhase = QrPhase.Failed;
+                    m.Error = f.Message;
+                    m.Notify();
+                    return;
+                // Waiting：接着等；Approved 只有被控端会有
+            }
+        }
     }
 
     private static Btn LoginButton(string title, LoginModel m, Action a)

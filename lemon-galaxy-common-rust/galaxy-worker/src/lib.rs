@@ -278,7 +278,7 @@ fn help(os: &dyn WorkerOs) {
     if zh() {
         println!("用法：lemon-galaxy-worker [命令]\n");
         println!("  （无）              查看状态；还没登录时引导登录");
-        println!("  login               登录一个账号（可登录多个账号）");
+        println!("  login               登录一个账号（可登录多个账号）；--qr 在终端里显示二维码，用手机扫码登录");
         println!("  logout <用户名>     退出某个账号");
         println!("  policy <用户名>     修改该账号在本机的权限：");
         println!("                        --system-user <名>  终端与文件以哪个系统用户运行");
@@ -302,7 +302,7 @@ fn help(os: &dyn WorkerOs) {
     } else {
         println!("Usage: lemon-galaxy-worker [command]\n");
         println!("  (none)              Show status; guide you to sign in if not signed in");
-        println!("  login               Sign in an account (multiple accounts allowed)");
+        println!("  login               Sign in an account (multiple accounts allowed); --qr shows a QR code to scan with your phone");
         println!("  logout <user>       Sign out an account");
         println!("  policy <user>       Change this account's permissions on this machine:");
         println!("                        --system-user <name> --ai <mode> --terminal on|off --files on|off");
@@ -414,9 +414,13 @@ async fn login(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String]) -> i32
         }
         st.accounts.clear();
     }
-    let username = flag(rest, "--user").unwrap_or_else(|| prompt(t!("用户名", "Username"), None));
-    // 无人值守部署可用环境变量传密码（不要放在命令行参数里，会被 ps 看到）
-    let password = std::env::var("LEMON_GALAXY_PASSWORD").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| prompt_secret(t!("密码", "Password")));
+    let password_env = std::env::var("LEMON_GALAXY_PASSWORD").ok().filter(|s| !s.is_empty());
+    // 扫码登录：--qr，或交互运行且没给用户名 / 密码时让用户选
+    let qr = rest.iter().any(|a| a == "--qr")
+        || (flag(rest, "--user").is_none()
+            && password_env.is_none()
+            && atty_stdin()
+            && prompt(t!("登录方式：1 账号密码，2 用手机扫码", "Sign-in method: 1 username and password, 2 scan a QR code with your phone"), Some("1")).trim() == "2");
     let api = match Api::new(server.clone(), if zh() { "zh-CN" } else { "en" }) {
         Ok(a) => a,
         Err(e) => {
@@ -426,10 +430,113 @@ async fn login(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String]) -> i32
     };
     let id = Identity::load_or_create(&store(dir));
     let m = meta(os, DeviceKind::Worker);
-    let mut out = account::login(&api, &id, &m, &username, &password, None).await;
+    let logged = if qr {
+        match qr_login(&api, &id, &m).await {
+            Some(l) => {
+                // 扫码的人不一定是你：交互运行时再确认一次是哪个账号（登录后它能远程控制这台电脑）
+                if atty_stdin() && !rest.iter().any(|a| a == "--yes") {
+                    let ok = prompt(
+                        &format!("{} {}（{}）{}", t!("让账号", "Let account"), l.user.display_name, l.user.username, t!("登录这台电脑？登录后它可以远程控制这台电脑 (yes/no)", "sign in on this computer? It will be able to control this computer remotely (yes/no)")),
+                        Some("yes"),
+                    );
+                    if ok != "yes" {
+                        let _ = api.post::<_, serde_json::Value>("/auth/logout", &serde_json::json!({})).await;
+                        return 1;
+                    }
+                }
+                l
+            }
+            None => return 1,
+        }
+    } else {
+        match password_login(&api, &id, &m, rest, password_env).await {
+            Some(l) => l,
+            None => return 1,
+        }
+    };
+    login_save(os, dir, rest, &server, &api, logged).await
+}
+
+/// 扫码登录：终端里画二维码，等手机确认；过期自动换一张（最多五张）
+async fn qr_login(api: &Api, id: &Identity, m: &account::DeviceMeta) -> Option<account::LoggedIn> {
+    use galaxy_client::qr::{qr_terminal, QrLogin, QrPoll};
+    for _ in 0..5 {
+        let q = match QrLogin::start(api.clone(), id, m).await {
+            Ok(q) => q,
+            Err(e) => {
+                eprintln!("{}: {e}", t!("扫码登录失败", "QR sign-in failed"));
+                return None;
+            }
+        };
+        println!("\n{}", qr_terminal(&q.text(), std::io::stdout().is_terminal()));
+        // 输出不是终端（写进日志、被脚本读）时另给文字内容
+        if !std::io::stdout().is_terminal() {
+            println!("QR: {}", q.text());
+        }
+        println!(
+            "{}{}{}",
+            t!("用已登录的 LemonGalaxy 手机端「扫一扫」扫这个二维码，在手机上确认后自动登录（", "Scan this code with the LemonGalaxy mobile app and confirm on the phone (valid for "),
+            q.expires_in / 60,
+            t!(" 分钟内有效）。", " minutes)."),
+        );
+        let _ = std::io::stdout().flush();
+        let mut known = 0;
+        let mut errors = 0;
+        loop {
+            match q.poll(id, m, known, 20_000).await {
+                Ok((v, st)) => {
+                    errors = 0;
+                    known = v;
+                    match st {
+                        QrPoll::Waiting => {}
+                        QrPoll::Scanned { username, display_name } => {
+                            println!("{}{display_name}（{username}）{}", t!("已扫码：", "Scanned by "), t!("，请在手机上确认", ", confirm on the phone"));
+                            let _ = std::io::stdout().flush();
+                        }
+                        QrPoll::Done { logged, approver } => {
+                            if !approver.is_empty() {
+                                println!("{} {approver} {}", t!("手机", "Confirmed on"), t!("已确认", ""));
+                            }
+                            return Some(*logged);
+                        }
+                        QrPoll::Rejected => {
+                            eprintln!("{}", t!("手机上取消了登录", "Sign-in was declined on the phone"));
+                            return None;
+                        }
+                        QrPoll::Expired => {
+                            println!("{}", t!("二维码已过期，换一张新的", "The QR code expired, here is a new one"));
+                            break;
+                        }
+                        QrPoll::Failed { code, message } => {
+                            eprintln!("{}: {}", t!("扫码登录失败", "QR sign-in failed"), if message.is_empty() { code } else { message });
+                            return None;
+                        }
+                    }
+                }
+                Err(e) => {
+                    errors += 1;
+                    if errors >= 5 {
+                        eprintln!("{}: {e}", t!("扫码登录失败", "QR sign-in failed"));
+                        return None;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                }
+            }
+        }
+    }
+    eprintln!("{}", t!("一直没有扫码，已停止", "No scan for a while, stopped"));
+    None
+}
+
+async fn password_login(api: &Api, id: &Identity, m: &account::DeviceMeta, rest: &[String], password_env: Option<String>) -> Option<account::LoggedIn> {
+    let username = flag(rest, "--user").unwrap_or_else(|| prompt(t!("用户名", "Username"), None));
+    // 无人值守部署可用环境变量传密码（不要放在命令行参数里，会被 ps 看到）
+    let password = password_env.unwrap_or_else(|| prompt_secret(t!("密码", "Password")));
+    let (api, id, m) = (api, id, m);
+    let mut out = account::login(api, id, m, &username, &password, None).await;
     if let Ok(LoginOutcome::NeedTotp) = out {
         let code = prompt(t!("两步验证码", "Two-factor code"), None);
-        out = account::login(&api, &id, &m, &username, &password, Some(&code)).await;
+        out = account::login(api, id, m, &username, &password, Some(&code)).await;
     }
     let logged = match out {
         Ok(LoginOutcome::Done(l)) => l,
@@ -441,26 +548,31 @@ async fn login(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String]) -> i32
             };
             if p1 != p2 {
                 eprintln!("{}", t!("两次输入不一致", "Passwords do not match"));
-                return 1;
+                return None;
             }
-            match account::complete_first_login(&api, &id, &m, fl, &p1).await {
+            match account::complete_first_login(api, id, m, fl, &p1).await {
                 Ok(l) => l,
                 Err(e) => {
                     eprintln!("{e}");
-                    return 1;
+                    return None;
                 }
             }
         }
         Ok(LoginOutcome::NeedTotp) => {
             eprintln!("{}", t!("两步验证码不正确", "Invalid two-factor code"));
-            return 1;
+            return None;
         }
         Err(e) => {
             eprintln!("{}: {e}", t!("登录失败", "Sign-in failed"));
-            return 1;
+            return None;
         }
     };
+    Some(logged)
+}
 
+/// 登录后的共同部分：选系统用户、存进 host.json
+async fn login_save(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String], server: &ServerAddr, api: &Api, logged: account::LoggedIn) -> i32 {
+    let path = dir.join("host.json");
     // 选择系统用户
     let default_user = os.default_system_user();
     let sys = match flag(rest, "--system-user") {
@@ -480,6 +592,11 @@ async fn login(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String]) -> i32
         }
     }
     let mut st = HostState::load(&path);
+    // 换了服务器：原来那台服务器的账号都作废（前面已经问过）
+    if st.server != server.to_string_full() {
+        st.accounts.clear();
+        st.server_sign_pubkey.clear();
+    }
     st.server = server.to_string_full();
     st.accounts.retain(|a| a.user_id != logged.user.id);
     st.accounts.push(galaxy_host::HostAccount {

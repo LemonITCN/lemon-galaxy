@@ -65,6 +65,7 @@
     <Compile Include="$(ControlSrc)UI\Kit\Flex.cs" Link="Shared\Kit\Flex.cs" />
     <Compile Include="$(ControlSrc)UI\Kit\Reactive.cs" Link="Shared\Kit\Reactive.cs" />
     <Compile Include="$(ControlSrc)UI\Kit\Clip.cs" Link="Shared\Kit\Clip.cs" />
+    <Compile Include="$(ControlSrc)UI\Kit\QrLoginBox.cs" Link="Shared\Kit\QrLoginBox.cs" />
     <Compile Include="$(ControlSrc)App\Log.cs" Link="Shared\App\Log.cs" />
     <Compile Include="$(ControlSrc)App\Localization.cs" Link="Shared\App\Localization.cs" />
   </ItemGroup>

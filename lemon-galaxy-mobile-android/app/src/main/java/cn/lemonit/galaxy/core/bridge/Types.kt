@@ -52,6 +52,23 @@ data class TotpSetup(
     val otpauthUri: String,
 )
 
+/**
+ * 扫码登录：手机扫到的登录请求（GalaxyClient.qr_scan 的结果，是哪台设备要登录）。
+ * [deviceKind] 为 control / worker / mobile，[platform] 为 windows / macos / linux / android / ios（内核给的小写字符串）。
+ */
+data class QrScanInfo(
+    val deviceName: String,
+    val deviceKind: String,
+    val platform: String,
+    val osVersion: String,
+    val appVersion: String,
+    /** 服务器看到的对方公网 IP */
+    val ip: String,
+    val expiresAtMs: Long,
+    /** 确认后这个账号能远程控制那台设备（被控端、带本机被控的主控端） */
+    val grantsControl: Boolean,
+)
+
 data class ServerInfo(
     val address: String,
     val name: String,
@@ -526,7 +543,8 @@ sealed class AgentMessage {
 
 /**
  * ffi.md 的 GalaxyError。message 已按 CoreConfig.locale 本地化，界面直接显示。
- * Auth.code：invalid_credentials | need_totp | locked | disabled | must_change_password
+ * Auth.code：invalid_credentials | need_totp | locked | disabled | must_change_password；
+ * 扫码登录另有 qr_invalid（不是登录二维码）| qr_other_server（别的服务器的码）| qr_expired（已过期）。
  */
 sealed class GalaxyException : Exception() {
     class Network(override val message: String) : GalaxyException()

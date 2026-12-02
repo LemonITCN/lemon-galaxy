@@ -17,6 +17,9 @@ internal sealed class RealClient : ICoreClient
     public bool Restore() => c.Restore();
     public Task<LoginResult> Login(string server, string username, string password, string? totp) => c.Login(server, username, password, totp);
     public Task CompleteFirstLogin(string newPassword) => c.CompleteFirstLogin(newPassword);
+    public Task<QrCodeImage> QrLoginStart(string server) => c.QrLoginStart(server);
+    public Task<QrLoginState> QrLoginPoll(uint waitMs) => c.QrLoginPoll(waitMs);
+    public void QrLoginCancel() => c.QrLoginCancel();
     public Task ChangePassword(string oldPassword, string newPassword, string? totp) => c.ChangePassword(oldPassword, newPassword, totp);
     public Task Logout() => c.Logout();
     public Task<TotpSetup> TotpSetup() => c.TotpSetup();

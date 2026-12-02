@@ -22,8 +22,8 @@ enum NavSection: String, CaseIterable, Identifiable {
 }
 
 enum HostsListTab: String, CaseIterable { case hosts, credentials, knownHosts }
-enum SettingsPage: String, CaseIterable { case account, appearance, terminal, connection, ai, about }
-enum LocalHostPage: String, CaseIterable { case overview, accounts, assist, events, permissions }
+enum SettingsPage: String, CaseIterable { case account, permissions, appearance, terminal, connection, ai, about }
+enum LocalHostPage: String, CaseIterable { case overview, accounts, assist, events }
 
 /// 界面内的模态卡片（画在主窗口里，不用系统 sheet，这样 selftest 也能离屏渲染出来）
 enum ModalKind: Identifiable {
@@ -187,6 +187,9 @@ final class AppModel: ObservableObject {
         listenerAdapter = adapter
         adapter.model = self
         host.app = self
+        if !selfTest {
+            SystemPermissions.onMissing = { [weak self] k in MainActor.assumeIsolated { self?.permissionMissing(k) } }
+        }
         ai.app = self
         mcp.app = self
         update.app = self
@@ -470,6 +473,24 @@ final class AppModel: ObservableObject {
     func selectHome(_ s: NavSection? = nil) {
         if let s { section = s }
         activeTabId = nil
+    }
+
+    /// 打开「设置 → 系统权限」
+    func showPermissions() {
+        settingsPage = .permissions
+        selectHome(.settings)
+    }
+
+    /// 远程要用却缺系统授权（MacHostPlatform 上报，60 秒内同一项只来一次）：主窗口切到「系统权限」并发通知，
+    /// 屏幕录制顺带弹一次系统询问（只有第一次会弹）
+    func permissionMissing(_ k: SystemPermissions.Kind) {
+        guard !selfTest else { return }
+        host.refreshPermissions()
+        showPermissions()
+        (NSApp.delegate as? AppDelegate)?.showMainWindow()
+        let body = k == .screen ? L("perm.missing.screen") : L("perm.missing.accessibility")
+        MCPNotifier.post(id: "perm-" + k.rawValue, title: L("perm.missing.title"), body: body, section: "permissions")
+        if k == .screen, !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
     }
 
     // MARK: 打开连接

@@ -35,6 +35,8 @@ final class WorkerModel: ObservableObject {
     @Published var pendingRequest: AssistRequest?
     @Published var screenGranted = false
     @Published var accessibilityGranted = false
+    /// 可选：完全磁盘访问（远程管理文件时不弹系统询问）
+    @Published var fullDiskGranted = false
     @Published var customCode = ""
     @Published var eventFilter = "all"
     @Published var serviceStarting = true
@@ -96,6 +98,18 @@ final class WorkerModel: ObservableObject {
         }
         assistServer = settings.lastServer
         refreshPermissions()
+        // 有人连进来却缺系统授权（平台层上报，60 秒内同一项只来一次）：打开窗口切到「系统权限」，屏幕录制顺带弹一次系统询问
+        if !selfTest {
+            SystemPermissions.onMissing = { [weak self] k in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.refreshPermissions()
+                    self.page = .permissions
+                    (NSApp.delegate as? AppDelegate)?.showSettings()
+                    if k == .screen, !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
+                }
+            }
+        }
         loginItem = selfTest ? .notRegistered : LoginItem.state
         unattended.refresh()
     }
@@ -197,6 +211,7 @@ final class WorkerModel: ObservableObject {
     func refreshPermissions() {
         screenGranted = SystemPermissions.screenRecordingGranted
         accessibilityGranted = SystemPermissions.accessibilityGranted
+        fullDiskGranted = SystemPermissions.fullDiskAccessGranted
     }
 
     /// 设置窗口打开期间定时刷新（授权状态、公网 IP、事件）
@@ -410,6 +425,91 @@ final class WorkerModel: ObservableObject {
         }
     }
 
+    // MARK: 扫码登录
+
+    /// 要一张二维码，等手机：已扫码 → 手机确认（Approved）后停下，等本机点「登录」（finishQr）
+    func startQr(_ f: LoginForm) {
+        f.error = nil
+        let server = f.server.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard LoginForm.looksLikeServer(server) else { f.error = L("login.server.invalid"); return }
+        let switching = f.originalServer.map { !LoginForm.sameServer($0, server) } ?? false
+        if switching && !f.switchConfirmed {
+            f.switchPending = true
+            return
+        }
+        stopQr(f)
+        f.qrLoading = true
+        f.qrServer = server
+        let worker = self.worker
+        f.qrTask = Task { @MainActor in
+            do {
+                if switching && hasAccounts {
+                    // 所有账号必须在同一台服务器上：先退出旧服务器上的账号
+                    for a in accounts { try await worker.logout(userId: a.userId) }
+                    f.originalServer = nil
+                    refresh()
+                }
+                let img = try await worker.qrLoginStart(server: server)
+                if Task.isCancelled { return }
+                f.qr = img
+                f.qrState = .waiting
+                f.qrLoading = false
+                while !Task.isCancelled {
+                    let st = try await worker.qrLoginPoll(waitMs: 20_000)
+                    if Task.isCancelled { return }
+                    f.qrState = st
+                    switch st {
+                    case .waiting, .scanned: continue
+                    default: return
+                    }
+                }
+            } catch {
+                if Task.isCancelled { return }
+                f.qrLoading = false
+                f.error = describeError(error)
+            }
+        }
+    }
+
+    /// 本机确认扫码登录
+    func finishQr(_ f: LoginForm) {
+        guard !f.busy else { return }
+        f.busy = true
+        f.error = nil
+        let server = f.server.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            defer { f.busy = false }
+            do {
+                let r = try await worker.qrLoginFinish(systemUser: nil)
+                if case .success(_, let name) = r {
+                    settings.lastServer = server
+                    settings.lastUsername = name
+                    f.qrTask = nil
+                    f.qr = nil
+                    f.qrState = nil
+                    loginForm = nil
+                    attachIfNeeded()
+                    refresh()
+                    show(notice: L("accounts.signedIn", name))
+                }
+            } catch {
+                f.error = describeError(error)
+                f.qr = nil
+                f.qrState = nil
+            }
+        }
+    }
+
+    /// 关掉二维码 / 本机不同意：作废票据，手机已确认的会话也退掉
+    func stopQr(_ f: LoginForm) {
+        f.qrTask?.cancel()
+        f.qrTask = nil
+        if f.qr != nil || f.qrLoading || f.qrState != nil { worker.qrLoginCancel() }
+        f.qr = nil
+        f.qrState = nil
+        f.qrLoading = false
+    }
+
     func logout(_ a: HostAccount) {
         confirmLogout = nil
         loggingOut.insert(a.userId)
@@ -506,8 +606,17 @@ final class WorkerModel: ObservableObject {
 @MainActor
 final class LoginForm: ObservableObject, Identifiable {
     enum Step { case credentials, totp, changePassword }
+    enum Mode { case password, qr }
     nonisolated let id = UUID()
     @Published var step: Step = .credentials
+    @Published var mode: Mode = .password
+    /// 扫码登录：当前二维码与状态
+    @Published var qr: QrCodeImage?
+    @Published var qrState: QrLoginState?
+    @Published var qrLoading = false
+    /// 当前二维码是用哪个服务器地址要的（地址改了才作废）
+    var qrServer = ""
+    var qrTask: Task<Void, Never>?
     @Published var server = ""
     @Published var serverLocked = false
     /// 没有账号、但临时协助等已经在用这台服务器（可以换，换了会结束协助）

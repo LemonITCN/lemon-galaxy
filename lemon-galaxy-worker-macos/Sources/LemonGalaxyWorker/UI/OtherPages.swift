@@ -165,6 +165,9 @@ struct PermissionsPage: View {
                     granted: model.screenGranted) { SystemPermissions.requestScreenRecording() }
             permRow(icon: "accessibility", title: loc("perm.accessibility"), purpose: loc("perm.accessibility.purpose"),
                     granted: model.accessibilityGranted) { SystemPermissions.requestAccessibility() }
+            SectionLabel(text: loc("perm.section.optional"))
+            permRow(icon: "internaldrive", title: loc("perm.fullDisk"), purpose: loc("perm.fullDisk.purpose"),
+                    granted: model.fullDiskGranted, optional: true) { SystemPermissions.requestFullDiskAccess() }
             if !model.needsPermissions {
                 Label(loc("perm.allSet"), systemImage: "checkmark.seal.fill").font(.system(size: 13)).foregroundStyle(p.success)
             }
@@ -173,21 +176,24 @@ struct PermissionsPage: View {
         .onDisappear { model.watchPermissions(false) }
     }
 
-    private func permRow(icon: String, title: String, purpose: String, granted: Bool, action: @escaping () -> Void) -> some View {
-        Card {
+    private func permRow(icon: String, title: String, purpose: String, granted: Bool, optional: Bool = false, action: @escaping () -> Void) -> some View {
+        let color = granted ? p.success : optional ? p.secondaryText : p.warning
+        return Card {
             HStack(spacing: 14) {
-                Image(systemName: icon).font(.system(size: 22, weight: .light)).foregroundStyle(granted ? p.success : p.warning).frame(width: 34)
+                Image(systemName: icon).font(.system(size: 22, weight: .light)).foregroundStyle(color).frame(width: 34)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
                         Text(title).font(.system(size: 13.5, weight: .semibold))
                         InfoButton(text: purpose)
                     }
                     Text(granted ? loc("perm.granted") : loc("perm.notGranted"))
-                        .font(.system(size: 12)).foregroundStyle(granted ? p.success : p.warning)
+                        .font(.system(size: 12)).foregroundStyle(color)
                 }
                 Spacer()
                 if granted {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(p.success)
+                } else if optional {
+                    Button(loc("perm.open"), action: action).buttonStyle(SecondaryButtonStyle())
                 } else {
                     Button(loc("perm.open"), action: action).buttonStyle(PrimaryButtonStyle())
                 }

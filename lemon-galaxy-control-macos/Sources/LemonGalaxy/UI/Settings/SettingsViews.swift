@@ -6,6 +6,7 @@ extension SettingsPage {
     var icon: String {
         switch self {
         case .account: return "person.crop.circle"
+        case .permissions: return "lock.shield"
         case .appearance: return "paintpalette"
         case .terminal: return "terminal"
         case .connection: return "network"
@@ -17,6 +18,7 @@ extension SettingsPage {
 
 struct SettingsNav: View {
     @EnvironmentObject var app: AppModel
+    @EnvironmentObject var host: LocalHostModel
     @Environment(\.palette) var p
     @Environment(\.loc) var loc
     var body: some View {
@@ -32,6 +34,9 @@ struct SettingsNav: View {
                             Text(loc("settings.page." + page.rawValue)).font(.system(size: 13, weight: sel ? .semibold : .regular))
                             Spacer()
                             if page == .about, app.update.available != nil { UpdateDot() }
+                            if page == .permissions, host.needsPermissions, host.status.remoteEnabled {
+                                Image(systemName: "exclamationmark.circle.fill").font(.system(size: 12)).foregroundStyle(p.warning)
+                            }
                         }
                         .padding(.horizontal, 10).frame(height: 32)
                         .background(RoundedRectangle(cornerRadius: 7).fill(sel ? p.selection : .clear))
@@ -52,6 +57,7 @@ struct SettingsPageView: View {
         PageScroll(maxWidth: 780) {
             switch app.settingsPage {
             case .account: AccountSettings()
+            case .permissions: SystemPermissionsView()
             case .appearance: AppearanceSettings()
             case .terminal: TerminalSettings()
             case .connection: ConnectionSettings()

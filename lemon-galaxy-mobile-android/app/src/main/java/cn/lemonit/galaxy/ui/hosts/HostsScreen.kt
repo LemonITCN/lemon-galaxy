@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -103,6 +104,9 @@ interface HostsActions {
     fun onAdd(kind: AddKind)
     fun onCredential(entry: VaultEntry)
     fun onSnippet(entry: VaultEntry)
+
+    /** 扫一扫（扫码确认别的设备登录） */
+    fun onScan() = Unit
 }
 
 enum class FolderAction { RENAME, NEW_SUBFOLDER, MOVE, DELETE }
@@ -126,6 +130,9 @@ fun HostsScreen(
                 title = stringResource(R.string.hosts_title),
                 actions = {
                     InfoButton(stringResource(R.string.status_info))
+                    IconButton(onClick = actions::onScan) {
+                        Icon(Icons.Rounded.QrCodeScanner, stringResource(R.string.qr_scan_title))
+                    }
                     IconButton(onClick = actions::onRefresh, enabled = !refreshing) {
                         Icon(Icons.Rounded.Refresh, stringResource(R.string.refresh))
                     }

@@ -40,7 +40,16 @@ struct ServerAddress: Equatable {
 @MainActor
 final class LoginModel: ObservableObject {
     enum Step { case credentials, totp, changePassword }
+    enum Mode { case password, qr }
     @Published var step: Step = .credentials
+    @Published var mode: Mode = .password
+    /// 扫码登录：当前二维码与状态
+    @Published var qr: QrCodeImage?
+    @Published var qrState: QrLoginState?
+    @Published var qrLoading = false
+    /// 当前二维码是用哪个服务器地址要的（地址改了才作废）
+    var qrServer = ""
+    var qrTask: Task<Void, Never>?
     @Published var server = ""
     @Published var username = ""
     @Published var password = ""
@@ -95,6 +104,7 @@ struct LoginView: View {
             }
             preset?(model)
         }
+        .onDisappear { stopQr() }
     }
 
     private var background: some View {
@@ -143,32 +153,179 @@ struct LoginView: View {
     private var credentials: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(loc("login.title")).font(.system(size: 16, weight: .semibold))
+            Picker("", selection: Binding(get: { model.mode }, set: { switchMode($0) })) {
+                Text(loc("login.mode.password")).tag(LoginModel.Mode.password)
+                Text(loc("login.mode.qr")).tag(LoginModel.Mode.qr)
+            }
+            .pickerStyle(.segmented).labelsHidden()
             field(loc("login.server"), info: loc("login.server.info")) {
                 TextField("galaxy.example.com:7443#sha256-…", text: $model.server)
                     .fieldStyle(invalid: !model.server.isEmpty && !serverValid)
                     .font(.system(size: 12.5, design: .monospaced))
+                    .onChange(of: model.server) { v in
+                        if model.mode == .qr && (model.qr != nil || model.qrLoading) && v.trimmingCharacters(in: .whitespaces) != model.qrServer { stopQr() }
+                    }
             }
             if !model.server.isEmpty && !serverValid {
                 Text(loc("login.server.invalid")).font(.system(size: 11.5)).foregroundStyle(p.danger)
             }
-            field(loc("login.username"), info: nil) {
-                TextField("", text: $model.username).fieldStyle()
-            }
-            field(loc("login.password"), info: nil) {
-                SecureField("", text: $model.password).fieldStyle().onSubmit(login)
-            }
-            Toggle(loc("login.remember"), isOn: $model.rememberServer).toggleStyle(.checkbox).font(.system(size: 12))
-            Button(action: login) {
-                HStack {
-                    if model.busy { ProgressView().controlSize(.small).tint(p.accentText) }
-                    Text(loc("login.signIn"))
+            if model.mode == .qr {
+                qrPanel
+            } else {
+                field(loc("login.username"), info: nil) {
+                    TextField("", text: $model.username).fieldStyle()
                 }
-                .frame(maxWidth: .infinity)
+                field(loc("login.password"), info: nil) {
+                    SecureField("", text: $model.password).fieldStyle().onSubmit(login)
+                }
+                Toggle(loc("login.remember"), isOn: $model.rememberServer).toggleStyle(.checkbox).font(.system(size: 12))
+                Button(action: login) {
+                    HStack {
+                        if model.busy { ProgressView().controlSize(.small).tint(p.accentText) }
+                        Text(loc("login.signIn"))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.busy || !serverValid || model.username.isEmpty || model.password.isEmpty)
             }
-            .buttonStyle(PrimaryButtonStyle())
-            .keyboardShortcut(.defaultAction)
-            .disabled(model.busy || !serverValid || model.username.isEmpty || model.password.isEmpty)
         }
+    }
+
+    // MARK: 扫码登录
+
+    private var qrPanel: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10).fill(Color.white).frame(width: 216, height: 216)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 0.5))
+                if let qr = model.qr {
+                    QRCodeView(size: Int(qr.size), modules: qr.modules, side: 200)
+                        .opacity(qrCovered ? 0.12 : 1)
+                } else if model.qrLoading {
+                    ProgressView().controlSize(.regular)
+                } else {
+                    Image(systemName: "qrcode").font(.system(size: 72, weight: .ultraLight)).foregroundStyle(Color.black.opacity(0.18))
+                }
+                qrOverlay
+            }
+            .frame(maxWidth: .infinity)
+            HStack(spacing: 5) {
+                Text(qrStatusText).font(.system(size: 12)).foregroundStyle(p.secondaryText).multilineTextAlignment(.center)
+                InfoButton(text: loc("login.qr.info"))
+            }
+            .frame(maxWidth: .infinity)
+            if model.qr == nil && !model.qrLoading {
+                Button(action: startQr) { Text(loc("login.qr.get")).frame(maxWidth: .infinity) }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!serverValid)
+            }
+        }
+    }
+
+    /// 已扫码 / 过期 / 手机上取消 / 失败时盖在二维码上
+    private var qrCovered: Bool {
+        switch model.qrState {
+        case .scanned, .expired, .rejected, .failed, .done: return true
+        default: return false
+        }
+    }
+
+    @ViewBuilder
+    private var qrOverlay: some View {
+        switch model.qrState {
+        case .scanned, .done:
+            VStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 40)).foregroundStyle(Color(hex: "#2E9D5B"))
+                Text(loc("login.qr.scanned")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.black.opacity(0.8))
+            }
+        case .expired:
+            qrCoverAction(icon: "clock.arrow.circlepath", title: loc("login.qr.expired"), button: loc("login.qr.refresh"))
+        case .rejected:
+            qrCoverAction(icon: "xmark.circle", title: loc("login.qr.rejected"), button: loc("login.qr.again"))
+        case .failed:
+            qrCoverAction(icon: "exclamationmark.triangle", title: "", button: loc("login.qr.again"))
+        default:
+            EmptyView()
+        }
+    }
+
+    private func qrCoverAction(icon: String, title: String, button: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 30, weight: .light)).foregroundStyle(Color.black.opacity(0.7))
+            if !title.isEmpty { Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.black.opacity(0.8)) }
+            Button(button, action: startQr).buttonStyle(PrimaryButtonStyle())
+        }
+    }
+
+    private var qrStatusText: String {
+        switch model.qrState {
+        case .scanned(_, let name), .done(_, let name, _): return loc("login.qr.scannedBy", name)
+        case .failed(let m): return m
+        default: return serverValid ? loc("login.qr.hint") : loc("login.qr.needServer")
+        }
+    }
+
+    private func switchMode(_ m: LoginModel.Mode) {
+        guard m != model.mode else { return }
+        model.mode = m
+        model.error = nil
+        if m == .qr {
+            if serverValid { startQr() }
+        } else {
+            stopQr()
+        }
+    }
+
+    /// 要一张二维码，然后一直等手机：已扫码 → 确认后登录完成；过期 / 取消 / 失败停下等用户点
+    private func startQr() {
+        guard serverValid else { return }
+        stopQr()
+        model.error = nil
+        model.qrLoading = true
+        let server = model.server.trimmingCharacters(in: .whitespaces)
+        model.qrServer = server
+        let client = app.client
+        model.qrTask = Task { @MainActor in
+            do {
+                let img = try await client.qrLoginStart(server: server)
+                if Task.isCancelled { return }
+                model.qr = img
+                model.qrState = .waiting
+                model.qrLoading = false
+                while !Task.isCancelled {
+                    let st = try await client.qrLoginPoll(waitMs: 20_000)
+                    if Task.isCancelled { return }
+                    model.qrState = st
+                    switch st {
+                    case .done(let username, _, _):
+                        model.username = username
+                        remember()
+                        app.didLogin()
+                        return
+                    case .expired, .rejected, .failed:
+                        return
+                    default:
+                        continue
+                    }
+                }
+            } catch {
+                if Task.isCancelled { return }
+                model.qrLoading = false
+                model.error = AppModel.describe(error)
+            }
+        }
+    }
+
+    private func stopQr() {
+        model.qrTask?.cancel()
+        model.qrTask = nil
+        if model.qr != nil || model.qrLoading { app.client.qrLoginCancel() }
+        model.qr = nil
+        model.qrState = nil
+        model.qrLoading = false
     }
 
     // MARK: 第二步：两步验证

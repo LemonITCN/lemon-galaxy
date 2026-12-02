@@ -6,6 +6,7 @@
 pub mod compat;
 pub mod dialog;
 pub mod layout;
+pub mod qr;
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -601,6 +602,17 @@ pub fn button_id(parent: HWND, text: &str, id: i32, default: bool) -> Ctl {
     create("BUTTON", text, s | WS_TABSTOP.0, 0, parent, Some(id))
 }
 
+/// 两段切换里的一段（按下去样式的单选按钮）。`first`：一组里的第一个（WS_GROUP），紧跟的下一个控件要带 WS_GROUP 结束这一组
+pub fn segment(parent: HWND, text: &str, first: bool) -> Ctl {
+    let mut s = BS_AUTORADIOBUTTON as u32 | BS_PUSHLIKE_ | WS_TABSTOP.0;
+    if first {
+        s |= WS_GROUP.0;
+    }
+    create("BUTTON", text, s, 0, parent, None)
+}
+
+pub const BS_PUSHLIKE_: u32 = 0x1000;
+
 pub fn checkbox(parent: HWND, text: &str) -> Ctl {
     create("BUTTON", text, BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0, 0, parent, None)
 }
@@ -929,7 +941,9 @@ pub fn pref(c: Ctl) -> (i32, i32) {
         "button" => {
             let kind = c.style() & 0xF;
             let (tw, th) = measure(f, &c.text(), 10_000, false);
-            if kind == BS_AUTOCHECKBOX as u32 || kind == BS_CHECKBOX as u32 || kind == BS_AUTORADIOBUTTON as u32 {
+            if c.style() & BS_PUSHLIKE_ != 0 {
+                (fixed.unwrap_or((tw + px(26)).max(px(80))), button_h())
+            } else if kind == BS_AUTOCHECKBOX as u32 || kind == BS_CHECKBOX as u32 || kind == BS_AUTORADIOBUTTON as u32 {
                 (fixed.unwrap_or(tw + px(22)), th.max(px(13)) + px(4))
             } else {
                 let shield = if SHIELDS.with(|s| s.borrow().contains(&key(c.0))) && !compat::legacy() { px(20) } else { 0 };

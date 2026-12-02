@@ -18,7 +18,13 @@ sealed class Route {
     data class EditEntry(val kind: EntryKind, val id: String?, val folderId: String?) : Route()
     data object Licenses : Route()
 
-    val fullscreen: Boolean get() = this is Remote
+    /** 扫一扫（相机全屏） */
+    data object QrScan : Route()
+
+    /** 扫码登录确认页（内容在 AppContainer.qr） */
+    data object QrConfirm : Route()
+
+    val fullscreen: Boolean get() = this is Remote || this is QrScan
 }
 
 enum class EntryKind { SSH, RDP, CREDENTIAL, SNIPPET, DEVICE }

@@ -33,6 +33,7 @@ pub mod api;
 pub mod connector;
 pub mod error;
 pub mod identity;
+pub mod qr;
 pub mod session;
 pub mod signal;
 pub mod ssh;

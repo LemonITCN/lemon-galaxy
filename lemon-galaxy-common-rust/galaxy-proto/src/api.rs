@@ -102,6 +102,84 @@ pub struct LoginFinishResp {
     pub account: AccountMaterial,
 }
 
+// ---------------- 扫码登录（docs/api.md 2.3） ----------------
+
+/// 要登录的设备发起扫码登录：带上本机登记信息，换回写进二维码的票据和只有自己知道的轮询口令。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QrStartReq {
+    pub device: DeviceRegistration,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QrStartResp {
+    pub ticket: String,
+    pub poll_secret: String,
+    /// 有效秒数
+    pub expires_in: u32,
+}
+
+/// 等结果：`known` 是上次拿到的 `version`，状态没变时服务器最多挂起 `wait_ms`（上限 25 秒）再回。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QrPollReq {
+    pub ticket: String,
+    pub poll_secret: String,
+    #[serde(default)]
+    pub known: u32,
+    #[serde(default)]
+    pub wait_ms: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QrPollResp {
+    pub version: u32,
+    pub state: QrState,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QrState {
+    Waiting,
+    /// 手机已扫到，等手机上确认
+    Scanned { username: String, display_name: String },
+    /// 手机已确认：会话已建好，账号密钥用二维码里的一次性密钥加密后放在 `sealed`
+    Approved { result: Box<QrApproved> },
+    Rejected,
+    Expired,
+    Failed { code: String, message: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QrApproved {
+    pub session_token: String,
+    pub user: UserSelf,
+    /// 只有 epoch 与 pubkey
+    pub account: AccountMaterial,
+    #[serde(with = "crate::b64")]
+    pub nonce: Vec<u8>,
+    #[serde(with = "crate::b64")]
+    pub sealed: Vec<u8>,
+    /// 确认的那台手机的名字
+    #[serde(default)]
+    pub approver: String,
+}
+
+/// 手机扫到二维码后查看是哪台设备要登录。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QrInfoResp {
+    pub device: DeviceRegistration,
+    pub ip: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QrApproveReq {
+    #[serde(with = "crate::b64")]
+    pub nonce: Vec<u8>,
+    #[serde(with = "crate::b64")]
+    pub sealed: Vec<u8>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PasswordStartReq {
     #[serde(with = "crate::b64")]

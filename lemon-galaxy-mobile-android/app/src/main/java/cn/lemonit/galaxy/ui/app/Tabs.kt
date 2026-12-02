@@ -1,5 +1,13 @@
 package cn.lemonit.galaxy.ui.app
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import cn.lemonit.galaxy.app.AppPermission
+import cn.lemonit.galaxy.app.AppPermissions
+import cn.lemonit.galaxy.app.PermissionState
+import cn.lemonit.galaxy.app.PermissionStatus
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -190,6 +198,7 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
 
             override fun onCredential(entry: VaultEntry) = nav.push(Route.EditEntry(EntryKind.CREDENTIAL, entry.id, null))
             override fun onSnippet(entry: VaultEntry) = nav.push(Route.EditEntry(EntryKind.SNIPPET, entry.id, null))
+            override fun onScan() = nav.push(Route.QrScan)
         },
     )
 
@@ -353,6 +362,19 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
     val pwDone = stringResource(R.string.cp_done)
     val tfOn = stringResource(R.string.totp_enabled_toast)
     val tfOff = stringResource(R.string.totp_disabled_toast)
+    // 系统权限：回到前台、申请完、申请记录变了都重新读
+    val activity = context.findActivity()
+    var permissions by remember { mutableStateOf(AppPermissions.states(context, activity, prefs.cameraAsked)) }
+    val refreshPermissions = { permissions = AppPermissions.states(context, activity, container.settings.prefs.value.cameraAsked) }
+    LifecycleResumeEffect(Unit) {
+        refreshPermissions()
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(prefs.cameraAsked) { refreshPermissions() }
+    val cameraRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        container.settings.update { p -> p.copy(cameraAsked = true) }
+        refreshPermissions()
+    }
     SettingsScreen(
         prefs = prefs,
         language = language,
@@ -394,8 +416,22 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
                     else -> container.updates.check()
                 }
             }
+
+            override fun onScanLogin() = nav.push(Route.QrScan)
+
+            override fun onPermission(permission: PermissionState) {
+                when (permission.permission) {
+                    AppPermission.CAMERA -> when (permission.status) {
+                        PermissionStatus.REQUEST -> cameraRequest.launch(Manifest.permission.CAMERA)
+                        PermissionStatus.SETTINGS -> AppPermissions.openAppSettings(context)
+                        PermissionStatus.GRANTED -> Unit
+                    }
+                    AppPermission.INSTALL_PACKAGES -> if (permission.status != PermissionStatus.GRANTED) AppPermissions.openInstallSettings(context)
+                }
+            }
         },
         update = updateState,
+        permissions = permissions,
     )
     if (updateDialog) {
         UpdateDialog(

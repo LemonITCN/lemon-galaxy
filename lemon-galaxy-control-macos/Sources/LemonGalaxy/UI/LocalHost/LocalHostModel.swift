@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UserNotifications
 
 /// 本机被控：HostService 的界面状态。注册平台能力（MacHostPlatform），接收被控提示、协助请求。
 @MainActor
@@ -13,6 +14,13 @@ final class LocalHostModel: ObservableObject {
     @Published var pendingRequest: AssistRequest?
     @Published var screenGranted = false
     @Published var accessibilityGranted = false
+    /// 可选授权：通知（MCP 待批准、缺授权提醒）与完全磁盘访问（远程管理文件时不弹系统询问）
+    @Published var notifications: NotificationAuth = .notDetermined
+    @Published var fullDiskGranted = false
+    /// 点过「授权」去开屏幕录制：还没生效时提示重开应用
+    @Published var screenRequested = false
+
+    enum NotificationAuth { case notDetermined, granted, denied, unavailable }
     @Published var customCode = ""
     @Published var eventFilter = "all"
     /// 远程看过桌面的会话都结束 10 秒后自动锁屏（被控服务里的本机设置）
@@ -31,7 +39,15 @@ final class LocalHostModel: ObservableObject {
         let at = Date()
     }
 
-    init(selfTest: Bool) { self.selfTest = selfTest }
+    private var activeObserver: NSObjectProtocol?
+
+    init(selfTest: Bool) {
+        self.selfTest = selfTest
+        // 从系统设置切回来时刷新授权状态
+        activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshPermissions() }
+        }
+    }
 
     func attach(_ s: HostService) {
         service = s
@@ -64,6 +80,36 @@ final class LocalHostModel: ObservableObject {
     func refreshPermissions() {
         screenGranted = SystemPermissions.screenRecordingGranted
         accessibilityGranted = SystemPermissions.accessibilityGranted
+        fullDiskGranted = SystemPermissions.fullDiskAccessGranted
+        if selfTest || SystemPermissions.fake != nil {
+            notifications = .granted
+            return
+        }
+        guard MCPNotifier.available else {
+            notifications = .unavailable
+            return
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { st in
+            let v: NotificationAuth
+            switch st.authorizationStatus {
+            case .notDetermined: v = .notDetermined
+            case .denied: v = .denied
+            default: v = .granted
+            }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.notifications = v } }
+        }
+    }
+
+    /// 没问过时弹系统询问；问过（拒绝了）就打开系统设置里本应用的通知页
+    func requestNotifications() {
+        guard MCPNotifier.available else { return }
+        if notifications == .notDetermined {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.refreshPermissions() } }
+            }
+        } else {
+            SystemPermissions.openNotificationSettings()
+        }
     }
 
     /// 权限页打开时每 2 秒刷新授权状态（用户在系统设置里勾选后自动变绿）
@@ -90,8 +136,7 @@ final class LocalHostModel: ObservableObject {
 
     func setRemoteEnabled(_ on: Bool) {
         if on, needsPermissions, let app {
-            app.localPage = .permissions
-            app.selectHome(.local)
+            app.showPermissions()
         }
         service?.setRemoteEnabled(enabled: on)
         refresh()

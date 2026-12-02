@@ -93,7 +93,10 @@ final class MacHostPlatform: HostPlatform, @unchecked Sendable {
     }
 
     func startCapture(displayId: UInt32, options: CaptureOptions, sink: EncodedFrameSink) -> CaptureStarted? {
-        guard SystemPermissions.screenRecordingGranted else { return nil }
+        guard SystemPermissions.screenRecordingGranted else {
+            SystemPermissions.reportMissing(.screen)
+            return nil
+        }
         stopCapture(displayId: displayId)
         let cap = ScreenCapture(displayId: displayId, options: options, sink: sink)
         lock.locked { captures[displayId] = cap; lastDisplay = displayId }
@@ -162,6 +165,7 @@ final class MacHostPlatform: HostPlatform, @unchecked Sendable {
     // MARK: 输入
 
     func inject(displayId: UInt32, event: InputEvent) {
+        SystemPermissions.checkAccessibilityForInput()
         // 0 或已经不存在的屏幕：落在最近一次画面所在的屏幕
         let online = displayId != 0 && CGDisplayIsOnline(displayId) != 0
         let display = online ? displayId : lock.locked { lastDisplay }
@@ -282,7 +286,10 @@ final class MacHostPlatform: HostPlatform, @unchecked Sendable {
     // MARK: 系统声音
 
     func startAudio(sink: AudioPcmSink) -> Bool {
-        guard SystemPermissions.screenRecordingGranted else { return false }
+        guard SystemPermissions.screenRecordingGranted else {
+            SystemPermissions.reportMissing(.screen)
+            return false
+        }
         stopAudio()
         let cap = AudioCapture(sink: sink)
         lock.locked { audio = cap }
@@ -1177,6 +1184,8 @@ enum SystemPermissions {
     /// selftest 用的假状态（不调用任何系统授权接口）
     static var fake: (screen: Bool, accessibility: Bool)?
 
+    enum Kind: String { case screen, accessibility }
+
     static var screenRecordingGranted: Bool {
         if let f = fake { return f.screen }
         return CGPreflightScreenCaptureAccess()
@@ -1187,8 +1196,18 @@ enum SystemPermissions {
         return AXIsProcessTrusted()
     }
 
+    /// 完全磁盘访问（可选）：能打开用户的 TCC 数据库就算有；没有授权时系统不让读
+    static var fullDiskAccessGranted: Bool {
+        if fake != nil { return false }
+        let path = NSHomeDirectory() + "/Library/Application Support/com.apple.TCC/TCC.db"
+        guard let h = FileHandle(forReadingAtPath: path) else { return false }
+        try? h.close()
+        return true
+    }
+
     static func requestScreenRecording() {
         guard fake == nil else { return }
+        // 只有第一次会弹系统对话框；之后只能去系统设置里勾
         if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
         openSettings("Privacy_ScreenCapture")
     }
@@ -1199,7 +1218,46 @@ enum SystemPermissions {
         if !AXIsProcessTrustedWithOptions(opts) { openSettings("Privacy_Accessibility") }
     }
 
+    static func requestFullDiskAccess() {
+        guard fake == nil else { return }
+        openSettings("Privacy_AllFiles")
+    }
+
     static func openSettings(_ anchor: String) {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") { NSWorkspace.shared.open(url) }
+    }
+
+    /// 系统设置的「通知」里本应用那一页
+    static func openNotificationSettings() {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)") { NSWorkspace.shared.open(url) }
+    }
+
+    /// 远程要用却缺授权时（截屏、采声音、注入键鼠失败）由平台层上报；界面据此弹到「系统权限」页并发通知。
+    /// 同一项 60 秒内只报一次。
+    nonisolated(unsafe) static var onMissing: ((Kind) -> Void)?
+    private static let reportLock = NSLock()
+    nonisolated(unsafe) private static var lastReport: [Kind: Date] = [:]
+
+    nonisolated(unsafe) private static var axCheckedAt = Date.distantPast
+
+    /// 远程键鼠事件来了：每 5 秒最多查一次辅助功能授权（事件很密，不能每次都查）
+    static func checkAccessibilityForInput() {
+        reportLock.lock()
+        let due = Date().timeIntervalSince(axCheckedAt) > 5
+        if due { axCheckedAt = Date() }
+        reportLock.unlock()
+        if due && !accessibilityGranted { reportMissing(.accessibility) }
+    }
+
+    static func reportMissing(_ k: Kind) {
+        guard fake == nil else { return }
+        reportLock.lock()
+        let now = Date()
+        let recent = lastReport[k].map { now.timeIntervalSince($0) < 60 } ?? false
+        if !recent { lastReport[k] = now }
+        reportLock.unlock()
+        guard !recent, let cb = onMissing else { return }
+        DispatchQueue.main.async { cb(k) }
     }
 }

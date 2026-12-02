@@ -38,12 +38,26 @@ final class AppModel: ObservableObject {
     @Published var openConversationId: String?
     /// 文件页要打开的目标
     @Published var filesTarget: RemoteTarget?
-    @Published var locked = false
+    @Published var locked = false {
+        // 锁着时收到的扫码登录链接：解锁后再打开确认页
+        didSet { if !locked, let e = pendingQrLogin { pendingQrLogin = nil; presentQrLogin(e) } }
+    }
     @Published var assistShown = false
     /// 经设备转发的 RDP：先提示转发会被挂起，再交给 Windows App
     @Published var rdpLaunch: RdpTarget?
     /// 没装 Windows App
     @Published var rdpAppMissing = false
+
+    /// 扫码确认别的设备登录：扫一扫页，或系统相机扫码后打开的确认页
+    struct QrLoginEntry: Identifiable {
+        let id = UUID()
+        /// 从链接打开时的二维码内容；nil 表示先打开相机扫
+        let code: String?
+    }
+    @Published var qrLogin: QrLoginEntry?
+    private var pendingQrLogin: QrLoginEntry?
+    /// 系统相机扫到管理后台的服务器地址码打开 App（还没登录）：登录页填进去
+    @Published var serverPrefill: String?
 
     init() {
         let settings = AppSettings()
@@ -73,6 +87,8 @@ final class AppModel: ObservableObject {
             self.transfers.cancelAll()
             self.sessionsShown = false
             self.tab = .hosts
+            self.qrLogin = nil
+            self.pendingQrLogin = nil
         }
         account.onSessionRevoked = { [weak self] in self?.showToast(L("login.revoked"), error: true) }
         // 远程升级被控端结束（设备详情里点的，详情可能已经关了）：提示一下；本来就最新的不提示
@@ -284,6 +300,44 @@ final class AppModel: ObservableObject {
         account.release(t)
     }
 
+    // MARK: 扫码确认登录
+
+    func startQrScan() { presentQrLogin(QrLoginEntry(code: nil)) }
+
+    /// 打开 lemongalaxy:// 链接（系统相机扫码）：登录二维码进确认页（没登录先提示登录）；
+    /// 管理后台的服务器地址码在登录页填进地址
+    func handleOpenURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "lemongalaxy" else { return }
+        let text = url.absoluteString
+        if let code = LoginQR.normalized(text) {
+            guard account.phase == .main else {
+                showToast(L("qr.signInFirst"), error: true)
+                return
+            }
+            presentQrLogin(QrLoginEntry(code: code))
+        } else if let server = ServerAddress.parseScanned(text) {
+            if account.phase == .login { serverPrefill = server }
+        } else {
+            showToast(L("qr.notLoginCode"), error: true)
+        }
+    }
+
+    private func presentQrLogin(_ entry: QrLoginEntry) {
+        guard account.phase == .main else { return }
+        // 应用锁没解开前不弹（否则确认页盖在锁屏上面）
+        if locked {
+            pendingQrLogin = entry
+            return
+        }
+        // iPhone 上会话全屏层盖着时先收起，动画结束后再弹（同一时间只能有一个全屏层）
+        if sessionsShown {
+            sessionsShown = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.qrLogin = entry }
+        } else {
+            qrLogin = entry
+        }
+    }
+
     // MARK: 前后台
 
     func scenePhaseChanged(_ phase: ScenePhase) {
@@ -293,7 +347,11 @@ final class AppModel: ObservableObject {
             ai.setForeground(false)
             sessions.setForeground(false)
             account.setLanDiscovery(false)
-            if settings.appLock, account.phase == .main { locked = true }
+            if settings.appLock, account.phase == .main {
+                locked = true
+                // 确认登录页是全屏层，会盖在锁屏上：上锁时一并收起，解锁后重新扫
+                qrLogin = nil
+            }
         case .active:
             ai.setForeground(true)
             sessions.setForeground(true)

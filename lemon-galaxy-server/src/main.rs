@@ -15,6 +15,7 @@ mod error;
 mod keys;
 mod logfile;
 mod menu;
+mod qr;
 mod service;
 mod state;
 mod tls;
@@ -580,6 +581,7 @@ async fn run(ctx: ServeCtx, db: db::Db, db_path: PathBuf, settings: state::Setti
         relay: Default::default(),
         conns: RwLock::new(Default::default()),
         logins: Mutex::new(Default::default()),
+        qr_logins: Mutex::new(Default::default()),
         rate: Default::default(),
         started_at: galaxy_proto::now_ms(),
         port: ctx.port,

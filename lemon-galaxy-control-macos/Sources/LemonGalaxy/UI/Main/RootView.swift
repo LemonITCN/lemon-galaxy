@@ -120,7 +120,7 @@ struct Sidebar: View {
                     .frame(width: 20)
                     // 有新版本：设置图标右上角小红点
                     .overlay(alignment: .topTrailing) {
-                        if s == .settings, app.update.available != nil { UpdateDot().offset(x: 3, y: -2) }
+                        if s == .settings, app.update.available != nil || (host.status.remoteEnabled && host.needsPermissions) { UpdateDot().offset(x: 3, y: -2) }
                         // 紧凑侧栏没有数字角标：MCP 有待批准时图标右上角加点
                         if s == .mcp, compact, mcp.pendingCount > 0 { UpdateDot().offset(x: 3, y: -2) }
                     }
@@ -145,6 +145,9 @@ struct Sidebar: View {
         if s == .local {
             if !host.status.sessions.isEmpty {
                 StatusDot(state: host.aiActive ? .busy : .online, size: 7)
+            } else if host.status.remoteEnabled && host.needsPermissions {
+                // 开着远程却缺系统授权：别人连上来看不到画面 / 操作不了
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(p.warning)
             } else if !host.status.remoteEnabled {
                 Image(systemName: "nosign").font(.system(size: 10)).foregroundStyle(p.tertiaryText)
             }

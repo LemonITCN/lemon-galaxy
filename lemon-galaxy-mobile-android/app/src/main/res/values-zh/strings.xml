@@ -596,4 +596,44 @@
     <string name="upgrade_done_plain">已升级</string>
     <string name="upgrade_latest">已是最新版本</string>
     <string name="upgrade_failed">升级失败</string>
+
+    <!-- 扫一扫：扫码确认别的设备登录 -->
+    <string name="qr_scan_title">扫一扫</string>
+    <string name="qr_scan_hint">对准另一台设备上的登录二维码</string>
+    <string name="qr_scan_not_ours">不是 LemonGalaxy 的登录二维码</string>
+    <string name="qr_camera_denied_title">无法使用相机</string>
+    <string name="qr_camera_denied_body">扫码需要相机权限，请在系统设置里允许 LemonGalaxy 使用相机。</string>
+    <string name="qr_camera_open_settings">去设置开启</string>
+    <string name="qr_camera_failed">相机无法启动</string>
+    <string name="qr_confirm_title">确认登录</string>
+    <string name="qr_checking">正在读取登录请求…</string>
+    <string name="qr_kind_control">主控端</string>
+    <string name="qr_kind_worker">被控端</string>
+    <string name="qr_kind_mobile">手机</string>
+    <string name="qr_field_system">系统</string>
+    <string name="qr_field_app_version">应用版本</string>
+    <string name="qr_field_ip">IP 地址</string>
+    <string name="qr_field_account">登录账号</string>
+    <string name="qr_account_format">%1$s（%2$s）</string>
+    <string name="qr_grants_control">确认后，这台设备会登录你的账号，你的账号可以远程控制它</string>
+    <string name="qr_grants_login">确认后，这台设备会登录你的账号</string>
+    <string name="qr_approve">确认登录</string>
+    <string name="qr_approved">已确认登录</string>
+    <string name="qr_cancelled">已取消登录</string>
+    <string name="qr_failed_title">无法确认登录</string>
+    <string name="qr_expired">二维码已过期，请在那台设备上刷新后重新扫码</string>
+    <string name="qr_other_server">这个二维码来自服务器 %1$s，这台手机登录的是 %2$s</string>
+    <string name="qr_rescan">重新扫码</string>
+    <string name="qr_sign_in_first">请先登录 LemonGalaxy，再扫码确认登录</string>
+    <string name="settings_scan_login">扫码登录其他设备</string>
+
+    <!-- 设置 - 系统权限 -->
+    <string name="settings_permissions">系统权限</string>
+    <string name="perm_camera">相机</string>
+    <string name="perm_camera_info">扫描其他设备上的登录二维码、扫描服务器地址二维码时使用。</string>
+    <string name="perm_install">安装未知应用</string>
+    <string name="perm_install_info">「检查更新」下载好新版本后安装时使用。</string>
+    <string name="perm_granted">已允许</string>
+    <string name="perm_allow">允许</string>
+    <string name="perm_open_settings">去设置</string>
 </resources>

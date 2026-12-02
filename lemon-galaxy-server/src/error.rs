@@ -96,6 +96,8 @@ pub fn message(code: &str, lang: Lang) -> &'static str {
         "csrf" => ("页面已过期，请刷新", "Page expired, please refresh"),
         "device_conflict" => ("设备标识冲突", "Device identity conflict"),
         "account_mismatch" => ("账号密钥不匹配", "Account key mismatch"),
+        "qr_expired" => ("二维码已过期，请在要登录的设备上刷新二维码", "The QR code has expired. Refresh it on the device you are signing in to"),
+        "qr_used" => ("这个二维码已经用过了", "This QR code has already been used"),
         "ai_disabled" => ("未开通 AI 功能", "AI is not enabled for this account"),
         "model_not_granted" => ("未开通该模型", "Model not granted"),
         "quota_exceeded" => ("AI 用量已达上限", "AI quota exceeded"),

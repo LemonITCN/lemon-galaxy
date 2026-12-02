@@ -9,6 +9,8 @@ namespace LemonGalaxy.Core.Mock;
 //   - 用户名含 totp：先要求两步验证码（任意 6 位数字通过）；
 //   - 用户名含 new：登录后必须改密码；
 //   - 其余任意用户名密码都能登录。
+// 扫码登录：二维码是真的（内容为演示地址），约 3 秒后「已扫码」，再约 3 秒后手机上确认、登录为 alice（按 LatencyScale 缩放；
+// 每次 QrLoginPoll 最多前进一步，所以 LatencyScale 为 0 时也是 已扫码 → 已登录 两步）。
 
 internal sealed class MockClient : ICoreClient
 {
@@ -102,6 +104,73 @@ internal sealed class MockClient : ICoreClient
         lock (lk) p = pending;
         if (p == null) throw new GalaxyException.Other(Z("请先登录", "Please sign in first"));
         FinishLogin(p.Value.server, p.Value.username);
+    }
+
+    // ---------- 扫码登录 ----------
+
+    private sealed class MockQr
+    {
+        public string Server = "";
+        public DateTime Started;
+        /// <summary>界面已经知道的进度：0 等待、1 已扫码</summary>
+        public int Known;
+    }
+
+    private MockQr? qr;
+
+    public async Task<QrCodeImage> QrLoginStart(string serverAddr)
+    {
+        await Delay(350);
+        if (ServerAddress.Parse(serverAddr) == null) throw new GalaxyException.Auth("bad_server", Z("服务器地址格式不对", "Invalid server address"));
+        var rnd = new Random();
+        string Hex(int bytes)
+        {
+            var b = new byte[bytes];
+            rnd.NextBytes(b);
+            return string.Concat(b.Select(x => x.ToString("x2")));
+        }
+        var text = "lemongalaxy://login?v=1&s=" + Uri.EscapeDataString(serverAddr) + "&t=" + Hex(16) + "&k=" + Hex(16);
+        var m = LemonGalaxy.UI.QrCode.Encode(text);
+        var n = m.GetLength(0);
+        var modules = new byte[n * n];
+        for (var y = 0; y < n; y++)
+            for (var x = 0; x < n; x++)
+                modules[y * n + x] = m[y, x] ? (byte)1 : (byte)0;
+        lock (lk) qr = new MockQr { Server = serverAddr, Started = DateTime.UtcNow };
+        return new QrCodeImage(text, (uint)n, modules, 180);
+    }
+
+    public async Task<QrLoginState> QrLoginPoll(uint waitMs)
+    {
+        MockQr? q;
+        lock (lk) q = qr;
+        if (q == null) throw new GalaxyException.Other(Z("没有进行中的扫码登录", "No QR sign-in in progress"));
+        // 进度按时间算：3 秒后已扫码，6 秒后手机上确认；一次最多前进一步
+        int Due()
+        {
+            var ms = (DateTime.UtcNow - q.Started).TotalMilliseconds;
+            var scale = Options.LatencyScale;
+            return ms >= 6000 * scale ? 2 : ms >= 3000 * scale ? 1 : 0;
+        }
+        var deadline = DateTime.UtcNow.AddMilliseconds(Math.Min(waitMs, 25000u));
+        while (Due() <= q.Known && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100);
+            lock (lk) if (qr != q) throw new GalaxyException.Other(Z("扫码登录已取消", "QR sign-in was cancelled"));
+        }
+        lock (lk) if (qr != q) throw new GalaxyException.Other(Z("扫码登录已取消", "QR sign-in was cancelled"));
+        var next = Math.Min(Due(), q.Known + 1);
+        if (next <= q.Known) return q.Known == 1 ? new QrLoginState.Scanned("alice", "Alice") : new QrLoginState.Waiting();
+        q.Known = next;
+        if (next == 1) return new QrLoginState.Scanned("alice", "Alice");
+        lock (lk) qr = null;
+        FinishLogin(q.Server, "alice");
+        return new QrLoginState.Done("alice", "Alice", Z("Alice 的 iPhone", "Alice's iPhone"));
+    }
+
+    public void QrLoginCancel()
+    {
+        lock (lk) qr = null;
     }
 
     public async Task ChangePassword(string oldPassword, string newPassword, string? totp)

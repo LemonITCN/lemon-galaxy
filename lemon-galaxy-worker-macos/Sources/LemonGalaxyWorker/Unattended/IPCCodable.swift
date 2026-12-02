@@ -330,6 +330,45 @@ extension WorkerLoginResult: Codable {
     }
 }
 
+extension QrCodeImage: Codable {
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: IPCKey.self)
+        self.init(text: try c.get("text"), size: try c.get("size"), modules: try c.get("modules"), expiresIn: try c.get("expiresIn"))
+    }
+    public func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: IPCKey.self)
+        try c.put(text, "text"); try c.put(size, "size"); try c.put(modules, "modules"); try c.put(expiresIn, "expiresIn")
+    }
+}
+
+extension QrLoginState: Codable {
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: IPCKey.self)
+        switch try c.get("t") as String {
+        case "waiting": self = .waiting
+        case "scanned": self = .scanned(username: try c.get("username"), displayName: try c.get("displayName"))
+        case "approved": self = .approved(username: try c.get("username"), displayName: try c.get("displayName"), approver: try c.get("approver"))
+        case "done": self = .done(username: try c.get("username"), displayName: try c.get("displayName"), approver: try c.get("approver"))
+        case "expired": self = .expired
+        case "rejected": self = .rejected
+        case "failed": self = .failed(message: try c.get("message"))
+        default: throw DecodingError.dataCorrupted(.init(codingPath: d.codingPath, debugDescription: "未知扫码登录状态"))
+        }
+    }
+    public func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: IPCKey.self)
+        switch self {
+        case .waiting: try c.put("waiting", "t")
+        case .scanned(let u, let n): try c.put("scanned", "t"); try c.put(u, "username"); try c.put(n, "displayName")
+        case .approved(let u, let n, let a): try c.put("approved", "t"); try c.put(u, "username"); try c.put(n, "displayName"); try c.put(a, "approver")
+        case .done(let u, let n, let a): try c.put("done", "t"); try c.put(u, "username"); try c.put(n, "displayName"); try c.put(a, "approver")
+        case .expired: try c.put("expired", "t")
+        case .rejected: try c.put("rejected", "t")
+        case .failed(let m): try c.put("failed", "t"); try c.put(m, "message")
+        }
+    }
+}
+
 // MARK: - 消息正文：后台服务 ↔ 会话代理（平台层转发）
 
 enum AgentSessionType: String, Codable {
@@ -451,6 +490,9 @@ struct CLogin: Codable {
     var newPassword: String?
 }
 struct CLoginResult: Codable { var result: WorkerLoginResult; var info: DaemonInfo }
+struct CQrImage: Codable { var image: QrCodeImage }
+struct CQrWait: Codable { var waitMs: UInt32 }
+struct CQrState: Codable { var state: QrLoginState }
 struct CUser: Codable { var userId: UInt64 }
 struct CServer: Codable { var server: String }
 struct CInfo: Codable { var info: DaemonInfo }
@@ -532,6 +574,10 @@ enum IPCMethod {
     static let release = "c.release"
     static let restart = "c.restart"
     static let login = "w.login"
+    static let qrStart = "w.qrStart"
+    static let qrPoll = "w.qrPoll"
+    static let qrFinish = "w.qrFinish"
+    static let qrCancel = "w.qrCancel"
     static let logout = "w.logout"
     static let setServer = "w.setServer"
     static let start = "w.start"

@@ -29,6 +29,10 @@ pub struct WorkerHost {
     dir: PathBuf,
     host: Mutex<Option<Arc<HostService>>>,
     starting: tokio::sync::Mutex<()>,
+    /// 正在显示的扫码登录二维码
+    qr: Mutex<Option<Arc<crate::client::QrRunning>>>,
+    /// 手机已确认、等本机确认的扫码登录
+    qr_ready: Mutex<Option<(Api, ServerAddr, Box<galaxy_client::account::LoggedIn>)>>,
 }
 
 fn meta() -> DeviceMeta {
@@ -37,6 +41,35 @@ fn meta() -> DeviceMeta {
 }
 
 impl WorkerHost {
+    fn drop_qr_ready(&self) {
+        if let Some((api, _, _)) = self.qr_ready.lock().take() {
+            crate::rt().spawn(async move {
+                let _ = api.post::<_, serde_json::Value>("/auth/logout", &serde_json::json!({})).await;
+            });
+        }
+    }
+
+    /// 登录拿到账号后：选系统用户、换服务器（空闲时）、启动被控服务并加进账号列表
+    async fn add_logged(&self, api: &Api, addr: &ServerAddr, logged: &galaxy_client::account::LoggedIn, system_user: Option<String>) -> Result<WorkerLoginResult> {
+        let sys = system_user.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| galaxy_host::sysuser::SysUser::current().name);
+        if galaxy_host::sysuser::SysUser::lookup(&sys).is_none() {
+            return Err(GalaxyError::NotFound { detail: format!("系统用户不存在：{sys}") });
+        }
+        let policy = galaxy_host::HostPolicy::default_for(&sys);
+        self.switch_server_if_idle(&addr.to_string_full())?;
+        if self.host.lock().is_none() {
+            let mut st = HostState::load(&self.state_path());
+            st.server = addr.to_string_full();
+            if let Ok(info) = api.get::<galaxy_proto::api::ServerInfoResp>("/info").await {
+                st.server_sign_pubkey = info.server_sign_pubkey;
+            }
+            st.save(&self.state_path()).map_err(|e| GalaxyError::Other { detail: e.to_string() })?;
+        }
+        let h = self.ensure_started().await?.ok_or_else(|| GalaxyError::Other { detail: "被控服务没有启动".into() })?;
+        h.inner.add_account(logged, policy).map_err(|e| GalaxyError::Other { detail: e.to_string() })?;
+        Ok(WorkerLoginResult::Success { user_id: logged.user.id, username: logged.user.username.clone() })
+    }
+
     fn api(&self) -> Result<Api> {
         let st = HostState::load(&self.state_path());
         let server = ServerAddr::parse(&st.server).map_err(|_| GalaxyError::Other { detail: "还没有登录".into() })?;
@@ -105,7 +138,7 @@ impl WorkerHost {
         let bridge: Arc<dyn galaxy_client::identity::SecureStore> = Arc::new(StoreBridge(store));
         let dir = PathBuf::from(config().data_dir).join("worker");
         let _ = std::fs::create_dir_all(&dir);
-        Arc::new(Self { identity: Identity::load_or_create(&bridge), dir, host: Mutex::new(None), starting: tokio::sync::Mutex::new(()) })
+        Arc::new(Self { identity: Identity::load_or_create(&bridge), dir, host: Mutex::new(None), starting: tokio::sync::Mutex::new(()), qr: Mutex::new(None), qr_ready: Mutex::new(None) })
     }
 
     pub fn device_id(&self) -> String {
@@ -143,25 +176,77 @@ impl WorkerHost {
                     None => return Ok(WorkerLoginResult::MustChangePassword),
                 },
             };
-            let sys = system_user.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| galaxy_host::sysuser::SysUser::current().name);
-            if galaxy_host::sysuser::SysUser::lookup(&sys).is_none() {
-                return Err(GalaxyError::NotFound { detail: format!("系统用户不存在：{sys}") });
-            }
-            let policy = galaxy_host::HostPolicy::default_for(&sys);
-            self.switch_server_if_idle(&addr.to_string_full())?;
-            if self.host.lock().is_none() {
-                let mut st = HostState::load(&self.state_path());
-                st.server = addr.to_string_full();
-                if let Ok(info) = api.get::<galaxy_proto::api::ServerInfoResp>("/info").await {
-                    st.server_sign_pubkey = info.server_sign_pubkey;
-                }
-                st.save(&self.state_path()).map_err(|e| GalaxyError::Other { detail: e.to_string() })?;
-            }
-            let h = self.ensure_started().await?.ok_or_else(|| GalaxyError::Other { detail: "被控服务没有启动".into() })?;
-            h.inner.add_account(&logged, policy).map_err(|e| GalaxyError::Other { detail: e.to_string() })?;
-            Ok(WorkerLoginResult::Success { user_id: logged.user.id, username: logged.user.username })
+            self.add_logged(&api, &addr, &logged, system_user).await
         })
         .await
+    }
+
+    /// 扫码登录：向服务器要一张二维码（重新调用即换一张）。之后反复 qr_login_poll。
+    pub async fn qr_login_start(self: Arc<Self>, server: String) -> Result<crate::QrCodeImage> {
+        run(async move {
+            let addr = ServerAddr::parse(&server).map_err(|e| GalaxyError::Auth { code: "bad_server".into(), detail: e })?;
+            self.needs_switch(&addr.to_string_full())?;
+            let api = Api::new(addr, &locale()).map_err(|e| GalaxyError::Network { detail: e.to_string() })?;
+            let login = galaxy_client::qr::QrLogin::start(api, &self.identity, &meta()).await?;
+            let q = Arc::new(crate::client::QrRunning { login, known: Default::default() });
+            let img = q.image();
+            if let Some(old) = self.qr.lock().replace(q) {
+                crate::rt().spawn(async move { old.login.cancel().await });
+            }
+            self.drop_qr_ready();
+            Ok(img)
+        })
+        .await
+    }
+
+    /// 等扫码登录的状态变化（最多 wait_ms 毫秒，上限 25 秒）。手机确认后返回 Approved：
+    /// 界面显示是哪个账号、请本机确认，确认后调 qr_login_finish 才真正登录（扫码的人不一定是本机的人）。
+    pub async fn qr_login_poll(self: Arc<Self>, wait_ms: u32) -> Result<crate::QrLoginState> {
+        use crate::QrLoginState as S;
+        use galaxy_client::qr::QrPoll;
+        use std::sync::atomic::Ordering;
+        run(async move {
+            let q = self.qr.lock().clone().ok_or_else(|| GalaxyError::Other { detail: "没有进行中的扫码登录".into() })?;
+            let (v, st) = q.login.poll(&self.identity, &meta(), q.known.load(Ordering::Relaxed), wait_ms.min(25_000)).await?;
+            q.known.store(v, Ordering::Relaxed);
+            let current = self.qr.lock().as_ref().map(|c| Arc::ptr_eq(c, &q)).unwrap_or(false);
+            Ok(match st {
+                QrPoll::Waiting => S::Waiting,
+                QrPoll::Scanned { username, display_name } => S::Scanned { username, display_name },
+                QrPoll::Rejected => S::Rejected,
+                QrPoll::Expired => S::Expired,
+                QrPoll::Failed { code, message } => S::Failed { message: if message.is_empty() { code } else { message } },
+                QrPoll::Done { logged, approver } => {
+                    let api = q.login.api().clone();
+                    if !current {
+                        let _ = api.post::<_, serde_json::Value>("/auth/logout", &serde_json::json!({})).await;
+                        return Err(GalaxyError::Other { detail: "扫码登录已取消".into() });
+                    }
+                    *self.qr.lock() = None;
+                    let (username, display_name) = (logged.user.username.clone(), logged.user.display_name.clone());
+                    *self.qr_ready.lock() = Some((api.clone(), api.server.clone(), logged));
+                    S::Approved { username, display_name, approver }
+                }
+            })
+        })
+        .await
+    }
+
+    /// 本机确认扫码登录（qr_login_poll 返回 Approved 之后）。`system_user` 同 login。
+    pub async fn qr_login_finish(self: Arc<Self>, system_user: Option<String>) -> Result<WorkerLoginResult> {
+        run(async move {
+            let (api, addr, logged) = self.qr_ready.lock().take().ok_or_else(|| GalaxyError::Other { detail: "扫码登录已失效，请重新扫码".into() })?;
+            self.add_logged(&api, &addr, &logged, system_user).await
+        })
+        .await
+    }
+
+    /// 关掉二维码 / 本机不同意：作废票据；手机已确认的会话也退掉。
+    pub fn qr_login_cancel(&self) {
+        if let Some(q) = self.qr.lock().take() {
+            crate::rt().spawn(async move { q.login.cancel().await });
+        }
+        self.drop_qr_ready();
     }
 
     /// 还没登录账号时先设服务器地址（全新安装也能开临时协助）。已有账号时只能是同一台服务器。

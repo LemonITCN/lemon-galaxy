@@ -3,6 +3,8 @@
 //! ```text
 //! galaxy-dev --data <目录> login <服务器地址> <用户名> <密码> [首次登录的新密码]
 //! galaxy-dev --data <目录> devices
+//! galaxy-dev --data <目录> qr-login <服务器地址>   扫码登录：打印二维码内容，等另一端 qr-approve，成功后保存会话
+//! galaxy-dev --data <目录> qr-approve <二维码内容> [reject]  用已保存的会话确认（或拒绝）扫码登录（模拟手机）
 //! galaxy-dev --data <目录> exec <设备ID前缀> <命令>
 //! galaxy-dev --data <目录> ls <设备> <路径>
 //! galaxy-dev --data <目录> put <设备> <本地文件> <远端路径>
@@ -143,6 +145,57 @@ async fn main() -> anyhow::Result<()> {
             };
             std::fs::write(dir.join("controller.json"), serde_json::to_vec_pretty(&saved)?)?;
             println!("登录成功：{}（用户 {}）", l.user.username, l.user.id);
+        }
+        "qr-login" => {
+            use galaxy_client::qr::{QrLogin, QrPoll};
+            use std::io::Write;
+            let server = ServerAddr::parse(&args[1]).map_err(anyhow::Error::msg)?;
+            let api = Api::new(server.clone(), "zh-CN")?;
+            let q = QrLogin::start(api, &id, &meta()).await?;
+            println!("二维码：{}", q.text());
+            std::io::stdout().flush()?;
+            let mut known = 0;
+            let l = loop {
+                let (v, st) = q.poll(&id, &meta(), known, 20_000).await?;
+                known = v;
+                match st {
+                    QrPoll::Waiting => {}
+                    QrPoll::Scanned { username, display_name } => println!("已扫码：{display_name}（{username}），等手机确认"),
+                    QrPoll::Done { logged, approver } => {
+                        println!("手机 {approver} 已确认");
+                        break *logged;
+                    }
+                    QrPoll::Rejected => anyhow::bail!("手机上拒绝了"),
+                    QrPoll::Expired => anyhow::bail!("二维码过期了"),
+                    QrPoll::Failed { code, message } => anyhow::bail!("扫码登录失败：{code} {message}"),
+                }
+                std::io::stdout().flush()?;
+            };
+            let secrets = l.secrets.clone().unwrap();
+            let saved = Saved {
+                server: server.to_string_full(),
+                token: l.token.clone(),
+                user_id: l.user.id,
+                username: l.user.username.clone(),
+                account_pubkey: l.account_pubkey.to_vec(),
+                epoch: l.epoch,
+                cert: l.cert.clone(),
+                secrets: secrets.wrap_local(&id.local_wrap_key()),
+            };
+            std::fs::write(dir.join("controller.json"), serde_json::to_vec_pretty(&saved)?)?;
+            println!("扫码登录成功：{}（用户 {}）", l.user.username, l.user.id);
+        }
+        "qr-approve" => {
+            let (api, s, secrets) = load(&dir, &id)?;
+            let scan = galaxy_client::qr::QrScan::inspect(&api, &args[1]).await?;
+            println!("要登录的设备：{} {} {} {} 公网 IP {}", scan.device.kind.as_str(), scan.device.platform.as_str(), scan.device.hostname, scan.device.app_version, scan.ip);
+            if args.get(2).map(|s| s.as_str()) == Some("reject") {
+                scan.reject(&api).await?;
+                println!("已拒绝");
+            } else {
+                scan.approve(&api, &secrets, s.user_id, s.epoch).await?;
+                println!("已确认");
+            }
         }
         "update-test" => {
             // galaxy-dev --data <目录> update-test <组件> <平台> <架构> <当前版本> [下载到]

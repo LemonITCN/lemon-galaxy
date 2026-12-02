@@ -62,7 +62,7 @@ impl hp::HostPlatform for PlatformBridge {
         let s = Arc::new(EncodedFrameSink { inner: sink });
         match self.0.start_capture(display, CaptureOptions { max_fps, bitrate_kbps, codecs: codecs.into_iter().map(Into::into).collect() }, s) {
             Some(c) => Ok(hp::CaptureStarted { width: c.width, height: c.height, codec: c.codec.into() }),
-            None => Err("无法开始截屏（请确认已授权「屏幕录制」）".into()),
+            None => Err("对方 Mac 无法开始截屏：多半是还没有允许 LemonGalaxy 录制屏幕。请在那台 Mac 上打开 LemonGalaxy 的「系统权限」，开启「屏幕录制」".into()),
         }
     }
     fn stop_capture(&self, display: u32) {
@@ -108,7 +108,7 @@ impl hp::HostPlatform for PlatformBridge {
         if self.0.start_audio(Arc::new(AudioPcmSink { inner: sink })) {
             Ok(())
         } else {
-            Err("无法采集声音（请确认已授权「屏幕录制」）".into())
+            Err("对方 Mac 无法采集声音：系统声音也需要「屏幕录制」授权。请在那台 Mac 上打开 LemonGalaxy 的「系统权限」开启".into())
         }
     }
     fn stop_audio(&self) {

@@ -1245,6 +1245,34 @@ internal static class SelfTest
         Expect(Md.Inlines("snake_case_name").Count == 1, "下划线不应当成斜体");
     }
 
+    /// <summary>模拟内核的扫码登录：拿到真二维码，轮询依次 已扫码 → 已登录（LatencyScale 为 0 时每次前进一步）；取消后再轮询报错</summary>
+    private static void CheckQrMock(AppModel app, string server)
+    {
+        void Expect(bool ok, string what) { if (!ok) Problems.Add("扫码登录（模拟内核）：" + what); }
+        string? result = null;
+        Ui.Run(async () =>
+        {
+            try
+            {
+                var img = await app.Client.QrLoginStart(server);
+                var a = await app.Client.QrLoginPoll(1000);
+                var b = await app.Client.QrLoginPoll(1000);
+                var online = app.Client.State() == ClientState.Online && app.Client.CurrentUser()?.Username == "alice";
+                await app.Client.QrLoginStart(server);
+                app.Client.QrLoginCancel();
+                var cancelled = false;
+                try { await app.Client.QrLoginPoll(1000); }
+                catch (GalaxyException) { cancelled = true; }
+                await app.Client.Logout();
+                result = string.Join("|", img.Size >= 21 && img.Modules.Length == img.Size * img.Size && img.Text.StartsWith("lemongalaxy://login?v=1&", StringComparison.Ordinal),
+                    a is QrLoginState.Scanned { DisplayName: "Alice" }, b is QrLoginState.Done { Username: "alice" }, online, cancelled);
+            }
+            catch (Exception e) { result = "异常 " + e.Message; }
+        });
+        Wait("扫码登录（模拟内核）", () => result != null);
+        Expect(result == "True|True|True|True|True", "二维码 → 已扫码 → 已登录 → 取消后不能再轮询：" + result);
+    }
+
     private static void RenderAll(AppSettings settings, string lang, string theme)
     {
         settings.ResetForSelfTest();
@@ -1266,6 +1294,32 @@ internal static class SelfTest
         Capture($"{prefix}-02-login-totp", LoginView.Build(app, m => { m.Server = server; m.Username = "alice-totp"; m.Password = "x"; m.Step = LoginStep.Totp; m.Totp = "48213"; }));
         Capture($"{prefix}-03-login-change-password", LoginView.Build(app, m => { m.Server = server; m.Username = "new-user"; m.Step = LoginStep.ChangePassword; m.NewPassword = "Galaxy-2026"; m.ConfirmPassword = "Galaxy-202"; }));
         Capture($"{prefix}-04-login-invalid-server", LoginView.Build(app, m => { m.Server = "galaxy.lemonit.cn:7443"; m.Username = "alice"; m.Error = zh ? "用户名或密码错误" : "Incorrect username or password"; }));
+        // 扫码登录：真能扫的码（内容是演示地址）与各状态
+        var qrM = QrCode.Encode("lemongalaxy://login?v=1&s=" + Uri.EscapeDataString(server) + "&t=0123456789abcdef0123456789abcdef&k=fedcba9876543210fedcba9876543210");
+        var qrN = qrM.GetLength(0);
+        var qrBits = new bool[qrN * qrN];
+        for (var y = 0; y < qrN; y++)
+            for (var x = 0; x < qrN; x++)
+                qrBits[y * qrN + x] = qrM[y, x];
+        void QrShot(string name, QrPhase phase, string? error = null)
+            => Capture($"{prefix}-{name}", LoginView.Build(app, m =>
+            {
+                m.Server = server;
+                m.Qr = true;
+                m.QrPhase = phase;
+                m.QrModules = phase is QrPhase.Idle or QrPhase.Loading ? null : qrBits;
+                m.QrSize = qrN;
+                m.QrScanned = "Alice";
+                m.Error = error;
+            }));
+        QrShot("05-login-qr", QrPhase.Waiting);
+        QrShot("05-login-qr-scanned", QrPhase.Scanned);
+        QrShot("05-login-qr-expired", QrPhase.Expired);
+        QrShot("05-login-qr-rejected", QrPhase.Rejected);
+        QrShot("05-login-qr-failed", QrPhase.Failed, zh ? "无法连接服务器：连接超时" : "Cannot reach the server: connection timed out");
+        QrShot("05-login-qr-idle", QrPhase.Idle);
+        QrShot("05-login-qr-loading", QrPhase.Loading);
+        CheckQrMock(app, server);
 
         // 登录（模拟内核立即返回）
         var loggedIn = false;

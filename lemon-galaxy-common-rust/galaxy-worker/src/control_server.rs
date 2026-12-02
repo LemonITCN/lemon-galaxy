@@ -134,6 +134,43 @@ struct PendingLogin {
 enum Stage {
     FirstLogin(FirstLogin),
     Ready(Box<LoggedIn>),
+    Qr(QrRun),
+}
+
+/// 进行中的扫码登录：后台任务一直向服务器长轮询，界面来问时报当前状态
+struct QrRun {
+    shared: Arc<QrShared>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+struct QrShared {
+    login: galaxy_client::qr::QrLogin,
+    matrix: galaxy_client::qr::QrMatrix,
+    started: std::time::Instant,
+    state: parking_lot::Mutex<QrRunState>,
+}
+
+#[derive(Clone)]
+enum QrRunState {
+    Waiting,
+    Scanned { username: String, display_name: String },
+    Done(Box<LoggedIn>, String),
+    Expired,
+    Rejected,
+    Failed(String),
+}
+
+impl Drop for QrRun {
+    fn drop(&mut self) {
+        self.task.abort();
+        // 没登录成功就关掉了：作废票据
+        if !matches!(*self.shared.state.lock(), QrRunState::Done(..)) {
+            let s = self.shared.clone();
+            if let Ok(h) = tokio::runtime::Handle::try_current() {
+                h.spawn(async move { s.login.cancel().await });
+            }
+        }
+    }
 }
 
 // ---------------- 临时协助 ----------------
@@ -725,9 +762,20 @@ impl Control {
                 self.login_finish(c, &system_user, confirm_root).await?
             }
             Request::LoginCancel => {
-                *c.login.lock().await = None;
+                // 已经拿到会话但本机没确认（比如扫码登录不是本人）：会话退掉
+                if let Some(PendingLogin { stage: Stage::Ready(..), api, .. }) = c.login.lock().await.take() {
+                    tokio::spawn(async move {
+                        let _ = tokio::time::timeout(Duration::from_secs(10), api.post::<_, serde_json::Value>("/auth/logout", &serde_json::json!({}))).await;
+                    });
+                }
                 Response::ok()
             }
+            Request::LoginQrStart { server, replace_server } => {
+                self.check(c, Need::Manage).await?;
+                self.login_qr_start(c, &server, replace_server).await?
+            }
+            // 只读这条连接自己发起（发起时已查过权限）的扫码登录，不再查：界面每秒问一次，polkit 授权过期会反复弹密码框
+            Request::LoginQrStatus => self.login_qr_status(c).await?,
             Request::Logout { user_id } => {
                 self.check(c, Need::Manage).await?;
                 self.logout(c, user_id).await?
@@ -1184,7 +1232,79 @@ impl Control {
             users,
             can_choose: self.root,
             superuser: self.os.superuser_name().into(),
+            approver: None,
         }
+    }
+
+    async fn login_qr_start(&self, c: &Conn, server: &str, replace: bool) -> Result<Response, Response> {
+        let server = ServerAddr::parse(server.trim()).map_err(|e| bad_server(c, &e))?;
+        let st = HostState::load(&self.state_path());
+        if !st.server.is_empty() && st.server != server.to_string_full() && !st.accounts.is_empty() && !replace {
+            return Ok(Response::Login { step: LoginStep::ConfirmServerChange { current_server: st.server.clone(), accounts: st.accounts.len() as u32 } });
+        }
+        let api = Api::new(server.clone(), c.lang()).map_err(|e| Response::err(ErrorCode::Failed, e.to_string()))?;
+        let id = Identity::load_or_create(&store(&self.dir));
+        let m = meta(self.os.as_ref(), DeviceKind::Worker);
+        let login = galaxy_client::qr::QrLogin::start(api.clone(), &id, &m).await.map_err(|e| login_error(c, e))?;
+        let matrix = login.matrix();
+        let shared = Arc::new(QrShared { login, matrix, started: std::time::Instant::now(), state: parking_lot::Mutex::new(QrRunState::Waiting) });
+        let sh = shared.clone();
+        let task = tokio::spawn(async move {
+            let mut known = 0;
+            let mut errors = 0;
+            loop {
+                match sh.login.poll(&id, &m, known, 20_000).await {
+                    Ok((v, st)) => {
+                        errors = 0;
+                        known = v;
+                        use galaxy_client::qr::QrPoll;
+                        let (next, end) = match st {
+                            QrPoll::Waiting => (QrRunState::Waiting, false),
+                            QrPoll::Scanned { username, display_name } => (QrRunState::Scanned { username, display_name }, false),
+                            QrPoll::Done { logged, approver } => (QrRunState::Done(logged, approver), true),
+                            QrPoll::Expired => (QrRunState::Expired, true),
+                            QrPoll::Rejected => (QrRunState::Rejected, true),
+                            QrPoll::Failed { code, message } => (QrRunState::Failed(if message.is_empty() { code } else { message }), true),
+                        };
+                        *sh.state.lock() = next;
+                        if end {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        errors += 1;
+                        if errors >= 5 {
+                            *sh.state.lock() = QrRunState::Failed(e.to_string());
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                    }
+                }
+            }
+        });
+        let resp = Response::LoginQr { qr: qr_view(&shared, &QrRunState::Waiting) };
+        *c.login.lock().await = Some(PendingLogin { api, server, stage: Stage::Qr(QrRun { shared, task }) });
+        Ok(resp)
+    }
+
+    async fn login_qr_status(&self, c: &Conn) -> Result<Response, Response> {
+        let mut pending = c.login.lock().await;
+        let expired = || Response::err(ErrorCode::Invalid, c.tr("扫码登录已失效，请重新获取二维码。", "The QR sign-in has expired. Get a new QR code."));
+        let Some(p) = pending.as_mut() else { return Err(expired()) };
+        let Stage::Qr(run) = &p.stage else { return Err(expired()) };
+        let now = run.shared.state.lock().clone();
+        if let QrRunState::Done(l, approver) = now {
+            // 用这次登录建会话的 api（已带上新令牌），本机选系统用户 / 确认后 LoginFinish
+            let api = run.shared.login.api().clone();
+            let mut step = self.choose_user_step(c, &l);
+            if let LoginStep::ChooseSystemUser { approver: a, .. } = &mut step {
+                *a = Some(approver);
+            }
+            p.api = api;
+            p.stage = Stage::Ready(l);
+            return Ok(Response::Login { step });
+        }
+        Ok(Response::LoginQr { qr: qr_view(&run.shared, &now) })
     }
 
     async fn login_set_password(&self, c: &Conn, new_password: &str) -> Result<Response, Response> {
@@ -1479,6 +1599,24 @@ pub(crate) fn policy_view(p: &HostPolicy) -> Policy {
 
 pub(crate) fn policy_from(p: &Policy) -> HostPolicy {
     HostPolicy { system_user: p.system_user.clone(), view: p.view, control: p.control, files: p.files, terminal: p.terminal, clipboard: p.clipboard, audio: p.audio, ai_cap: p.ai_cap, notify: p.notify }
+}
+
+fn qr_view(sh: &QrShared, st: &QrRunState) -> crate::control::QrLogin {
+    use crate::control::QrStep;
+    let left = sh.login.expires_in.saturating_sub(sh.started.elapsed().as_secs() as u32);
+    crate::control::QrLogin {
+        text: sh.login.text(),
+        size: sh.matrix.size,
+        modules: sh.matrix.modules.iter().map(|b| if *b { '1' } else { '0' }).collect(),
+        expires_in: left,
+        state: match st {
+            QrRunState::Waiting | QrRunState::Done(..) => QrStep::Waiting,
+            QrRunState::Scanned { username, display_name } => QrStep::Scanned { username: username.clone(), display_name: display_name.clone() },
+            QrRunState::Expired => QrStep::Expired,
+            QrRunState::Rejected => QrStep::Rejected,
+            QrRunState::Failed(m) => QrStep::Failed { message: m.clone() },
+        },
+    }
 }
 
 fn bad_server(c: &Conn, e: &str) -> Response {

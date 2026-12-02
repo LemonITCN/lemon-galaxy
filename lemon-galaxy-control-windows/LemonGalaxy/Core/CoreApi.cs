@@ -17,6 +17,12 @@ internal interface ICoreClient
     bool Restore();
     Task<LoginResult> Login(string server, string username, string password, string? totp);
     Task CompleteFirstLogin(string newPassword);
+    /// <summary>扫码登录：向服务器要一张二维码（再调一次即换一张）。之后循环 QrLoginPoll 等手机确认</summary>
+    Task<QrCodeImage> QrLoginStart(string server);
+    /// <summary>等扫码登录的状态变化（最多 waitMs 毫秒，内核上限 25 秒）；手机确认后内核直接完成登录、返回 Done，登录状态照常从 ClientListener 走</summary>
+    Task<QrLoginState> QrLoginPoll(uint waitMs);
+    /// <summary>关掉二维码（切回账号密码、改服务器地址）：作废这张票据</summary>
+    void QrLoginCancel();
     Task ChangePassword(string oldPassword, string newPassword, string? totp);
     Task Logout();
     Task<TotpSetup> TotpSetup();

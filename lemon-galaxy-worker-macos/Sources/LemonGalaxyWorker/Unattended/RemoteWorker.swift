@@ -184,6 +184,27 @@ final class RemoteWorkerHost: WorkerHost, @unchecked Sendable {
         return r.result
     }
 
+    override func qrLoginStart(server: String) async throws -> QrCodeImage {
+        try await call(IPCMethod.qrStart, CServer(server: server), timeout: 40).decode(CQrImage.self).image
+    }
+
+    override func qrLoginPoll(waitMs: UInt32) async throws -> QrLoginState {
+        // 后台服务那边最多挂起 waitMs（上限 25 秒）
+        try await call(IPCMethod.qrPoll, CQrWait(waitMs: waitMs), timeout: TimeInterval(min(waitMs, 25_000)) / 1000 + 15).decode(CQrState.self).state
+    }
+
+    override func qrLoginFinish(systemUser: String?) async throws -> WorkerLoginResult {
+        let m = try await call(IPCMethod.qrFinish, IPCEmpty(), timeout: 60)
+        let r = try m.decode(CLoginResult.self)
+        update(r.info)
+        remote.refreshStatus()
+        return r.result
+    }
+
+    override func qrLoginCancel() {
+        DispatchQueue.global().async { [weak self] in _ = try? self?.callSync(IPCMethod.qrCancel, IPCEmpty()) }
+    }
+
     override func logout(userId: UInt64) async throws {
         let m = try await call(IPCMethod.logout, CUser(userId: userId))
         update(try m.decode(CInfo.self).info)

@@ -256,6 +256,25 @@ action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.c
 - `POST /api/v1/auth/totp/setup`、`/auth/totp/verify`、`/auth/totp/disable`（Bearer，用户自己管理两步验证）
 - `POST /api/v1/auth/logout`（Bearer）
 
+### 2.3 扫码登录
+
+已登录的手机确认别的设备登录（docs/security.md 3.1）。二维码内容 `lemongalaxy://login?v=1&s=<服务器地址，百分号编码>&t=<票据>&k=<一次性密钥 b64url>`，
+一次性密钥只在二维码里，不发给服务器。票据只在内存里，3 分钟有效，结果交付一次后作废。
+
+- `POST /api/v1/auth/qr/start`（要登录的设备，不带令牌）`{ "device": { 同 login/finish 的 device } }`
+  → `{ "ticket": "...", "poll_secret": "...", "expires_in": 180 }`
+- `POST /api/v1/auth/qr/poll` `{ "ticket", "poll_secret", "known": 0, "wait_ms": 20000 }`：状态序号与 `known` 相同时最多挂起 `wait_ms`（上限 25 秒）
+  → `{ "version": 3, "state": { "kind": "waiting" | "scanned" | "approved" | "rejected" | "expired" | "failed", ... } }`
+  - `scanned`：`username`、`display_name`（手机已扫到，等手机确认）
+  - `approved`：`result` = `{ "session_token", "user", "account": { "epoch", "pubkey" }, "nonce": "b64", "sealed": "b64", "approver": "手机名" }`，
+    `sealed` 是用一次性密钥加密的账号机密（XChaCha20-Poly1305，密钥 = HKDF(一次性密钥, 票据)，附加数据绑定账号 ID、epoch 与本设备 ID）
+  - 票据不存在或已过期：`410 qr_expired`
+- `POST /api/v1/auth/qr/cancel` `{ "ticket", "poll_secret" }`：关掉二维码
+- `GET /api/v1/auth/qr/{ticket}`（Bearer，手机）→ `{ "device": {...}, "ip": "要登录的设备的公网 IP", "created_at", "expires_at" }`，同时把状态改成 `scanned`
+- `POST /api/v1/auth/qr/{ticket}/approve`（Bearer，手机）`{ "nonce": "b64", "sealed": "b64" }`：服务器给那台设备登记、建会话（不再要两步验证码），审计 `user.login_qr`；
+  一张票据只能确认一次（`409 qr_used`）
+- `POST /api/v1/auth/qr/{ticket}/reject`（Bearer，手机）
+
 ### 3. 设备
 
 - `POST /api/v1/devices/certificate`（Bearer）`{ "cert": "b64(postcard DeviceCert)", "signature": "b64" }` → `{ "ok": true }`

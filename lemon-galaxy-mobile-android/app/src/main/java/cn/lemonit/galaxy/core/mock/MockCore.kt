@@ -22,6 +22,7 @@ import cn.lemonit.galaxy.core.bridge.GalaxyException
 import cn.lemonit.galaxy.core.bridge.ImageData
 import cn.lemonit.galaxy.core.bridge.LoginResult
 import cn.lemonit.galaxy.core.bridge.PeerSessionInterface
+import cn.lemonit.galaxy.core.bridge.QrScanInfo
 import cn.lemonit.galaxy.core.bridge.RdpTarget
 import cn.lemonit.galaxy.core.bridge.TransferListener
 import cn.lemonit.galaxy.core.bridge.UpdateInfo
@@ -457,6 +458,56 @@ internal class MockClient(
         user = user?.copy(totpEnabled = false)
     }
 
+    // ---------------- 扫码登录（手机一侧） ----------------
+
+    /** 最近一次扫到的登录请求（确认 / 取消的对象），同真内核：确认或取消后清掉。 */
+    @Volatile private var qrPending: QrScanInfo? = null
+
+    /**
+     * 模拟扫码：任何格式正确的 `lemongalaxy://login?v=1&s=<地址>&t=<票据>&k=<密钥>` 都当作有设备要登录，默认是一台 Windows 被控端。
+     * 票据以 mac 开头 = macOS 主控端，以 ipad 开头 = iPad（只登录、不涉及远程控制），以 expired 开头 = 已过期；
+     * 服务器地址的主机名以 other 开头 = 别的服务器的码。
+     */
+    override suspend fun qrScan(text: String): QrScanInfo {
+        delay(500)
+        val mine = server ?: throw GalaxyException.Auth("not_logged_in", tr("未登录", "Not signed in"))
+        val p = MockQr.parse(text)
+            ?: throw GalaxyException.Auth("qr_invalid", tr("不是 LemonGalaxy 的登录二维码", "Not a LemonGalaxy sign-in QR code"))
+        val qrHost = p.server.substringBefore('#')
+        if (qrHost.startsWith("other", ignoreCase = true)) {
+            val myHost = mine.address.substringBefore('#')
+            throw GalaxyException.Auth(
+                "qr_other_server",
+                tr("这个二维码来自服务器 $qrHost，这台手机登录的是 $myHost", "This QR code is from server $qrHost, but this phone is signed in to $myHost"),
+            )
+        }
+        if (p.ticket.startsWith("expired")) {
+            throw GalaxyException.Auth("qr_expired", tr("二维码已过期，请在那台设备上刷新", "The QR code has expired. Refresh it on that device"))
+        }
+        val expires = System.currentTimeMillis() + QR_TTL_MS
+        val info = when {
+            p.ticket.startsWith("mac") -> QrScanInfo("Alice-MacBook-Pro", "control", "macos", "macOS 27.2", "0.1.42", "203.0.113.24", expires, true)
+            p.ticket.startsWith("ipad") -> QrScanInfo("Alice-iPad", "mobile", "ios", "iPadOS 27.1", "0.1.42", "203.0.113.24", expires, false)
+            else -> QrScanInfo("DESKTOP-7Q2K1", "worker", "windows", "Windows 11 24H2", "0.1.42", "203.0.113.24", expires, true)
+        }
+        qrPending = info
+        return info
+    }
+
+    override suspend fun qrApprove() {
+        delay(600)
+        val p = qrPending ?: throw GalaxyException.Other(tr("请重新扫码", "Please scan the code again"))
+        qrPending = null
+        if (System.currentTimeMillis() > p.expiresAtMs) {
+            throw GalaxyException.Auth("qr_expired", tr("二维码已过期，请在那台设备上刷新", "The QR code has expired. Refresh it on that device"))
+        }
+    }
+
+    override suspend fun qrReject() {
+        delay(200)
+        qrPending = null
+    }
+
     override fun listConversations(): List<ConversationSummary> {
         seedConversations()
         return conversations.values.map { it.summary() }.sortedByDescending { it.updatedAt }
@@ -537,6 +588,8 @@ internal class MockClient(
         const val UPGRADE_REQUEST_MS = 800L
         const val UPGRADE_INSTALL_MS = 2_500L
         const val UPGRADE_RESTART_MS = 3_500L
+        /** 扫码登录的二维码有效期（与服务器一致，3 分钟） */
+        const val QR_TTL_MS = 180_000L
         val SERVER_RE = Regex("^[A-Za-z0-9.\\-\\[\\]:]+:\\d{1,5}#sha256-[A-Za-z0-9+/_=\\-]{8,}$")
     }
 }

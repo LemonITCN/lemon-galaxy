@@ -20,7 +20,7 @@ pub struct DeviceMeta {
 }
 
 impl DeviceMeta {
-    fn registration(&self, id: &Identity) -> DeviceRegistration {
+    pub(crate) fn registration(&self, id: &Identity) -> DeviceRegistration {
         DeviceRegistration {
             device_id: id.device_id,
             device_pubkey: id.key.public().to_vec(),
@@ -58,7 +58,7 @@ pub struct FirstLogin {
     pub epoch: u32,
 }
 
-fn sign_cert(id: &Identity, meta: &DeviceMeta, secrets: &AccountSecrets, user_id: u64, epoch: u32) -> SignedBlob {
+pub(crate) fn sign_cert(id: &Identity, meta: &DeviceMeta, secrets: &AccountSecrets, user_id: u64, epoch: u32) -> SignedBlob {
     let cert = DeviceCert {
         v: 1,
         account_id: user_id,
@@ -71,7 +71,7 @@ fn sign_cert(id: &Identity, meta: &DeviceMeta, secrets: &AccountSecrets, user_id
     galaxy_crypto::sign_device_cert(secrets, &cert)
 }
 
-async fn upload_cert(api: &Api, cert: &SignedBlob) -> Result<()> {
+pub(crate) async fn upload_cert(api: &Api, cert: &SignedBlob) -> Result<()> {
     let _: OkBody = api.post("/devices/certificate", &CertUploadReq { cert: cert.data.clone(), signature: cert.sig.clone() }).await?;
     Ok(())
 }

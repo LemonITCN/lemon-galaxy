@@ -38,6 +38,7 @@ import cn.lemonit.galaxy.core.bridge.PeerInfo
 import cn.lemonit.galaxy.core.bridge.Permissions
 import cn.lemonit.galaxy.core.bridge.Platform
 import cn.lemonit.galaxy.core.bridge.PointerButton
+import cn.lemonit.galaxy.core.bridge.QrScanInfo
 import cn.lemonit.galaxy.core.bridge.RdpTarget
 import cn.lemonit.galaxy.core.bridge.RiskLevel
 import cn.lemonit.galaxy.core.bridge.ServerInfo
@@ -92,6 +93,7 @@ import uniffi.galaxy_ffi.PeerInfo as FPeerInfo
 import uniffi.galaxy_ffi.Permissions as FPermissions
 import uniffi.galaxy_ffi.Platform as FPlatform
 import uniffi.galaxy_ffi.PointerButton as FPointerButton
+import uniffi.galaxy_ffi.QrScanInfo as FQrScanInfo
 import uniffi.galaxy_ffi.RdpTarget as FRdpTarget
 import uniffi.galaxy_ffi.RecordingInfo as FRecordingInfo
 import uniffi.galaxy_ffi.UpdateInfo as FUpdateInfo
@@ -161,6 +163,7 @@ internal fun CoreConfig.toFfi() = FCoreConfig(dataDir, cacheDir, logLevel, platf
 internal fun FUserInfo.toBridge() = UserInfo(id, username, displayName, aiEnabled, totpEnabled)
 internal fun FServerInfo.toBridge() = ServerInfo(address, name, version)
 internal fun FTotpSetup.toBridge() = TotpSetup(secret, otpauthUri)
+internal fun FQrScanInfo.toBridge() = QrScanInfo(deviceName, deviceKind, platform, osVersion, appVersion, ip, expiresAtMs, grantsControl)
 internal fun FDeviceInfo.toBridge() = DeviceInfo(id, kind.toBridge(), platform.toBridge(), hostname, osVersion, arch, appVersion, online, lanSeen, lastSeenAt, isSelf, updateVersion)
 internal fun FPathInfo.toBridge() = PathInfo(kind.toBridge(), rttMs, remoteAddr)
 internal fun FPermissions.toBridge() = Permissions(view, control, files, terminal, clipboard, audio, aiCap.toBridge())

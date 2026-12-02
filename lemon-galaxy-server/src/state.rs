@@ -248,6 +248,8 @@ pub struct AppState {
     pub relay: Relay,
     pub conns: RwLock<HashMap<ConnId, ConnInfo>>,
     pub logins: Mutex<HashMap<String, PendingLogin>>,
+    /// 扫码登录中的票据（只在内存里，见 qr.rs）
+    pub qr_logins: Mutex<HashMap<String, Arc<crate::qr::QrPending>>>,
     pub rate: RateLimiter,
     pub started_at: i64,
     pub port: u16,

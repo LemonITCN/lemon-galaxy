@@ -77,6 +77,8 @@ struct HostsView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) { connectionState }
             ToolbarItemGroup(placement: .primaryAction) {
+                Button { app.startQrScan() } label: { Image(systemName: "qrcode.viewfinder") }
+                    .accessibilityLabel(loc("qr.scan"))
                 if page == .hosts { filterMenu }
                 addMenu
             }

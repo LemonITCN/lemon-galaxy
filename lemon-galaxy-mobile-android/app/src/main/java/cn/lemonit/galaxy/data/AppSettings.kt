@@ -62,6 +62,8 @@ data class Prefs(
     val terminalInputBox: Boolean = false,
     val lastServer: String = "",
     val lastUsername: String = "",
+    /** 申请过相机权限（之后仍没授权、系统也不再给理由，就只能引导去系统设置开） */
+    val cameraAsked: Boolean = false,
 )
 
 /**
@@ -101,6 +103,7 @@ class AppSettings(private val sp: SharedPreferences?) {
             terminalInputBox = p.getBoolean("terminal_input_box", d.terminalInputBox),
             lastServer = p.getString("last_server", null) ?: "",
             lastUsername = p.getString("last_username", null) ?: "",
+            cameraAsked = p.getBoolean("camera_asked", d.cameraAsked),
         )
     }
 
@@ -129,6 +132,7 @@ class AppSettings(private val sp: SharedPreferences?) {
             putBoolean("terminal_input_box", n.terminalInputBox)
             putString("last_server", n.lastServer)
             putString("last_username", n.lastUsername)
+            putBoolean("camera_asked", n.cameraAsked)
             apply()
         }
     }

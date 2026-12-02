@@ -64,7 +64,7 @@ impl Api {
             Err(_) => (format!("http_{}", status.as_u16()), String::from_utf8_lossy(&bytes).chars().take(200).collect()),
         };
         Err(match status.as_u16() {
-            401 | 423 => ClientError::Auth { code, message },
+            401 | 410 | 423 => ClientError::Auth { code, message },
             403 if code == "must_change_password" || code == "disabled" => ClientError::Auth { code, message },
             403 => ClientError::Permission(message),
             404 => ClientError::NotFound(message),

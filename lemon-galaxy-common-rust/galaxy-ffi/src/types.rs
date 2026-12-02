@@ -128,6 +128,49 @@ pub enum ClientState {
     Offline,
 }
 
+/// 扫码登录：要显示的二维码
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct QrCodeImage {
+    /// 画进二维码的文字
+    pub text: String,
+    /// 点阵边长（不含四周留白，画的时候四周留 4 格）
+    pub size: u32,
+    /// size×size 个格子，按行排列，1 = 深色
+    pub modules: Vec<u8>,
+    /// 有效秒数
+    pub expires_in: u32,
+}
+
+#[derive(uniffi::Enum, Clone, Debug, PartialEq)]
+pub enum QrLoginState {
+    Waiting,
+    /// 手机已扫到，等手机上确认
+    Scanned { username: String, display_name: String },
+    /// 被控端：手机已确认，等本机确认（qr_login_finish）后才登录
+    Approved { username: String, display_name: String, approver: String },
+    /// 已登录
+    Done { username: String, display_name: String, approver: String },
+    Expired,
+    Rejected,
+    Failed { message: String },
+}
+
+/// 手机扫到的登录请求
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct QrScanInfo {
+    pub device_name: String,
+    /// control / worker / mobile
+    pub device_kind: String,
+    pub platform: String,
+    pub os_version: String,
+    pub app_version: String,
+    /// 服务器看到的对方公网 IP
+    pub ip: String,
+    pub expires_at_ms: i64,
+    /// 确认后对方能远程控制那台设备（被控端、带本机被控的主控端）
+    pub grants_control: bool,
+}
+
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoginResult {
     Success,

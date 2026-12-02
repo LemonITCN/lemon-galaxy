@@ -47,6 +47,7 @@ struct SettingsView: View {
                 HStack { Spacer(); InfoButton(text: loc("settings.appLockInfo"), size: 13) }
             }
             .galaxyRow()
+            PermissionsSection()
             Section(loc("settings.defaults")) {
                 Picker(loc("settings.defaultQuality"), selection: $settings.defaultQuality) {
                     ForEach(VideoQuality.allCases) { Text(loc("quality." + $0.rawValue)).tag($0) }
@@ -101,6 +102,7 @@ struct SettingsView: View {
                     Text(loc(account.user?.totpEnabled == true ? "tf.on" : "tf.off")).foregroundStyle(p.secondaryText)
                 }
             }
+            Button { app.startQrScan() } label: { Label(loc("qr.scanEntry"), systemImage: "qrcode.viewfinder") }
             Button(role: .destructive) { confirmLogout = true } label: { Label(loc("settings.logout"), systemImage: "rectangle.portrait.and.arrow.right") }
         }
         .galaxyRow()

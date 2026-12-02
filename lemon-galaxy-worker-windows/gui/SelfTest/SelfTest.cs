@@ -97,6 +97,54 @@ internal static class SelfTest
         Check(ws != null && ws.AutoUpdate && ws.HeadlessDisplay?.Id == "2560x1440" && ws.Autostart.Available && ws.AssistCode == null, "读设置");
         var step = J.Parse("{\"kind\":\"choose_system_user\",\"username\":\"u\",\"display_name\":\"U\",\"default_user\":\"PC\\\\alice\",\"users\":[\"PC\\\\alice\",\"SYSTEM\"],\"can_choose\":true,\"superuser\":\"SYSTEM\"}");
         Check(step != null && step.AS("users").Count == 2 && step.S("default_user") == "PC\\alice" && step.B("can_choose"), "读登录步骤");
+        Check(step != null && ChooseSystemUser.From(step).Approver == null && ChooseSystemUser.From(step).Who == "U（u）", "读登录步骤：密码登录没有 approver");
+
+        // 扫码登录（control.rs 测试里的字面量）
+        Check(Req.Line(8, Req.LoginQrStart("h:7443#sha256-x", false)) == "{\"id\":8,\"req\":{\"op\":\"login_qr_start\",\"server\":\"h:7443#sha256-x\",\"replace_server\":false}}\n", "请求格式：login_qr_start");
+        Check(Req.Line(9, Req.LoginQrStatus()) == "{\"id\":9,\"req\":{\"op\":\"login_qr_status\"}}\n", "请求格式：login_qr_status");
+        var qrLine = J.Parse("{\"id\":10,\"resp\":{\"type\":\"login_qr\",\"qr\":{\"text\":\"lemongalaxy://login?v=1\",\"size\":21,\"modules\":\"" + new string('1', 21 * 21) + "\",\"expires_in\":179,\"state\":{\"kind\":\"scanned\",\"username\":\"u\",\"display_name\":\"U\"}}}}");
+        var qrResp = qrLine?.O("resp") is { } qrj ? new Response(qrj) : null;
+        var qr = qrResp?.J.O("qr") is { } qj ? QrLogin.From(qj) : null;
+        Check(qrResp?.Type == "login_qr" && qr != null && qr.Size == 21 && qr.ExpiresIn == 179 && qr.State.Kind == QrStep.Scanned && qr.State.Username == "u" && qr.State.DisplayName == "U"
+              && QrLoginBox.Parse(qr.Modules, qr.Size)?.Length == 441, "读扫码登录：二维码与已扫码");
+        var failed = J.Parse("{\"kind\":\"failed\",\"message\":\"m\"}");
+        Check(QrStep.From(failed).Kind == QrStep.Failed && QrStep.From(failed).Message == "m" && QrStep.From(J.Parse("{\"kind\":\"expired\"}")).Kind == QrStep.Expired, "读扫码登录：过期、出错");
+        Check(QrLoginBox.Parse("0101", 3) == null && QrLoginBox.Parse("1001", 2) is { } m2 && m2[0] && !m2[1] && !m2[2] && m2[3], "扫码登录：点阵长度不对时不画");
+        var approved = J.Parse("{\"kind\":\"choose_system_user\",\"username\":\"u\",\"display_name\":\"U\",\"default_user\":\"alice\",\"users\":[],\"can_choose\":false,\"superuser\":\"root\",\"approver\":\"iPhone\"}");
+        var cu = approved == null ? null : ChooseSystemUser.From(approved);
+        Check(cu != null && cu.Approver == "iPhone" && !cu.CanChoose && cu.DefaultUser == "alice" && cu.Users.Count == 0, "读扫码登录：手机确认后的选系统用户（approver）");
+    }
+
+    /// <summary>出图用的假二维码点阵（三个定位块 + 定时线 + 伪随机数据；不是真能扫的码）</summary>
+    private static bool[] SampleQr(int n)
+    {
+        var m = new bool[n * n];
+        uint seed = 2026;
+        for (var i = 0; i < m.Length; i++)
+        {
+            seed = seed * 1664525 + 1013904223;
+            m[i] = (seed >> 24) % 2 == 0;
+        }
+        void Finder(int ox, int oy)
+        {
+            for (var y = -1; y <= 7; y++)
+                for (var x = -1; x <= 7; x++)
+                {
+                    int px = ox + x, py = oy + y;
+                    if (px < 0 || py < 0 || px >= n || py >= n) continue;
+                    var ring = Math.Max(Math.Abs(x - 3), Math.Abs(y - 3));
+                    m[py * n + px] = ring != 2 && ring != 4;
+                }
+        }
+        Finder(0, 0);
+        Finder(n - 7, 0);
+        Finder(0, n - 7);
+        for (var i = 8; i < n - 8; i++)
+        {
+            m[6 * n + i] = i % 2 == 0;
+            m[i * n + 6] = i % 2 == 0;
+        }
+        return m;
     }
 
     private const string SampleStatusJson = "{\"version\":\"0.1.0.99\",\"device_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"hostname\":\"DESKTOP-LEMON\",\"data_dir\":\"C:\\\\ProgramData\\\\LemonGalaxy\\\\worker\","
@@ -156,6 +204,22 @@ internal static class SelfTest
         app.Modals.Clear();
         Login.Open(app);
         Capture(p + "login", Shell.Root(app));
+        app.Modals.Clear();
+        // 扫码登录：各状态与手机确认后的本机确认页
+        var sample = SampleQr(29);
+        foreach (var (name, phase) in new[]
+                 {
+                     ("login-qr", QrPhase.Waiting), ("login-qr-scanned", QrPhase.Scanned), ("login-qr-expired", QrPhase.Expired),
+                     ("login-qr-rejected", QrPhase.Rejected), ("login-qr-failed", QrPhase.Failed), ("login-qr-idle", QrPhase.Idle), ("login-qr-loading", QrPhase.Loading),
+                 })
+        {
+            Login.OpenPreview(app, phase, phase is QrPhase.Idle or QrPhase.Loading ? null : sample, 29, "Alice");
+            Capture(p + name, Shell.Root(app));
+            app.Modals.Clear();
+        }
+        Login.OpenPreview(app, QrPhase.Idle, null, 0, "",
+            new ChooseSystemUser("alice", "Alice", "DESKTOP-LEMON\\alice", new List<string> { "DESKTOP-LEMON\\alice", "SYSTEM" }, true, "SYSTEM", "iPhone 17"));
+        Capture(p + "login-qr-confirm", Shell.Root(app));
         app.Modals.Clear();
         _ = app.Confirm(L.T("accounts.signOut.title", "alice"), L.T("accounts.signOut.body"), L.T("accounts.signOut"), true);
         Capture(p + "confirm", Shell.Root(app));

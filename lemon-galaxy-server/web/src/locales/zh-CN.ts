@@ -576,6 +576,7 @@ const messages = {
       'user.reset_totp': '重置用户两步验证',
       'user.revoke_sessions': '注销用户会话',
       'user.login': '用户登录',
+      'user.login_qr': '用户扫码登录',
       'user.login_failed': '用户登录失败',
       'user.locked': '用户被锁定',
       'user.password_change': '用户修改密码',

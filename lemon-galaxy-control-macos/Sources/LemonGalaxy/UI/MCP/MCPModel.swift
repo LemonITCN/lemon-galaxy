@@ -629,13 +629,14 @@ enum MCPNotifier {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    static func post(id: String, title: String, body: String) {
+    /// `section`：点开通知后去哪（"mcp" 回 MCP 页，"permissions" 去设置 → 系统权限）
+    static func post(id: String, title: String, body: String, section: String = "mcp") {
         guard available else { return }
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
         c.sound = .default
-        c.userInfo = ["section": "mcp"]
+        c.userInfo = ["section": section]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil)) { _ in }
     }
 
@@ -649,8 +650,19 @@ enum MCPNotifier {
 final class MCPNotificationHandler: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         let open = response.actionIdentifier != UNNotificationDismissActionIdentifier
+        let section = response.notification.request.content.userInfo["section"] as? String
         DispatchQueue.main.async {
-            if open { MainActor.assumeIsolated { (NSApp.delegate as? AppDelegate)?.showMCP() } }
+            if open {
+                MainActor.assumeIsolated {
+                    let d = NSApp.delegate as? AppDelegate
+                    if section == "permissions" {
+                        d?.showMainWindow()
+                        d?.app?.showPermissions()
+                    } else {
+                        d?.showMCP()
+                    }
+                }
+            }
             done()
         }
     }

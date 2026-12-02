@@ -168,7 +168,13 @@ struct LoginFormView: View {
                 switchConfirm
             } else {
                 switch form.step {
-                case .credentials: credentials
+                case .credentials:
+                    Picker("", selection: Binding(get: { form.mode }, set: { switchMode($0) })) {
+                        Text(loc("login.mode.password")).tag(LoginForm.Mode.password)
+                        Text(loc("login.mode.qr")).tag(LoginForm.Mode.qr)
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    if form.mode == .qr { qrContent } else { credentials }
                 case .totp: totpStep
                 case .changePassword: changeStep
                 }
@@ -183,16 +189,31 @@ struct LoginFormView: View {
                 if form.busy { ProgressView().controlSize(.small) }
                 Spacer()
                 Button(loc("common.cancel")) {
-                    if form.switchPending { form.switchPending = false } else { model.loginForm = nil }
+                    if form.switchPending {
+                        form.switchPending = false
+                    } else {
+                        model.stopQr(form)
+                        model.loginForm = nil
+                    }
                 }
                 .buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
                 if form.switchPending {
                     Button(loc("login.switch.confirm")) {
                         form.switchConfirmed = true
                         form.switchPending = false
-                        model.submitLogin(form)
+                        if form.mode == .qr { model.startQr(form) } else { model.submitLogin(form) }
                     }
                     .buttonStyle(PrimaryButtonStyle(destructive: true)).keyboardShortcut(.defaultAction)
+                } else if form.mode == .qr && form.step == .credentials {
+                    if case .approved = form.qrState {
+                        Button(loc("login.qr.confirm")) { model.finishQr(form) }
+                            .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+                            .disabled(form.busy)
+                    } else if form.qr == nil && !form.qrLoading {
+                        Button(loc("login.qr.get")) { model.startQr(form) }
+                            .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+                            .disabled(!LoginForm.looksLikeServer(form.server.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    }
                 } else {
                     Button(submitTitle) { model.submitLogin(form) }
                         .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
@@ -235,23 +256,30 @@ struct LoginFormView: View {
         }
     }
 
+    private var serverField: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                label(loc("login.server"), info: loc(form.serverLocked ? "login.server.locked" : form.serverInUseOnly ? "login.server.inUse" : "login.server.info"))
+                Spacer()
+                if form.serverLocked {
+                    Button(loc("login.server.change")) { form.serverLocked = false }
+                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(p.accent)
+                }
+            }
+            TextField("host:7443#sha256-…", text: $form.server)
+                .font(.system(size: 12, design: .monospaced))
+                .fieldStyle(invalid: !form.server.isEmpty && !LoginForm.looksLikeServer(form.server.trimmingCharacters(in: .whitespacesAndNewlines)))
+                .disabled(form.serverLocked)
+                .opacity(form.serverLocked ? 0.7 : 1)
+                .onChange(of: form.server) { v in
+                    if form.mode == .qr && (form.qr != nil || form.qrLoading) && v.trimmingCharacters(in: .whitespacesAndNewlines) != form.qrServer { model.stopQr(form) }
+                }
+        }
+    }
+
     private var credentials: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 4) {
-                    label(loc("login.server"), info: loc(form.serverLocked ? "login.server.locked" : form.serverInUseOnly ? "login.server.inUse" : "login.server.info"))
-                    Spacer()
-                    if form.serverLocked {
-                        Button(loc("login.server.change")) { form.serverLocked = false }
-                            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(p.accent)
-                    }
-                }
-                TextField("host:7443#sha256-…", text: $form.server)
-                    .font(.system(size: 12, design: .monospaced))
-                    .fieldStyle(invalid: !form.server.isEmpty && !LoginForm.looksLikeServer(form.server.trimmingCharacters(in: .whitespacesAndNewlines)))
-                    .disabled(form.serverLocked)
-                    .opacity(form.serverLocked ? 0.7 : 1)
-            }
+            serverField
             VStack(alignment: .leading, spacing: 5) {
                 label(loc("login.username"))
                 TextField("", text: $form.username).fieldStyle()
@@ -265,6 +293,105 @@ struct LoginFormView: View {
                 Text(loc("login.systemUser", AppInfo.userName)).font(.system(size: 11.5)).foregroundStyle(p.tertiaryText)
                 InfoButton(text: loc("perm.systemUser.info"))
             }
+        }
+    }
+
+    // MARK: 扫码登录
+
+    private func switchMode(_ m: LoginForm.Mode) {
+        guard m != form.mode else { return }
+        form.mode = m
+        form.error = nil
+        if m == .qr {
+            if LoginForm.looksLikeServer(form.server.trimmingCharacters(in: .whitespacesAndNewlines)) { model.startQr(form) }
+        } else {
+            model.stopQr(form)
+        }
+    }
+
+    @ViewBuilder
+    private var qrContent: some View {
+        if case .approved(let username, let displayName, let approver) = form.qrState {
+            // 手机已确认：本机再确认一次是哪个账号（扫码的人不一定是本机的人）
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "person.crop.circle.badge.checkmark").font(.system(size: 26, weight: .light)).foregroundStyle(p.success).frame(width: 34)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(loc("login.qr.approved", displayName, username, approver)).font(.system(size: 13.5, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(loc("login.qr.approved.body")).font(.system(size: 12.5)).foregroundStyle(p.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.badge.key").font(.system(size: 11)).foregroundStyle(p.tertiaryText)
+                        Text(loc("login.systemUser", AppInfo.userName)).font(.system(size: 11.5)).foregroundStyle(p.tertiaryText)
+                        InfoButton(text: loc("perm.systemUser.info"))
+                    }
+                }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 10).fill(p.success.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.success.opacity(0.3), lineWidth: 0.8))
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                serverField
+                VStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10).fill(Color.white).frame(width: 216, height: 216)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.border, lineWidth: 0.5))
+                        if let qr = form.qr {
+                            QRCodeView(size: Int(qr.size), modules: qr.modules, side: 200).opacity(qrCovered ? 0.12 : 1)
+                        } else if form.qrLoading {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "qrcode").font(.system(size: 72, weight: .ultraLight)).foregroundStyle(Color.black.opacity(0.18))
+                        }
+                        qrOverlay
+                    }
+                    HStack(spacing: 5) {
+                        Text(qrStatusText).font(.system(size: 12)).foregroundStyle(p.secondaryText).multilineTextAlignment(.center)
+                        InfoButton(text: loc("login.qr.info"))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var qrCovered: Bool {
+        switch form.qrState {
+        case .scanned, .expired, .rejected, .failed: return true
+        default: return false
+        }
+    }
+
+    @ViewBuilder
+    private var qrOverlay: some View {
+        switch form.qrState {
+        case .scanned:
+            VStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 40)).foregroundStyle(Color(hex: "#2E9D5B"))
+                Text(loc("login.qr.scanned")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.black.opacity(0.8))
+            }
+        case .expired: qrCover(icon: "clock.arrow.circlepath", title: loc("login.qr.expired"), button: loc("login.qr.refresh"))
+        case .rejected: qrCover(icon: "xmark.circle", title: loc("login.qr.rejected"), button: loc("login.qr.again"))
+        case .failed: qrCover(icon: "exclamationmark.triangle", title: "", button: loc("login.qr.again"))
+        default: EmptyView()
+        }
+    }
+
+    private func qrCover(icon: String, title: String, button: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 30, weight: .light)).foregroundStyle(Color.black.opacity(0.7))
+            if !title.isEmpty { Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.black.opacity(0.8)) }
+            Button(button) { model.startQr(form) }.buttonStyle(PrimaryButtonStyle())
+        }
+    }
+
+    private var qrStatusText: String {
+        switch form.qrState {
+        case .scanned(_, let name): return loc("login.qr.scannedBy", name)
+        case .failed(let m): return m
+        default:
+            return LoginForm.looksLikeServer(form.server.trimmingCharacters(in: .whitespacesAndNewlines)) ? loc("login.qr.hint") : loc("login.qr.needServer")
         }
     }
 

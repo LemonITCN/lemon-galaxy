@@ -236,5 +236,34 @@ if [ "$WIN" = 1 ] && net session >/dev/null 2>&1; then
   cleanup_svc
 fi
 
+# 放在最后：扫码登录会给同一个账号多登记两台设备，前面按空前缀选设备的步骤会受影响
+step "扫码登录：主控端与被控端命令行各扫一次（手机由已登录的开发用主控端代替）"
+# qr_approve <日志>：等日志里出现二维码内容，用已登录的 ctl 确认
+qr_approve() {
+  local log="$1" txt="" i
+  for i in $(seq 1 100); do
+    txt="$(grep -o -E '(二维码：|QR: )lemongalaxy://login\?[^ ]*' "$log" 2>/dev/null | head -1 | sed -E 's/^(二维码：|QR: )//' | tr -d '\r' || true)"
+    [ -n "$txt" ] && break
+    sleep 0.1
+  done
+  [ -n "$txt" ] || fail "没有拿到二维码内容（$log）"
+  "$BIN/galaxy-dev" --data "$WORK/ctl" qr-approve "$txt" | tail -1
+}
+timeout 60 "$BIN/galaxy-dev" --data "$WORK/qrctl" qr-login "$ADDR" >"$WORK/qrctl.log" 2>&1 &
+QP=$!
+qr_approve "$WORK/qrctl.log"
+wait $QP || fail "主控端扫码登录失败"
+grep "扫码登录成功" "$WORK/qrctl.log"
+"$BIN/galaxy-dev" --data "$WORK/qrctl" devices >/dev/null || fail "扫码登录后的会话用不了"
+timeout 60 "$BIN/lemon-galaxy-worker" --data-dir "$WORK/qrworker" login --qr --server "$ADDR" --system-user "$(id -un)" >"$WORK/qrworker.log" 2>&1 </dev/null &
+QP=$!
+qr_approve "$WORK/qrworker.log"
+wait $QP || fail "被控端扫码登录失败"
+grep -E "^(已登录 |Signed in as )" "$WORK/qrworker.log" | head -1
+# 同一张二维码不能再用
+LAST="$(grep -o -E '(二维码：|QR: )lemongalaxy://login\?[^ ]*' "$WORK/qrworker.log" | head -1 | sed -E 's/^(二维码：|QR: )//' | tr -d '\r' || true)"
+"$BIN/galaxy-dev" --data "$WORK/ctl" qr-approve "$LAST" >/dev/null 2>&1 && fail "用过的二维码还能再确认"
+echo "扫码登录通过"
+
 echo
 echo "端到端测试全部通过"

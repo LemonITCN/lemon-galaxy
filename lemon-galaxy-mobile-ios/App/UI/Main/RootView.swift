@@ -54,6 +54,15 @@ struct RootView: View {
                 .environment(\.loc, localization.strings)
                 .environment(\.palette, palette)
         }
+        .fullScreenCover(item: $app.qrLogin) { entry in
+            QrLoginFlow(entry: entry)
+                .environmentObject(app)
+                .environmentObject(account)
+                .environment(\.loc, localization.strings)
+                .environment(\.palette, palette)
+                .tint(palette.accent)
+        }
+        .onOpenURL { app.handleOpenURL($0) }
     }
 }
 

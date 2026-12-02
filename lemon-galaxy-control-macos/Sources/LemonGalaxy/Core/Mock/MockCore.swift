@@ -97,6 +97,47 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
         startLiveSimulation()
     }
 
+    // MARK: 扫码登录（模拟：约 3 秒后「已扫码」，再约 3 秒确认并登录）
+
+    private var qrServer = ""
+    private var qrStep = 0
+
+    override func qrLoginStart(server: String) async throws -> QrCodeImage {
+        await delay(300)
+        guard MockData.isValidServer(server) else {
+            throw GalaxyError.Network(detail: zh ? "无法连接服务器：地址格式不对" : "Cannot reach the server: invalid address")
+        }
+        lock.locked { qrServer = server; qrStep = 0 }
+        let text = "lemongalaxy://login?v=1&s=" + (server.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "") + "&t=mock-ticket-0123456789&k=bW9jay1vbmUtdGltZS1rZXktZm9yLWRlbW8tb25seS0"
+        let m = QRMatrix.make(text)
+        return QrCodeImage(text: text, size: UInt32(m.size), modules: m.modules, expiresIn: 180)
+    }
+
+    override func qrLoginPoll(waitMs: UInt32) async throws -> QrLoginState {
+        await delay(3000)
+        let (step, server) = lock.locked { () -> (Int, String) in qrStep += 1; return (qrStep, qrServer) }
+        if server.isEmpty { throw GalaxyError.Other(detail: zh ? "扫码登录已取消" : "QR sign-in was cancelled") }
+        if step == 1 { return .scanned(username: "alice", displayName: "Alice") }
+        lock.locked { qrServer = "" }
+        finishLogin(server: server, username: "alice")
+        return .done(username: "alice", displayName: "Alice", approver: "iPhone")
+    }
+
+    override func qrLoginCancel() {
+        lock.locked { qrServer = ""; qrStep = 0 }
+    }
+
+    override func qrScan(text: String) async throws -> QrScanInfo {
+        await delay(300)
+        guard text.hasPrefix("lemongalaxy://login?") else {
+            throw GalaxyError.Auth(code: "qr_invalid", detail: zh ? "不是 LemonGalaxy 的登录二维码" : "Not a LemonGalaxy sign-in QR code")
+        }
+        return QrScanInfo(deviceName: "DESKTOP-OFFICE", deviceKind: "worker", platform: "windows", osVersion: "Windows 11 23H2", appVersion: "0.1.0", ip: "203.0.113.24", expiresAtMs: Int64(Date().timeIntervalSince1970 * 1000) + 170_000, grantsControl: true)
+    }
+
+    override func qrApprove() async throws { await delay(300) }
+    override func qrReject() async throws { await delay(200) }
+
     override func completeFirstLogin(newPassword: String) async throws {
         await delay(400)
         guard newPassword.count >= 8 else {

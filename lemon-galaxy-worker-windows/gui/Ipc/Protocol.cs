@@ -169,6 +169,30 @@ internal sealed record LogEntry(long At, string Session, string User, string Kin
     public static LogEntry From(J j) => new(j.L("at"), j.S("session"), j.S("user"), j.S("kind"), j.S("detail"), j.B("ai"));
 }
 
+/// <summary>登录步骤 choose_system_user（control.rs 的 LoginStep::ChooseSystemUser）：选系统用户后发 login_finish。
+/// 扫码登录时 Approver 是在手机上确认的那台手机：界面写明是哪个账号、请本机确认（扫码的人不一定是本机的人）。</summary>
+internal sealed record ChooseSystemUser(string Username, string DisplayName, string DefaultUser, List<string> Users, bool CanChoose, string Superuser, string? Approver)
+{
+    public string Who => DisplayName.Length == 0 ? Username : $"{DisplayName}（{Username}）";
+
+    public static ChooseSystemUser From(J j) => new(j.S("username"), j.S("display_name"), j.S("default_user"), j.AS("users"), j.B("can_choose"), j.S("superuser"),
+        j.SOpt("approver") is { Length: > 0 } a ? a : null);
+}
+
+/// <summary>扫码登录的状态（control.rs 的 QrStep，按 kind 区分）</summary>
+internal sealed record QrStep(string Kind, string Username, string DisplayName, string Message)
+{
+    public const string Waiting = "waiting", Scanned = "scanned", Expired = "expired", Rejected = "rejected", Failed = "failed";
+
+    public static QrStep From(J? j) => j == null ? new(Waiting, "", "", "") : new(j.S("kind", Waiting), j.S("username"), j.S("display_name"), j.S("message"));
+}
+
+/// <summary>扫码登录的二维码与状态（control.rs 的 QrLogin）：Modules 为 Size×Size 个 '0' / '1'（按行，'1' 为深色），ExpiresIn 是还剩几秒</summary>
+internal sealed record QrLogin(string Text, int Size, string Modules, int ExpiresIn, QrStep State)
+{
+    public static QrLogin From(J j) => new(j.S("text"), (int)j.L("size"), j.S("modules"), (int)j.L("expires_in"), QrStep.From(j.O("state")));
+}
+
 /// <summary>服务的回复。type 为 error 时 Code、Message 有值。</summary>
 internal sealed class Response
 {
@@ -218,6 +242,10 @@ internal static class Req
     public static Dictionary<string, object?> LoginSetPassword(string pw) => Op("login_set_password", ("new_password", pw));
     public static Dictionary<string, object?> LoginFinish(string systemUser, bool confirmRoot) => Op("login_finish", ("system_user", systemUser), ("confirm_root", confirmRoot));
     public static Dictionary<string, object?> LoginCancel() => Op("login_cancel");
+    /// <summary>扫码登录：要一张二维码（再发一次即换一张）；回 login_qr，换服务器且本机已有账号时回 login / confirm_server_change</summary>
+    public static Dictionary<string, object?> LoginQrStart(string server, bool replaceServer) => Op("login_qr_start", ("server", server), ("replace_server", replaceServer));
+    /// <summary>扫码登录进行到哪了（界面每秒问一次）：回 login_qr；手机确认后回 login / choose_system_user（带 approver）</summary>
+    public static Dictionary<string, object?> LoginQrStatus() => Op("login_qr_status");
     public static Dictionary<string, object?> Logout(long userId) => Op("logout", ("user_id", userId));
     public static Dictionary<string, object?> SetPolicy(long userId, Policy p, bool confirmRoot) => Op("set_policy", ("user_id", userId), ("policy", p.ToJson()), ("confirm_root", confirmRoot));
     public static Dictionary<string, object?> SetRemoteEnabled(bool on) => Op("set_remote_enabled", ("enabled", on));

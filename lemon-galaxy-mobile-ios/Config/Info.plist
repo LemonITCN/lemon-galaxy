@@ -20,6 +20,19 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>cn.lemonit.galaxy.login</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>lemongalaxy</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>en</string>
@@ -38,7 +51,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the server QR code shown in the LemonGalaxy admin console.</string>
+	<string>Scan QR codes to confirm sign-ins on your other devices or to read the server address from the admin console.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock LemonGalaxy with Face ID.</string>
 	<key>NSLocalNetworkUsageDescription</key>

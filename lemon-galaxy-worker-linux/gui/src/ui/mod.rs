@@ -6,6 +6,7 @@ pub mod assist;
 pub mod login;
 pub mod logs;
 pub mod overview;
+pub mod qr;
 pub mod settings;
 pub mod window;
 
@@ -139,6 +140,10 @@ pub fn install_css() {
 .lg-badge-ai { color: #c64600; background-color: alpha(#e66100, 0.14); }
 .lg-placeholder-title { font-size: 15pt; font-weight: bold; }
 .lg-small { font-size: smaller; }
+/* 扫码登录：二维码区域固定白底，上面的字不跟主题变色 */
+.lg-qr-title { color: #1f1f1f; font-weight: bold; }
+.lg-qr-spinner { color: #6a6a6a; }
+.lg-mode-switcher button { min-width: 96px; }
 "#;
     let p = gtk::CssProvider::new();
     if p.load_from_data(css.as_bytes()).is_ok() {

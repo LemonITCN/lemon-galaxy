@@ -576,6 +576,7 @@ const messages: Messages = {
       'user.reset_totp': 'User 2FA reset',
       'user.revoke_sessions': 'User sessions revoked',
       'user.login': 'User signed in',
+      'user.login_qr': 'User signed in by QR code',
       'user.login_failed': 'User sign-in failed',
       'user.locked': 'User locked out',
       'user.password_change': 'User changed password',

@@ -55,7 +55,10 @@ struct LoginView: View {
         .onAppear {
             if server.isEmpty { server = settings.lastServer }
             if username.isEmpty { username = settings.lastUsername }
+            applyServerPrefill()
         }
+        // 系统相机扫到服务器地址码打开 App
+        .onChange(of: app.serverPrefill) { _ in applyServerPrefill() }
         .sheet(isPresented: $scanning) {
             QRScannerSheet { text in
                 scanning = false
@@ -68,6 +71,15 @@ struct LoginView: View {
                 }
             }
         }
+    }
+
+    private func applyServerPrefill() {
+        guard let s = app.serverPrefill else { return }
+        app.serverPrefill = nil
+        guard step == .credentials else { return }
+        server = s
+        error = nil
+        focus = .username
     }
 
     private var header: some View {

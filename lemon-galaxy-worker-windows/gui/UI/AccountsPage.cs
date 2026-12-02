@@ -161,16 +161,22 @@ internal static class PolicyDialog
     }
 }
 
-/// <summary>登录向导（弹层）：服务器、用户名、密码 → 两步验证码 → 首次登录设新密码 → 选系统用户（SYSTEM 二次确认）。</summary>
+/// <summary>
+/// 登录向导（弹层）：上方两段切换「账号密码 / 扫码登录」，服务器地址两种方式共用。
+/// 账号密码：服务器、用户名、密码 → 两步验证码 → 首次登录设新密码 → 选系统用户（SYSTEM 二次确认）。
+/// 扫码登录：要二维码（login_qr_start），每秒问一次进度（login_qr_status）；手机确认后服务回 choose_system_user（带 approver），
+/// 本机写明是哪个账号、在哪台手机上确认的，再点「登录」才真正登录（扫码的人不一定是本机的人）。
+/// 过期、手机上取消、出错时二维码变淡盖一层说明与按钮，点了重新获取（不自动刷新）。关掉、切回账号密码、改服务器地址都发 login_cancel。
+/// </summary>
 internal sealed class Login
 {
     private enum Step { Creds, Totp, NewPassword, SystemUser }
 
     private readonly AppModel app;
     private Step step = Step.Creds;
-    private bool busy, replaceServer;
+    private bool busy, replaceServer, qrMode, closed;
     private readonly Field server, user, pass, totp, new1, new2;
-    private readonly Border stepBox = new(), sysBox = new();
+    private readonly Border stepBox = new(), sysBox = new(), qrBox = new();
     private readonly TextBlock error = K.Text("", 12, Th.Danger, wrap: true);
     private readonly TextBlock hint = K.Text("", 12.5, Th.Secondary, wrap: true);
     private readonly FrameworkElement spinner = K.Spinner(14);
@@ -180,7 +186,25 @@ internal sealed class Login
     private bool canChoose;
     private FrameworkElement? card;
 
+    // 扫码登录
+    private QrPhase qrPhase = QrPhase.Idle;
+    private bool[]? qrModules;
+    private int qrSize;
+    private string qrText = "", qrScanned = "";
+    /// <summary>每要一张新二维码 / 作废一次加一：旧的回复、旧的轮询都不算</summary>
+    private int qrGen;
+    /// <summary>手机确认后：确认的那台手机</summary>
+    private string? approver;
+
     public static void Open(AppModel app, string? username = null) => new Login(app, username).Show();
+
+    /// <summary>自测出图：直接停在扫码页的某个状态，或手机确认后的本机确认页</summary>
+    internal static void OpenPreview(AppModel app, QrPhase phase, bool[]? modules, int size, string scanned, ChooseSystemUser? confirmed = null)
+    {
+        var l = new Login(app, null) { qrMode = true, qrPhase = phase, qrModules = modules, qrSize = size, qrScanned = scanned };
+        if (confirmed != null) l.ShowChooseUser(confirmed);
+        l.Show();
+    }
 
     private Login(AppModel app, string? username)
     {
@@ -192,6 +216,14 @@ internal sealed class Login
         new1 = K.PasswordField(L.T("login.newPassword"));
         new2 = K.PasswordField(L.T("login.confirm"));
         foreach (var f in new[] { server, user, pass, totp, new1, new2 }) f.Submitted += Submit;
+        // 扫码时改了服务器地址：这张二维码是旧服务器的，作废
+        server.Changed += _ =>
+        {
+            if (!qrMode || step != Step.Creds || qrPhase == QrPhase.Idle) return;
+            QrAbandon();
+            ShowError("");
+            SetQr(QrPhase.Idle);
+        };
         error.Visibility = Visibility.Collapsed;
         spinner.Visibility = Visibility.Collapsed;
     }
@@ -212,32 +244,46 @@ internal sealed class Login
             Dialogs.Buttons(spinner, K.SecondaryButton(L.T("common.cancel"), Close), nextBox));
         card = Dialogs.Card(body, 500);
         app.ShowModal(card);
-        Ui.After(50, () => (server.Text.Length == 0 ? server : user.Text.Length == 0 ? user : pass).FocusInput());
+        if (step == Step.Creds && !qrMode) Ui.After(50, () => (server.Text.Length == 0 ? server : user.Text.Length == 0 ? user : pass).FocusInput());
     }
 
     private void Render()
     {
         stepBox.Child = step switch
         {
-            Step.Creds => K.Col(10,
-                Field(L.T("login.server"), server, L.T("login.server.info")),
-                Field(L.T("login.username"), user),
-                Field(L.T("login.password"), pass)),
+            Step.Creds => K.Col(16,
+                K.Center(K.Segmented(new[] { (false, L.T("qr.tab.password")), (true, L.T("qr.tab.qr")) }, qrMode, SetMode, itemMinWidth: 104, height: 32)),
+                qrMode
+                    ? K.Col(16, Field(L.T("login.server"), server, L.T("login.server.info")), qrBox)
+                    : K.Col(10, Field(L.T("login.server"), server, L.T("login.server.info")), Field(L.T("login.username"), user), Field(L.T("login.password"), pass))),
             Step.Totp => K.Col(12, hint, Field(L.T("login.totp"), totp)),
             Step.NewPassword => K.Col(12, hint, Field(L.T("login.newPassword"), new1, L.T("login.newPassword.info")), Field(L.T("login.confirm"), new2)),
+            // 扫码登录确认：手机图标 + 写明账号与手机
+            _ when approver != null => K.Col(14, K.Row(10, K.Top(K.Icon("phone", 18, Th.Accent)), K.Grow(hint)), Field(L.T("login.systemUser"), sysBox, L.T("policy.systemUser.info"))),
             _ => K.Col(12, hint, Field(L.T("login.systemUser"), sysBox, L.T("policy.systemUser.info"))),
         };
+        if (step == Step.Creds && qrMode) RenderQr();
+        // 扫码页的操作都在二维码框里（获取、刷新、重试），底部只留「取消」
+        if (step == Step.Creds && qrMode)
+        {
+            nextBox.Child = null;
+            return;
+        }
         var title = step switch
         {
             Step.Creds => L.T("login.signIn"),
             Step.Totp => L.T("login.verify"),
             Step.NewPassword => L.T("login.setAndSignIn"),
+            _ when approver != null => L.T("login.signIn"),
             _ => L.T("login.done"),
         };
         var b = W.Primary(title, Submit, shield: app.Rights.NeedsElevation);
         b.IsEnabled = !busy;
         nextBox.Child = b;
     }
+
+    private void RenderQr()
+        => qrBox.Child = QrLoginBox.Panel(qrPhase, qrModules, qrSize, qrScanned, QrStart, !busy, L.T("qr.info"), app.Rights.NeedsElevation);
 
     private void Go(Step s)
     {
@@ -248,7 +294,7 @@ internal sealed class Login
         {
             switch (s)
             {
-                case Step.Creds: pass.FocusInput(); break;
+                case Step.Creds: (qrMode ? server : pass).FocusInput(); break;
                 case Step.Totp: totp.FocusInput(); break;
                 case Step.NewPassword: new1.FocusInput(); break;
             }
@@ -270,8 +316,35 @@ internal sealed class Login
 
     private void Close()
     {
+        closed = true;
+        qrGen++;
         app.CloseModal(card);
         if (app.Client != null) _ = app.Client.Call(Req.LoginCancel());
+    }
+
+    private void SetMode(bool qr)
+    {
+        if (qr == qrMode || busy)
+        {
+            Render();
+            return;
+        }
+        qrMode = qr;
+        ShowError("");
+        if (!qr && qrPhase != QrPhase.Idle)
+        {
+            QrAbandon();
+            SetQr(QrPhase.Idle);
+        }
+        Render();
+        if (!qr)
+        {
+            Ui.After(30, () => (user.Text.Trim().Length == 0 ? user : pass).FocusInput());
+            return;
+        }
+        // 已有服务器地址就直接要二维码（要管理员授权时等用户点按钮，不一切过来就弹 UAC）
+        if (server.Text.Trim().Length > 0 && !app.Rights.NeedsElevation) QrStart();
+        else Ui.After(30, () => server.FocusInput());
     }
 
     private void Submit()
@@ -280,6 +353,10 @@ internal sealed class Login
         Dictionary<string, object?> req;
         switch (step)
         {
+            case Step.Creds when qrMode:
+                // 回车：还没有能扫的二维码时去要一张
+                if (qrPhase is not (QrPhase.Loading or QrPhase.Waiting or QrPhase.Scanned)) QrStart();
+                return;
             case Step.Creds or Step.Totp:
                 if (user.Text.Trim().Length == 0 || pass.Text.Length == 0)
                 {
@@ -319,7 +396,7 @@ internal sealed class Login
                             Go(Step.Totp);
                             return;
                         case "confirm_server_change":
-                            if (await app.Confirm(L.T("login.switch.title"), L.T("login.switch.body", st.L("accounts"), ServerHostOf(st.S("current_server"))), L.T("login.switch.confirm"), true))
+                            if (await ConfirmServerChange(st))
                             {
                                 replaceServer = true;
                                 req["replace_server"] = true;
@@ -331,20 +408,10 @@ internal sealed class Login
                             Go(Step.NewPassword);
                             return;
                         case "choose_system_user":
-                            sysUsers = st.AS("users");
-                            canChoose = st.B("can_choose");
-                            var def = st.S("default_user");
-                            sysUser = sysUsers.FirstOrDefault(u => string.Equals(u, def, StringComparison.OrdinalIgnoreCase)) ?? (sysUsers.Count > 0 ? sysUsers[0] : def);
-                            if (!sysUsers.Contains(sysUser)) sysUsers.Insert(0, sysUser);
-                            var dd = K.Dropdown(sysUsers.Select(u => (u, u)), sysUser, v => sysUser = v, minWidth: 220);
-                            dd.IsEnabled = canChoose;
-                            sysBox.Child = dd;
-                            var name = st.S("display_name");
-                            var who = name.Length == 0 ? st.S("username") : $"{name}（{st.S("username")}）";
-                            hint.Text = canChoose ? L.T("login.sysuser.hint", who) : L.T("login.sysuser.fixed", who, def);
-                            Go(Step.SystemUser);
+                            ShowChooseUser(ChooseSystemUser.From(st));
                             return;
                         case "done":
+                            closed = true;
                             app.ShowToast(L.T("login.signedIn", st.S("username")));
                             app.CloseModal(card);
                             return;
@@ -361,8 +428,16 @@ internal sealed class Login
                     }
                     return;
                 }
-                // 登录失效：回第一步；密码错：清掉密码
-                if (r.Code == ErrorCode.Invalid && req["op"] as string != "login" && (r.Message.Contains("重新登录") || r.Message.Contains("start again"))) Go(Step.Creds);
+                // 登录失效：回第一步（扫码确认后的会话失效了，二维码也要重新获取）；密码错：清掉密码
+                if (r.Code == ErrorCode.Invalid && req["op"] as string != "login" && (r.Message.Contains("重新登录") || r.Message.Contains("start again")))
+                {
+                    if (approver != null)
+                    {
+                        approver = null;
+                        SetQr(QrPhase.Idle);
+                    }
+                    Go(Step.Creds);
+                }
                 if (r.Code == ErrorCode.InvalidCredentials)
                 {
                     Go(Step.Creds);
@@ -376,6 +451,156 @@ internal sealed class Login
         {
             SetBusy(false);
         }
+    }
+
+    private Task<bool> ConfirmServerChange(J st)
+        => app.Confirm(L.T("login.switch.title"), L.T("login.switch.body", st.L("accounts"), ServerHostOf(st.S("current_server"))), L.T("login.switch.confirm"), true);
+
+    /// <summary>选系统用户；扫码登录时写明是哪个账号、在哪台手机上确认的，请本机再确认一次</summary>
+    private void ShowChooseUser(ChooseSystemUser c)
+    {
+        sysUsers = c.Users;
+        canChoose = c.CanChoose;
+        var def = c.DefaultUser;
+        sysUser = sysUsers.FirstOrDefault(u => string.Equals(u, def, StringComparison.OrdinalIgnoreCase)) ?? (sysUsers.Count > 0 ? sysUsers[0] : def);
+        if (!sysUsers.Contains(sysUser)) sysUsers.Insert(0, sysUser);
+        var dd = K.Dropdown(sysUsers.Select(u => (u, u)), sysUser, v => sysUser = v, minWidth: 220);
+        dd.IsEnabled = canChoose;
+        sysBox.Child = dd;
+        approver = c.Approver;
+        hint.Text = c.Approver != null ? L.T("qr.confirm.hint", c.Who, c.Approver)
+            : canChoose ? L.T("login.sysuser.hint", c.Who) : L.T("login.sysuser.fixed", c.Who, def);
+        hint.Foreground = c.Approver != null ? Th.Text : Th.Secondary;
+        Go(Step.SystemUser);
+    }
+
+    // ---------------- 扫码登录 ----------------
+
+    private void SetQr(QrPhase phase, string? scanned = null)
+    {
+        qrPhase = phase;
+        if (phase is QrPhase.Idle or QrPhase.Loading)
+        {
+            qrModules = null;
+            qrSize = 0;
+            qrText = "";
+        }
+        if (scanned != null) qrScanned = scanned;
+        if (step == Step.Creds && qrMode) RenderQr();
+    }
+
+    /// <summary>作废当前这张二维码（服务那边一起作废票据）</summary>
+    private void QrAbandon()
+    {
+        qrGen++;
+        if (app.Client != null) _ = app.Client.Call(Req.LoginCancel());
+    }
+
+    /// <summary>要一张二维码（再要一次即换一张）</summary>
+    private void QrStart()
+    {
+        if (closed || !qrMode || step != Step.Creds || qrPhase == QrPhase.Loading || busy) return;
+        var s = server.Text.Trim();
+        if (s.Length == 0)
+        {
+            ShowError(L.T("qr.missingServer"));
+            server.FocusInput();
+            return;
+        }
+        ShowError("");
+        var gen = ++qrGen;
+        SetQr(QrPhase.Loading);
+        Ui.Run(async () =>
+        {
+            var r = await app.Call(Req.LoginQrStart(s, replaceServer));
+            if (closed || gen != qrGen) return;
+            if (r.Type == "login_qr" && r.J.O("qr") is { } q)
+            {
+                QrApply(QrLogin.From(q));
+                QrPollLater(gen);
+                return;
+            }
+            if (r.Type == "login" && r.J.O("step") is { } st && st.S("kind") == "confirm_server_change")
+            {
+                qrPhase = QrPhase.Idle;
+                if (await ConfirmServerChange(st) && !closed && gen == qrGen)
+                {
+                    replaceServer = true;
+                    QrStart();
+                }
+                else if (!closed) SetQr(QrPhase.Idle);
+                return;
+            }
+            QrFail(r.Ok ? L.T("qr.unexpected") : r.Message);
+        });
+    }
+
+    private void QrFail(string message)
+    {
+        SetQr(QrPhase.Failed);
+        ShowError(message);
+    }
+
+    /// <summary>服务报来的二维码与状态（同一张只更新状态，不重画点阵）</summary>
+    private void QrApply(QrLogin q)
+    {
+        var changed = false;
+        if (qrModules == null || q.Text != qrText)
+        {
+            qrModules = QrLoginBox.Parse(q.Modules, q.Size);
+            qrSize = q.Size;
+            qrText = q.Text;
+            changed = true;
+        }
+        var scanned = qrScanned;
+        QrPhase phase;
+        switch (q.State.Kind)
+        {
+            case QrStep.Scanned:
+                phase = QrPhase.Scanned;
+                scanned = q.State.DisplayName.Length > 0 ? q.State.DisplayName : q.State.Username;
+                break;
+            case QrStep.Expired: phase = QrPhase.Expired; break;
+            case QrStep.Rejected: phase = QrPhase.Rejected; break;
+            case QrStep.Failed:
+                QrFail(q.State.Message);
+                return;
+            default:
+                phase = q.ExpiresIn <= 0 ? QrPhase.Expired : QrPhase.Waiting;
+                break;
+        }
+        if (changed || phase != qrPhase || scanned != qrScanned) SetQr(phase, scanned);
+    }
+
+    /// <summary>一秒后问一次进度（还在等扫码、等手机确认时）</summary>
+    private void QrPollLater(int gen)
+    {
+        if (qrPhase is QrPhase.Waiting or QrPhase.Scanned) Ui.After(1000, () => QrPoll(gen));
+    }
+
+    private void QrPoll(int gen)
+    {
+        if (closed || gen != qrGen || !qrMode || step != Step.Creds) return;
+        Ui.Run(async () =>
+        {
+            // 轮询不弹 UAC：授权过期就按出错处理（点「重试」时会重新授权）
+            var r = app.Client == null ? ControlClient.Gone() : await app.Client.Call(Req.LoginQrStatus());
+            if (closed || gen != qrGen || !qrMode || step != Step.Creds) return;
+            if (r.Type == "login_qr" && r.J.O("qr") is { } q)
+            {
+                QrApply(QrLogin.From(q));
+                QrPollLater(gen);
+                return;
+            }
+            // 手机确认了：本机确认这一步（写明账号与手机），再 login_finish
+            if (r.Type == "login" && r.J.O("step") is { } st && st.S("kind") == "choose_system_user")
+            {
+                qrGen++;
+                ShowChooseUser(ChooseSystemUser.From(st));
+                return;
+            }
+            QrFail(r.Ok ? L.T("qr.unexpected") : r.Message);
+        });
     }
 
     private static string ServerHostOf(string s)

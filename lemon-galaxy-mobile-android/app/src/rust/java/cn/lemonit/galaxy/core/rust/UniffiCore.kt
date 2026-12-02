@@ -35,6 +35,7 @@ import cn.lemonit.galaxy.core.bridge.PeerInfo
 import cn.lemonit.galaxy.core.bridge.PeerListener
 import cn.lemonit.galaxy.core.bridge.PeerSessionInterface
 import cn.lemonit.galaxy.core.bridge.PortForwardInterface
+import cn.lemonit.galaxy.core.bridge.QrScanInfo
 import cn.lemonit.galaxy.core.bridge.RdpTarget
 import cn.lemonit.galaxy.core.bridge.RecordingInfo
 import cn.lemonit.galaxy.core.bridge.SecretPrompt
@@ -134,6 +135,10 @@ internal class UniffiClient(private val c: FGalaxyClient) : GalaxyClientInterfac
     override suspend fun totpSetup(): TotpSetup = ffi { c.totpSetup().toBridge() }
     override suspend fun totpVerify(code: String) = ffi { c.totpVerify(code) }
     override suspend fun totpDisable(code: String) = ffi { c.totpDisable(code) }
+
+    override suspend fun qrScan(text: String): QrScanInfo = ffi { c.qrScan(text).toBridge() }
+    override suspend fun qrApprove() = ffi { c.qrApprove() }
+    override suspend fun qrReject() = ffi { c.qrReject() }
     override fun setLanDiscovery(active: Boolean) = c.setLanDiscovery(active)
 
     override fun devices(): List<DeviceInfo> = c.devices().map { it.toBridge() }

@@ -169,6 +169,20 @@ impl AccountSecrets {
         n.extend_from_slice(&c);
         n
     }
+    /// 扫码登录：手机用二维码里的一次性密钥加密账号机密交给要登录的设备（服务器只转交，没有这把密钥解不开）。
+    /// 绑定票据、账号、epoch 与对方设备 ID，服务器换不了收件人。返回 (nonce, ciphertext)。
+    pub fn seal_for_qr(&self, qr_key: &[u8; 32], ticket: &str, account_id: u64, epoch: u32, device_id: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let plain = postcard::to_stdvec(self).expect("postcard");
+        seal(&qr_kek(qr_key, ticket), &plain, &qr_aad(account_id, epoch, device_id))
+    }
+
+    pub fn open_from_qr(qr_key: &[u8; 32], ticket: &str, account_id: u64, epoch: u32, device_id: &[u8], nonce: &[u8], ct: &[u8]) -> Result<Self> {
+        let mut plain = open(&qr_kek(qr_key, ticket), nonce, ct, &qr_aad(account_id, epoch, device_id))?;
+        let s: Self = postcard::from_bytes(&plain).map_err(|_| CryptoError::Malformed)?;
+        plain.zeroize();
+        Ok(s)
+    }
+
     pub fn unwrap_local(local_key: &[u8; 32], blob: &[u8]) -> Result<Self> {
         if blob.len() < 24 {
             return Err(CryptoError::Malformed);
@@ -178,6 +192,20 @@ impl AccountSecrets {
         plain.zeroize();
         Ok(s)
     }
+}
+
+const QR_DOMAIN: &[u8] = b"lemon-galaxy/qr-login/v1";
+
+fn qr_kek(qr_key: &[u8; 32], ticket: &str) -> [u8; 32] {
+    hkdf32(qr_key, ticket.as_bytes(), QR_DOMAIN)
+}
+
+fn qr_aad(account_id: u64, epoch: u32, device_id: &[u8]) -> Vec<u8> {
+    let mut a = QR_DOMAIN.to_vec();
+    a.extend_from_slice(&account_id.to_be_bytes());
+    a.extend_from_slice(&epoch.to_be_bytes());
+    a.extend_from_slice(device_id);
+    a
 }
 
 // ---------------- XChaCha20-Poly1305 ----------------
@@ -333,6 +361,21 @@ pub fn cert_fingerprint(cert_der: &[u8]) -> String {
 mod tests {
     use super::*;
     use galaxy_proto::{DeviceId, DeviceKind};
+
+    #[test]
+    fn qr_seal_bound_to_recipient() {
+        let s = AccountSecrets::generate();
+        let key: [u8; 32] = random_bytes();
+        let dev = [7u8; 16];
+        let (n, c) = s.seal_for_qr(&key, "ticket-1", 3, 1, &dev);
+        let o = AccountSecrets::open_from_qr(&key, "ticket-1", 3, 1, &dev, &n, &c).unwrap();
+        assert_eq!(o.public(), s.public());
+        // 换设备、换账号、换票据、换密钥都解不开
+        assert!(AccountSecrets::open_from_qr(&key, "ticket-1", 3, 1, &[8u8; 16], &n, &c).is_err());
+        assert!(AccountSecrets::open_from_qr(&key, "ticket-1", 4, 1, &dev, &n, &c).is_err());
+        assert!(AccountSecrets::open_from_qr(&key, "ticket-2", 3, 1, &dev, &n, &c).is_err());
+        assert!(AccountSecrets::open_from_qr(&random_bytes(), "ticket-1", 3, 1, &dev, &n, &c).is_err());
+    }
 
     #[test]
     fn account_wrap_roundtrip() {

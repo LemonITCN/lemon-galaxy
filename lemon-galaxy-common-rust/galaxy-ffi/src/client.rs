@@ -80,6 +80,36 @@ pub(crate) struct Inner {
     models: Mutex<Option<galaxy_proto::api::AiModelsResp>>,
     server_version: Mutex<String>,
     rdp_forwards: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
+    /// 本机正在显示的扫码登录二维码
+    qr: Mutex<Option<Arc<QrRunning>>>,
+    /// 手机最近扫到的登录请求（确认 / 拒绝时用）
+    qr_scan: Mutex<Option<galaxy_client::qr::QrScan>>,
+}
+
+/// 进行中的扫码登录（主控端与被控端共用）
+pub(crate) struct QrRunning {
+    pub(crate) login: galaxy_client::qr::QrLogin,
+    pub(crate) known: std::sync::atomic::AtomicU32,
+}
+
+impl QrRunning {
+    pub(crate) fn image(&self) -> QrCodeImage {
+        let m = self.login.matrix();
+        QrCodeImage { text: self.login.text(), size: m.size, modules: m.modules.iter().map(|b| *b as u8).collect(), expires_in: self.login.expires_in }
+    }
+}
+
+pub(crate) fn qr_scan_info(s: &galaxy_client::qr::QrScan) -> QrScanInfo {
+    QrScanInfo {
+        device_name: s.device.hostname.clone(),
+        device_kind: s.device.kind.as_str().into(),
+        platform: s.device.platform.as_str().into(),
+        os_version: s.device.os_version.clone(),
+        app_version: s.device.app_version.clone(),
+        ip: s.ip.clone(),
+        expires_at_ms: s.expires_at,
+        grants_control: s.grants_control(),
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -510,6 +540,8 @@ impl GalaxyClient {
                 models: Mutex::new(None),
                 server_version: Mutex::new(String::new()),
                 rdp_forwards: Mutex::new(HashMap::new()),
+                qr: Mutex::new(None),
+                qr_scan: Mutex::new(None),
             }),
         })
     }
@@ -561,6 +593,102 @@ impl GalaxyClient {
                     Ok(LoginResult::MustChangePassword)
                 }
             }
+        })
+        .await
+    }
+
+    /// 扫码登录：向服务器要一张二维码（重新调用即换一张）。之后反复 qr_login_poll 等手机确认。
+    pub async fn qr_login_start(&self, server: String) -> Result<QrCodeImage> {
+        let inner = self.inner.clone();
+        run(async move {
+            let addr = ServerAddr::parse(&server).map_err(|e| GalaxyError::Auth { code: "bad_server".into(), detail: e })?;
+            let api = Api::new(addr, &crate::locale())?;
+            let login = galaxy_client::qr::QrLogin::start(api, &inner.identity, &inner.meta).await?;
+            let run = Arc::new(QrRunning { login, known: Default::default() });
+            let img = run.image();
+            if let Some(old) = inner.qr.lock().replace(run) {
+                crate::rt().spawn(async move { old.login.cancel().await });
+            }
+            Ok(img)
+        })
+        .await
+    }
+
+    /// 等扫码登录的状态变化（最多 wait_ms 毫秒，上限 25 秒）。手机确认后直接完成登录，返回 Done。
+    pub async fn qr_login_poll(&self, wait_ms: u32) -> Result<QrLoginState> {
+        use galaxy_client::qr::QrPoll;
+        use std::sync::atomic::Ordering;
+        let inner = self.inner.clone();
+        run(async move {
+            let q = inner.qr.lock().clone().ok_or_else(|| other("没有进行中的扫码登录"))?;
+            let (v, st) = q.login.poll(&inner.identity, &inner.meta, q.known.load(Ordering::Relaxed), wait_ms.min(25_000)).await?;
+            q.known.store(v, Ordering::Relaxed);
+            // 已被取消或换了一张：这次的结果不算
+            let current = inner.qr.lock().as_ref().map(|c| Arc::ptr_eq(c, &q)).unwrap_or(false);
+            Ok(match st {
+                QrPoll::Waiting => QrLoginState::Waiting,
+                QrPoll::Scanned { username, display_name } => QrLoginState::Scanned { username, display_name },
+                QrPoll::Rejected => QrLoginState::Rejected,
+                QrPoll::Expired => QrLoginState::Expired,
+                QrPoll::Failed { code, message } => QrLoginState::Failed { message: if message.is_empty() { code } else { message } },
+                QrPoll::Done { logged, approver } => {
+                    if !current {
+                        return Err(other("扫码登录已取消"));
+                    }
+                    *inner.qr.lock() = None;
+                    let (username, display_name) = (logged.user.username.clone(), logged.user.display_name.clone());
+                    inner.finish_login(q.login.api().clone(), *logged);
+                    QrLoginState::Done { username, display_name, approver }
+                }
+            })
+        })
+        .await
+    }
+
+    /// 关掉二维码：作废这张票据。
+    pub fn qr_login_cancel(&self) {
+        if let Some(q) = self.inner.qr.lock().take() {
+            crate::rt().spawn(async move { q.login.cancel().await });
+        }
+    }
+
+    /// 手机扫到二维码后：看是哪台设备要登录（同时让那台设备显示「已扫码」）。不是登录二维码时报错 qr_invalid。
+    pub async fn qr_scan(&self, text: String) -> Result<QrScanInfo> {
+        let inner = self.inner.clone();
+        run(async move {
+            let api = inner.api()?;
+            let scan = galaxy_client::qr::QrScan::inspect(&api, &text).await?;
+            let info = qr_scan_info(&scan);
+            *inner.qr_scan.lock() = Some(scan);
+            Ok(info)
+        })
+        .await
+    }
+
+    /// 手机上确认登录（对象是最近一次 qr_scan 的那台设备）。
+    pub async fn qr_approve(&self) -> Result<()> {
+        let inner = self.inner.clone();
+        run(async move {
+            let api = inner.api()?;
+            let scan = inner.qr_scan.lock().take().ok_or_else(|| other("请重新扫码"))?;
+            let secrets = inner.secrets.lock().clone().ok_or_else(|| other("这台设备上没有账号密钥，请退出后重新登录"))?;
+            let (uid, epoch) = inner.saved.lock().as_ref().map(|s| (s.user.id, s.epoch)).ok_or_else(|| other("未登录"))?;
+            scan.approve(&api, &secrets, uid, epoch).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 手机上拒绝登录。
+    pub async fn qr_reject(&self) -> Result<()> {
+        let inner = self.inner.clone();
+        run(async move {
+            let api = inner.api()?;
+            let scan = inner.qr_scan.lock().take();
+            if let Some(scan) = scan {
+                scan.reject(&api).await?;
+            }
+            Ok(())
         })
         .await
     }

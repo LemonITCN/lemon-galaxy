@@ -51,6 +51,20 @@ interface GalaxyClientInterface {
     suspend fun totpVerify(code: String)
     suspend fun totpDisable(code: String)
 
+    /*
+     * 扫码登录，手机一侧（已登录时用）：扫到别的设备显示的二维码 → [qrScan] 看是哪台设备要登录（那台设备随即显示「已扫码」）
+     * → 用户点确认 [qrApprove] 或取消 [qrReject]。要登录的设备一侧（qr_login_start / poll / cancel）手机用不到，这里省略。
+     */
+
+    /** 扫到二维码后调。不是登录二维码抛 Auth(qr_invalid)，别的服务器的码 Auth(qr_other_server)，过期 Auth(qr_expired)。 */
+    suspend fun qrScan(text: String): QrScanInfo
+
+    /** 确认登录（对象是最近一次 [qrScan] 的那台设备）。 */
+    suspend fun qrApprove()
+
+    /** 取消（那台设备显示「已在手机上取消」）。 */
+    suspend fun qrReject()
+
     /** 设备列表页打开（持有组播锁）时 true：内核每 10 秒做一次局域网查询。 */
     fun setLanDiscovery(active: Boolean)
 

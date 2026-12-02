@@ -8,7 +8,7 @@
     <!-- 局域网发现：收组播 / 广播回应需要 MulticastLock（protocol.md 第 5 节） -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- 扫码填服务器地址（zxing-android-embedded 会在用时申请） -->
+    <!-- 扫一扫（扫码登录，打开扫码页时申请）、扫码填服务器地址（zxing-android-embedded 会在用时申请） -->
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- 检查更新：下载的新版本 APK 交给系统安装器 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -47,6 +47,25 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            扫码登录链接 lemongalaxy://login?...（系统相机、浏览器扫到电脑上的登录二维码时打开）：
+            中转页把链接交给应用、把已有的主界面带到前台后立即关闭，不会在别的应用的任务里多开一个主界面。
+        -->
+        <activity
+            android:name=".QrLinkActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lemongalaxy" android:host="login" />
             </intent-filter>
         </activity>
 

@@ -56,6 +56,7 @@ class AppContainer(
                 connections.disconnectAll()
                 terminals.closeAll()
                 upgrades.clear()
+                qr.reset()
                 account.onSessionRevoked()
                 appContext?.getString(cn.lemonit.galaxy.R.string.session_revoked)?.let(::toast)
             }
@@ -75,6 +76,8 @@ class AppContainer(
         appContext?.let { c -> runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() } ?: "0.0.0"
     }, toast = ::toast)
     val agents = AgentController(client, scope, defaultMode = { settings.prefs.value.defaultAiMode })
+    /** 扫码登录：手机确认别的设备登录。 */
+    val qr = QrLoginController(client, scope)
 
     init {
         cn.lemonit.galaxy.core.platform.LanDiscovery.onDiscoveryChanged = { active -> runCatching { client.setLanDiscovery(active) } }
@@ -97,6 +100,7 @@ class AppContainer(
         terminals.closeAll()
         connections.disconnectAll()
         upgrades.clear()
+        qr.reset()
         account.logout()
     }
 

@@ -263,6 +263,29 @@ final class DaemonService: @unchecked Sendable {
                         reply.ok(CLoginResult(result: r, info: info(for: auth)))
                     } catch { reply.fail(error) }
                 }
+            case IPCMethod.qrStart:
+                let p = try m.decode(CServer.self)
+                Task {
+                    do { reply.ok(CQrImage(image: try await worker.qrLoginStart(server: p.server))) } catch { reply.fail(error) }
+                }
+            case IPCMethod.qrPoll:
+                let p = try m.decode(CQrWait.self)
+                Task {
+                    do { reply.ok(CQrState(state: try await worker.qrLoginPoll(waitMs: p.waitMs))) } catch { reply.fail(error) }
+                }
+            case IPCMethod.qrFinish:
+                // 与密码登录相同：账号对应到发起登录的用户
+                let sys = auth.uid == 0 ? (Unattended.consoleUser()?.name ?? auth.userName) : auth.userName
+                Task {
+                    do {
+                        let r = try await worker.qrLoginFinish(systemUser: sys)
+                        attachIfNeeded()
+                        reply.ok(CLoginResult(result: r, info: info(for: auth)))
+                    } catch { reply.fail(error) }
+                }
+            case IPCMethod.qrCancel:
+                worker.qrLoginCancel()
+                reply.ok()
             case IPCMethod.logout:
                 let u = try m.decode(CUser.self)
                 if let a = currentService?.accounts().first(where: { $0.userId == u.userId }), !auth.mayManage(a.policy) {
