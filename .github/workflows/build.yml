@@ -625,7 +625,11 @@ jobs:
       - name: 编译驱动与测试工具（x64 Release，不签名）
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -property installationPath
-          & "$vs\MSBuild\Current\Bin\MSBuild.exe" LemonGalaxyDriver.sln /nologo /v:minimal /m /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off
+          # 必须用 64 位 MSBuild：NuGet 版 WDK 只带 x64 / ARM64 的 stampinf、ApiValidator 等，它的 targets 按 MSBuild 进程看到的
+          # PROCESSOR_ARCHITECTURE 选目录；Current\Bin\MSBuild.exe 是 32 位，WOW64 下看到 x86，stampinf 路径落空（TRK0005）
+          $msbuild = "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe"
+          if (-not (Test-Path $msbuild)) { "找不到 64 位 MSBuild：$msbuild"; exit 1 }
+          & $msbuild LemonGalaxyDriver.sln /nologo /v:minimal /m /p:Configuration=Release /p:Platform=x64 /p:SignMode=Off
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-ChildItem build\x64\Release -Recurse | Format-Table FullName, Length -AutoSize | Out-String -Width 300
       - uses: actions/upload-artifact@v7

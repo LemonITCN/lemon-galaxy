@@ -374,7 +374,7 @@
   没有设备时按 devcon install 的做法建根设备 `Root\LemonGalaxyDisplay`，再 `UpdateDriverForPlugAndPlayDevices`（同时把包放进驱动库）；已有设备只更新；之后删掉驱动库里不在用的旧包（按 `%WINDIR%\INF\oem*.inf` 内容认）。
   测试签名包（目录里有 `LemonGalaxyTest.cer`）只在加 `--dev` 或 `LEMON_GALAXY_DEV_DRIVER=1` 时装，先把证书放进本机受信任的根与受信任的发布者；正式包（SignPath 签名）直接装。
   `install-service` 时程序旁边有 `driver\` 包就复制到安装目录并按同样规则装（失败只提示）。卸载删设备、驱动包和测试证书。
-- CI：`build.yml` 新增 `windows-display-driver` 作业（windows-2025，`continue-on-error`，不进 Release）：缺 WDK / Spectre 组件时用 vs_installer 补，WDK 与 SDK 的 NuGet 包取同一版本（以 WDK 最新稳定版为准）并生成 Directory.Build.props/targets 导入，msbuild 编 x64 Release，上传未签名包 `windows-display-driver-x64-unsigned`。还没在 runner 上实跑过，第一次跑完再按日志调。
+- CI：`build.yml` 新增 `windows-display-driver` 作业（windows-2025，`continue-on-error`，不进 Release）：缺 WDK / Spectre 组件时用 vs_installer 补，WDK 与 SDK 的 NuGet 包取同一版本（以 WDK 最新稳定版为准）并生成 Directory.Build.props/targets 导入，msbuild 编 x64 Release，上传未签名包 `windows-display-driver-x64-unsigned`。必须用 64 位 MSBuild（`MSBuild\Current\Bin\amd64\MSBuild.exe`）：NuGet 版 WDK 的 stampinf、ApiValidator 等只有 x64 / ARM64 版，它的 targets 按 MSBuild 进程看到的 `PROCESSOR_ARCHITECTURE` 选工具目录；`Current\Bin\MSBuild.exe` 是 32 位，WOW64 下看到 x86，stampinf 路径落空，作业从加进来到 2026-12-03 一直报 `TRK0005: Failed to locate: "stampinf.exe"`（被 `continue-on-error` 掩住，整次构建仍显示成功）。
 
 **实测（同一台 Windows 11 26200 笔记本，worker 前台跑在控制台会话，主控 galaxy-dev 在 Mac 上）**：
 - 能力 `virtual_display virtual_display_max=3`；1920x1080@60、2560x1440@60、3840x2160@144、1280x720@30 加屏 0.4–0.7 秒、删屏 0.13–0.8 秒，新屏画面直接能开（NVENC 显卡直通 / openh264 都行），删后列表里没有了。
