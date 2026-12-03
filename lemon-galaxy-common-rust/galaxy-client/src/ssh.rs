@@ -65,6 +65,8 @@ struct Handler {
     prompt: Arc<dyn SshPrompt>,
     /// 校验通过后的主机密钥（新的或变了的要存回加密库）
     seen: Arc<Mutex<Option<KnownHostKey>>>,
+    /// 正在等用户确认主机密钥（这段时间不算握手超时）
+    asking: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl client::Handler for Handler {
@@ -84,7 +86,9 @@ impl client::Handler for Handler {
         }
         let changed = self.known.is_some();
         let (p, h, port) = (self.prompt.clone(), self.host.clone(), self.port);
+        self.asking.store(true, std::sync::atomic::Ordering::Relaxed);
         let ok = tokio::task::spawn_blocking(move || p.confirm_host_key(&h, port, &kt, &fp, changed)).await.unwrap_or(false);
+        self.asking.store(false, std::sync::atomic::Ordering::Relaxed);
         if ok {
             *self.seen.lock() = Some(now);
         }
@@ -142,21 +146,29 @@ impl SshSession {
             ..Default::default()
         });
         let seen = Arc::new(Mutex::new(None));
-        let handler = Handler { host: t.host.clone(), port: t.port, known: t.known.clone(), prompt: prompt.clone(), seen: seen.clone() };
+        let asking = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let handler = Handler { host: t.host.clone(), port: t.port, known: t.known.clone(), prompt: prompt.clone(), seen: seen.clone(), asking: asking.clone() };
+        // 先连 TCP、再做 SSH 握手，两步分开计时、分开报错：「连不上」与「连上了但对方不回 SSH」原因完全不同
         let (mut handle, hold) = match t.via {
             SshVia::Direct => {
-                let fut = client::connect(config, (t.host.as_str(), t.port), handler);
-                let h = tokio::time::timeout(Duration::from_secs(20), fut).await.map_err(|_| ClientError::Network(format!("连接 {}:{} 超时", t.host, t.port)))?;
-                (h.map_err(|e| connect_err(e, &t.host, t.port))?, None)
+                let tcp = tokio::time::timeout(TCP_CONNECT_TIMEOUT, tokio::net::TcpStream::connect((t.host.as_str(), t.port)))
+                    .await
+                    .map_err(|_| ClientError::Network(format!("连接 {}:{} 超时：{} 秒内没有连上（地址、端口不对，或网络不通）", t.host, t.port, TCP_CONNECT_TIMEOUT.as_secs())))?
+                    .map_err(|e| ClientError::Network(format!("无法连接 {}:{}：{e}", t.host, t.port)))?;
+                let _ = tcp.set_nodelay(true);
+                (handshake(client::connect_stream(config, tcp, handler), &asking, &t.host, t.port).await?, None)
             }
             SshVia::Device(peer) => {
                 let (send, recv) = peer.open_tcp(&t.host, t.port).await?;
                 let stream = tokio::io::join(recv, send);
-                (client::connect_stream(config, stream, handler).await.map_err(|e| connect_err(e, &t.host, t.port))?, Some(SshViaHold::Device(peer)))
+                (handshake(client::connect_stream(config, stream, handler), &asking, &t.host, t.port).await?, Some(SshViaHold::Device(peer)))
             }
             SshVia::Ssh(jump) => {
-                let ch = jump.handle.channel_open_direct_tcpip(t.host.clone(), t.port as u32, "127.0.0.1", 0).await.map_err(|e| ClientError::Network(format!("跳转主机无法连到 {}:{}：{e}", t.host, t.port)))?;
-                (client::connect_stream(config, ch.into_stream(), handler).await.map_err(|e| connect_err(e, &t.host, t.port))?, Some(SshViaHold::Ssh(jump)))
+                let ch = tokio::time::timeout(TCP_CONNECT_TIMEOUT, jump.handle.channel_open_direct_tcpip(t.host.clone(), t.port as u32, "127.0.0.1", 0))
+                    .await
+                    .map_err(|_| ClientError::Network(format!("跳转主机 {} 秒内没有连到 {}:{}", TCP_CONNECT_TIMEOUT.as_secs(), t.host, t.port)))?
+                    .map_err(|e| ClientError::Network(format!("跳转主机无法连到 {}:{}：{e}", t.host, t.port)))?;
+                (handshake(client::connect_stream(config, ch.into_stream(), handler), &asking, &t.host, t.port).await?, Some(SshViaHold::Ssh(jump)))
             }
         };
         authenticate(&mut handle, &t.username, &t.auth, &prompt).await?;
@@ -546,6 +558,36 @@ impl SshSession {
         rf.shutdown().await.map_err(|e| ClientError::Network(e.to_string()))?;
         progress.on_progress(done, total);
         Ok(())
+    }
+}
+
+/// TCP 连接多久连不上算超时
+const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// 连上以后 SSH 握手（对方的版本行、密钥交换、主机密钥）多久没做完算超时；等用户确认主机密钥的时间不算
+const HANDSHAKE_TIMEOUT_SECS: u32 = 20;
+
+/// 做 SSH 握手，超时按秒数计、跳过等用户确认主机密钥的时间。
+async fn handshake<F>(fut: F, asking: &std::sync::atomic::AtomicBool, host: &str, port: u16) -> Result<Handle<Handler>>
+where
+    F: std::future::Future<Output = std::result::Result<Handle<Handler>, russh::Error>>,
+{
+    tokio::pin!(fut);
+    let mut waited = 0u32;
+    loop {
+        tokio::select! {
+            r = &mut fut => return r.map_err(|e| connect_err(e, host, port)),
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                if !asking.load(std::sync::atomic::Ordering::Relaxed) {
+                    waited += 1;
+                }
+                if waited >= HANDSHAKE_TIMEOUT_SECS {
+                    return Err(ClientError::Network(format!(
+                        "已连上 {host}:{port}，但对方 {HANDSHAKE_TIMEOUT_SECS} 秒内没有完成 SSH 握手。常见原因：本机的代理 / VPN 软件接管了这个连接、\
+                         转给代理节点后连不到服务器（比如服务器只允许特定 IP 登录 SSH），或中间的防火墙拦截了 SSH"
+                    )));
+                }
+            }
+        }
     }
 }
 
