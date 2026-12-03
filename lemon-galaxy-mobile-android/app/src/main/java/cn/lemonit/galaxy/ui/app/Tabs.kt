@@ -1,18 +1,7 @@
 package cn.lemonit.galaxy.ui.app
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import cn.lemonit.galaxy.app.AppPermission
-import cn.lemonit.galaxy.app.AppPermissions
-import cn.lemonit.galaxy.app.PermissionState
-import cn.lemonit.galaxy.app.PermissionStatus
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import androidx.biometric.BiometricManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -23,7 +12,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
-import cn.lemonit.galaxy.BuildConfig
 import cn.lemonit.galaxy.R
 import cn.lemonit.galaxy.app.AppContainer
 import cn.lemonit.galaxy.app.EntryKind
@@ -33,16 +21,10 @@ import cn.lemonit.galaxy.app.Navigator
 import cn.lemonit.galaxy.app.Route
 import cn.lemonit.galaxy.app.Tab
 import cn.lemonit.galaxy.app.TargetRef
-import cn.lemonit.galaxy.app.TotpListState
-import cn.lemonit.galaxy.app.UpdateState
 import cn.lemonit.galaxy.app.userMessage
-import cn.lemonit.galaxy.core.CoreProvider
-import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.VaultData
 import cn.lemonit.galaxy.core.bridge.VaultEntry
 import cn.lemonit.galaxy.core.platform.HoldMulticastLock
-import cn.lemonit.galaxy.data.AppLanguage
-import cn.lemonit.galaxy.data.Prefs
 import cn.lemonit.galaxy.ui.ai.ConversationListScreen
 import cn.lemonit.galaxy.ui.components.ConfirmDialog
 import cn.lemonit.galaxy.ui.components.IosSheet
@@ -63,17 +45,6 @@ import cn.lemonit.galaxy.ui.hosts.MoveDialog
 import cn.lemonit.galaxy.ui.hosts.reachable
 import cn.lemonit.galaxy.ui.hosts.sshViaText
 import cn.lemonit.galaxy.ui.hosts.wakeSentMessage
-import cn.lemonit.galaxy.ui.settings.AboutInfo
-import cn.lemonit.galaxy.ui.settings.ChangePasswordDialog
-import cn.lemonit.galaxy.ui.settings.SettingsActions
-import cn.lemonit.galaxy.ui.settings.SettingsScreen
-import cn.lemonit.galaxy.ui.settings.TotpAddSheet
-import cn.lemonit.galaxy.ui.settings.TotpCodeAlert
-import cn.lemonit.galaxy.ui.settings.TotpRemoveAlert
-import cn.lemonit.galaxy.ui.settings.UnknownSourcesDialog
-import cn.lemonit.galaxy.ui.settings.UpdateActions
-import cn.lemonit.galaxy.ui.settings.UpdateDialog
-import cn.lemonit.galaxy.ui.theme.TerminalThemes
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -83,7 +54,7 @@ fun TabContent(tab: Tab, container: AppContainer, nav: Navigator, openUrl: (Stri
         Tab.HOSTS -> HostsTab(container, nav)
         Tab.AI -> AiTab(container, nav)
         Tab.FILES -> FilesTab(container, nav)
-        Tab.SETTINGS -> SettingsTab(container, nav, openUrl)
+        Tab.SETTINGS -> SettingsTab(nav)
     }
 }
 
@@ -441,230 +412,6 @@ fun FilesTab(container: AppContainer, nav: Navigator) {
             }
         },
     )
-}
-
-@Composable
-fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Unit) {
-    val context = LocalContext.current
-    val prefs by container.settings.prefs.collectAsState()
-    val user by container.account.user.collectAsState()
-    val server by container.account.server.collectAsState()
-    val totp by container.account.totpEnabled.collectAsState()
-    val totpList by container.account.totpList.collectAsState()
-    var language by remember { mutableStateOf(container.settings.language()) }
-    var changePw by remember { mutableStateOf(false) }
-    var totpAdd by remember { mutableStateOf(false) }
-    var totpRemove by remember { mutableStateOf<TotpAuthenticator?>(null) }
-    var totpDisable by remember { mutableStateOf(false) }
-    var logout by remember { mutableStateOf(false) }
-    var unknownSources by remember { mutableStateOf(false) }
-    val updateState by container.updates.state.collectAsState()
-    val updateDialog by container.updates.dialog.collectAsState()
-    val biometric = remember {
-        BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL) ==
-            BiometricManager.BIOMETRIC_SUCCESS
-    }
-    val pwDone = stringResource(R.string.cp_done)
-    val lockVerifyTitle = stringResource(R.string.app_lock_verify)
-    val tfOn = stringResource(R.string.totp_enabled_toast)
-    val tfOff = stringResource(R.string.totp_disabled_toast)
-    val tfAdded = stringResource(R.string.totp_added_toast)
-    val tfRemoved = stringResource(R.string.totp_removed_toast)
-    // 打开设置页（或切回这一页）时刷新两步验证的验证器列表
-    LaunchedEffect(Unit) { container.account.refreshTotp() }
-    // 系统权限：回到前台、申请完、申请记录变了都重新读
-    val activity = context.findActivity()
-    var permissions by remember { mutableStateOf(AppPermissions.states(context, activity, prefs.cameraAsked)) }
-    val refreshPermissions = { permissions = AppPermissions.states(context, activity, container.settings.prefs.value.cameraAsked) }
-    LifecycleResumeEffect(Unit) {
-        refreshPermissions()
-        onPauseOrDispose { }
-    }
-    LaunchedEffect(prefs.cameraAsked) { refreshPermissions() }
-    val cameraRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        container.settings.update { p -> p.copy(cameraAsked = true) }
-        refreshPermissions()
-    }
-    SettingsScreen(
-        prefs = prefs,
-        language = language,
-        user = user,
-        server = server,
-        totpEnabled = totp,
-        themes = TerminalThemes.all(context),
-        about = AboutInfo(
-            appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?",
-            coreVersion = container.core.coreVersion(),
-            mockCore = BuildConfig.USE_MOCK_CORE || CoreProvider.isMock,
-        ),
-        biometricAvailable = biometric,
-        actions = object : SettingsActions {
-            override fun onPrefs(block: (Prefs) -> Prefs) = container.settings.update(block)
-            override fun onLanguage(lang: AppLanguage) {
-                language = lang
-                container.settings.setLanguage(lang)
-            }
-
-            override fun onChangePassword() {
-                changePw = true
-            }
-
-            override fun onTotpAdd() {
-                totpAdd = true
-            }
-
-            override fun onTotpRemove(auth: TotpAuthenticator) {
-                totpRemove = auth
-            }
-
-            override fun onTotpDisable() {
-                totpDisable = true
-            }
-
-            override fun onTotpRetry() = container.account.refreshTotp()
-
-            override fun onLogout() {
-                logout = true
-            }
-
-            // 打开应用锁前先验证一次身份（与 iOS 端一致），防止把自己锁在外面
-            override fun onAppLock(enabled: Boolean) {
-                if (!enabled) {
-                    container.settings.update { it.copy(appLock = false) }
-                    return
-                }
-                val fa = activity as? androidx.fragment.app.FragmentActivity
-                if (fa == null) {
-                    container.settings.update { it.copy(appLock = true) }
-                    return
-                }
-                androidx.biometric.BiometricPrompt(
-                    fa,
-                    androidx.core.content.ContextCompat.getMainExecutor(fa),
-                    object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
-                            container.settings.update { it.copy(appLock = true) }
-                        }
-                    },
-                ).authenticate(
-                    androidx.biometric.BiometricPrompt.PromptInfo.Builder()
-                        .setTitle(lockVerifyTitle)
-                        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-                        .build(),
-                )
-            }
-
-            override fun onExportLog() {
-                val path = container.core.logPath() ?: return
-                runCatching {
-                    val uri = FileProvider.getUriForFile(context, context.packageName + ".updates", File(path))
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    context.startActivity(Intent.createChooser(send, null))
-                }.onFailure { e -> container.toastError(e.userMessage()) }
-            }
-            override fun onLicenses() = nav.push(Route.Licenses)
-            override fun onSource() = openUrl("https://github.com/LemonITCN/lemon-galaxy")
-            override fun onCheckUpdate() {
-                when (container.updates.state.value) {
-                    is UpdateState.Available, is UpdateState.Downloading, is UpdateState.Downloaded -> container.updates.openDialog()
-                    else -> container.updates.check()
-                }
-            }
-
-            override fun onScanLogin() = nav.push(Route.QrScan)
-
-            override fun onPermission(permission: PermissionState) {
-                when (permission.permission) {
-                    AppPermission.CAMERA -> when (permission.status) {
-                        PermissionStatus.REQUEST -> cameraRequest.launch(Manifest.permission.CAMERA)
-                        PermissionStatus.SETTINGS -> AppPermissions.openAppSettings(context)
-                        PermissionStatus.GRANTED -> Unit
-                    }
-                    AppPermission.INSTALL_PACKAGES -> if (permission.status != PermissionStatus.GRANTED) AppPermissions.openInstallSettings(context)
-                }
-            }
-        },
-        update = updateState,
-        permissions = permissions,
-        canExportLog = remember { container.core.logPath()?.let { File(it).isFile } == true },
-        totpList = totpList,
-    )
-    if (updateDialog) {
-        UpdateDialog(
-            updateState,
-            current = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?",
-            actions = object : UpdateActions {
-                override fun onDownload() = container.updates.download()
-                override fun onInstall() {
-                    (updateState as? UpdateState.Downloaded)?.let { installApk(context, it.file, onNeedPermission = { unknownSources = true }, onError = container::toast) }
-                }
-
-                override fun onDismiss() = container.updates.dismissDialog()
-            },
-        )
-    }
-    // 下载完成后直接交给系统安装器（只自动弹一次，之后点「安装」）
-    LaunchedEffect(updateState) {
-        val s = updateState
-        if (s is UpdateState.Downloaded) installApk(context, s.file, onNeedPermission = { unknownSources = true }, onError = container::toast)
-    }
-    if (unknownSources) {
-        UnknownSourcesDialog(
-            onOpenSettings = {
-                runCatching {
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
-                }
-            },
-            onDismiss = { unknownSources = false },
-        )
-    }
-    if (changePw) {
-        ChangePasswordDialog(container.account::changePassword, requireTotp = totp == true, onDone = { container.toast(pwDone) }, onDismiss = { changePw = false })
-    }
-    if (totpAdd && totp != null) {
-        val wasOn = totp == true
-        TotpAddSheet(
-            enabled = wasOn,
-            setup = container.account::totpSetup,
-            add = container.account::totpAdd,
-            onDone = { container.toast(if (wasOn) tfAdded else tfOn) },
-            onDismiss = { totpAdd = false },
-        )
-    }
-    totpRemove?.let { a ->
-        val count = (totpList as? TotpListState.Loaded)?.authenticators?.size ?: 1
-        TotpRemoveAlert(
-            auth = a,
-            isLast = count <= 1,
-            remove = container.account::totpRemove,
-            onDone = { container.toast(if (count <= 1) tfOff else tfRemoved) },
-            onDismiss = { totpRemove = null },
-        )
-    }
-    if (totpDisable) {
-        TotpCodeAlert(
-            title = stringResource(R.string.totp_disable_title),
-            message = stringResource(R.string.totp_disable_message),
-            confirmText = stringResource(R.string.totp_disable),
-            run = container.account::totpDisable,
-            onDone = { container.toast(tfOff) },
-            onDismiss = { totpDisable = false },
-        )
-    }
-    if (logout) {
-        ConfirmDialog(
-            title = stringResource(R.string.settings_logout),
-            message = stringResource(R.string.logout_message),
-            confirmText = stringResource(R.string.settings_logout),
-            destructive = true,
-            onConfirm = {
-                nav.reset()
-                container.sessions.closeAll()
-                container.signOut()
-            },
-            onDismiss = { logout = false },
-        )
-    }
 }
 
 /**

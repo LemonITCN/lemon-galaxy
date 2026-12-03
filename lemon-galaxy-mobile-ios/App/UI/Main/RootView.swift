@@ -69,13 +69,18 @@ struct RootView: View {
 struct MainView: View {
     @EnvironmentObject var app: AppModel
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// 设置页的导航与弹层状态：放在这里，iPad 分屏在两栏 / 单栏之间切换时不丢
+    @StateObject private var settingsModel = SettingsModel()
 
     var body: some View {
-        if sizeClass == .regular {
-            SplitMainView()
-        } else {
-            TabMainView()
+        Group {
+            if sizeClass == .regular {
+                SplitMainView()
+            } else {
+                TabMainView()
+            }
         }
+        .environmentObject(settingsModel)
     }
 }
 
@@ -87,7 +92,7 @@ struct PageView: View {
         case .hosts: NavigationStack { HostsView() }
         case .files: NavigationStack { FilesView() }
         case .ai: AIView()
-        case .settings: NavigationStack { SettingsView() }
+        case .settings: SettingsView()
         }
     }
 }
@@ -146,35 +151,29 @@ struct TabMainView: View {
 }
 
 /// iPad：三栏（与安卓平板一致）——左侧浮动侧栏（标签 + 打开中的会话 + 账号状态）、中间列表、右侧详情。
-/// 设置页没有详情，两栏全宽。详情：会话显示中时是会话；否则文件页是浏览器、AI 页是对话（没选时是新对话）、主机页是提示。
+/// 详情：会话显示中时是会话；否则文件页是浏览器、AI 页是对话（没选时是新对话）、设置页是二级页（没选时是账号与安全）、主机页是提示。
 struct SplitMainView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var sessions: SessionStore
     @EnvironmentObject var account: GalaxyAccount
+    @EnvironmentObject var settingsModel: SettingsModel
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
     @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
-        if app.tab == .settings && !(app.sessionsShown && !sessions.items.isEmpty) {
-            NavigationSplitView(columnVisibility: $columns) {
-                sidebar
-            } detail: {
-                NavigationStack { SettingsView() }
-            }
-            .navigationSplitViewStyle(.balanced)
-        } else {
-            NavigationSplitView(columnVisibility: $columns) {
-                sidebar
-            } content: {
-                PageView(tab: app.tab)
-                    .environment(\.splitLayout, true)
-                    .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
-            } detail: {
-                detail
-            }
-            .navigationSplitViewStyle(.balanced)
+        NavigationSplitView(columnVisibility: $columns) {
+            sidebar
+        } content: {
+            PageView(tab: app.tab)
+                .environment(\.splitLayout, true)
+                .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
+        } detail: {
+            detail
         }
+        .navigationSplitViewStyle(.balanced)
+        // 设置的面板与确认框挂在整个三栏上：中栏首页、右栏二级页打开的都能弹出
+        .modifier(SettingsPresenters())
     }
 
     @ViewBuilder private var detail: some View {
@@ -184,6 +183,9 @@ struct SplitMainView: View {
             switch app.tab {
             case .files: NavigationStack { FilesDetailView() }
             case .ai: NavigationStack { AIDetailView() }
+            case .settings:
+                NavigationStack { SettingsPageView(page: settingsModel.splitPage) }
+                    .id(settingsModel.splitPage)
             default:
                 Text(loc("split.selectItem"))
                     .foregroundStyle(p.tertiaryText)

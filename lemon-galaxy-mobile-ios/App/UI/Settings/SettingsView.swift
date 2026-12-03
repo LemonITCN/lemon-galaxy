@@ -1,262 +1,377 @@
 import SwiftUI
-import LocalAuthentication
+import UIKit
 import GalaxyKit
 
-struct SettingsView: View {
-    @EnvironmentObject var app: AppModel
-    @EnvironmentObject var account: GalaxyAccount
-    @EnvironmentObject var settings: AppSettings
-    @Environment(\.palette) private var p
-    @Environment(\.loc) private var loc
-    @State private var confirmLogout = false
-    @State private var changePassword = false
-    /// 两步验证：添加面板（值 = 打开时是否已开启）、删除 / 关闭的验证码面板
-    @State private var totpAdd: Bool?
-    @State private var totpCode: TotpCodeAction?
-    @State private var shareLog: URL?
+// 设置：首页（账号卡 + 两步验证状态卡 + 分组行）+ 二级页（SettingsPages.swift），三端同一份规范。
+// iPhone：首页是大标题列表，点行压栈进二级页。
+// iPad：三栏的中栏是首页（当前二级页那一行高亮），右栏是二级页，没选时是「账号与安全」。
+// 面板与确认框（修改密码、两步验证、导出日志、退出登录）统一由 SettingsPresenters 挂在外层，在哪一页打开都能弹出。
 
-    // 分组顺序与安卓一致：账号 → 外观 → 终端 → 语言 → 安全 → 系统权限 → 默认设置 → 关于
-    var body: some View {
-        Form {
-            profileSection
-            accountSection
-            if account.user != nil {
-                TwoFactorSection(onAdd: { totpAdd = account.user?.totpEnabled == true }, onCode: { totpCode = $0 })
-            }
-            appearanceSection
-            terminalSection
-            Section(loc("settings.language")) {
-                Picker("", selection: Binding(get: { settings.language }, set: { app.setLanguage($0) })) {
-                    Text(loc("lang.system")).tag("system")
-                    ForEach(Localization.shared.packs) { pack in Text(pack.name).tag(pack.code) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.vertical, 4)
-            }
-            .galaxyRow()
-            Section(loc("settings.security")) {
-                Toggle(isOn: Binding(get: { settings.appLock }, set: setAppLock)) {
-                    HStack(spacing: 14) {
-                        IconTile(symbol: "faceid", color: Color(uiColor: .systemGreen))
-                        Text(loc("settings.appLock")).foregroundStyle(p.text)
-                        InfoButton(text: loc("settings.appLockInfo"), size: 15)
-                    }
-                }
-                .tint(Color(uiColor: .systemGreen))
-            }
-            .galaxyRow()
-            PermissionsSection()
-            Section(loc("settings.defaults")) {
-                Picker(selection: $settings.defaultQuality) {
-                    ForEach(VideoQuality.allCases) { Text(loc("quality." + $0.rawValue)).tag($0) }
-                } label: { TileLabel(title: loc("settings.defaultQuality"), symbol: "display", color: Color(uiColor: .systemIndigo)) }
-                Picker(selection: $settings.remoteMouseMode) {
-                    Text(loc("remote.modeTouch")).tag(false)
-                    Text(loc("remote.modeMouse")).tag(true)
-                } label: { TileLabel(title: loc("settings.defaultInput"), symbol: "computermouse", color: Color(uiColor: .systemOrange)) }
-                Picker(selection: $settings.defaultAiMode) {
-                    ForEach(AiMode.selectable(maxMode: .fullTrust), id: \.self) { Text(loc("mode." + $0.key)).tag($0) }
-                } label: { TileLabel(title: loc("settings.defaultAiMode"), symbol: "sparkles", color: Color(uiColor: .systemPurple)) }
-            }
-            .pickerStyle(.menu)
-            .galaxyRow()
-            aboutSection
-        }
-        .galaxyList()
-        .navigationTitle(loc("nav.settings"))
-        .sheet(isPresented: $changePassword) { ChangePasswordSheet().environmentObject(app).environmentObject(account) }
-        .sheet(isPresented: Binding(get: { totpAdd != nil }, set: { if !$0 { totpAdd = nil } })) {
-            TotpAddSheet(enabled: totpAdd ?? false).environmentObject(app).environmentObject(account)
-        }
-        .sheet(item: $totpCode) { a in TotpCodeSheet(action: a).environmentObject(app).environmentObject(account) }
-        // 打开设置页（或回到这一页）时刷新两步验证的验证器列表
-        .task { await account.refreshTotp() }
-        .sheet(item: Binding(get: { shareLog.map { ShareItem(url: $0) } }, set: { if $0 == nil { shareLog = nil } })) { s in ShareSheet(items: [s.url]) }
-        .alert(loc("settings.logout"), isPresented: $confirmLogout) {
-            Button(loc("common.cancel"), role: .cancel) {}
-            Button(loc("settings.logout"), role: .destructive) { Task { await account.logout() } }
-        } message: { Text(loc("logout.message")) }
-    }
+/// 设置的二级页（首页分组行的顺序）
+enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
+    case account, appearance, terminal, language, remote, ai, privacy, about
+    var id: String { rawValue }
 
-    /// 账号卡片：渐变圆形头像 + 名字 + 用户名（与安卓 ProfileRow 一致）
-    @ViewBuilder private var profileSection: some View {
-        if let u = account.user {
-            Section {
-                HStack(spacing: 14) {
-                    Circle()
-                        .fill(LinearGradient(colors: [p.accent.opacity(0.75), p.accent], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 58, height: 58)
-                        .overlay(Text(String((u.displayName.isEmpty ? u.username : u.displayName).prefix(1)).uppercased())
-                            .font(.title2.weight(.bold)).foregroundStyle(p.accentText))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(u.displayName.isEmpty ? u.username : u.displayName).font(.title3.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
-                        Text(u.username).font(.subheadline).foregroundStyle(p.secondaryText).lineLimit(1)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-            .galaxyRow()
+    var titleKey: String {
+        switch self {
+        case .account: return "settings.accountSecurity"
+        case .appearance: return "settings.appearance"
+        case .terminal: return "settings.terminal"
+        case .language: return "settings.language"
+        case .remote: return "settings.remoteDesktop"
+        case .ai: return "settings.aiAssistant"
+        case .privacy: return "settings.privacyPermissions"
+        case .about: return "settings.aboutApp"
         }
     }
 
-    private var accountSection: some View {
-        Section(loc("settings.account")) {
-            if let s = account.server {
-                HStack(spacing: 14) {
-                    IconTile(symbol: "server.rack", color: Color(uiColor: .systemGray))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(loc("settings.server")).foregroundStyle(p.text)
-                        Text(s.name.isEmpty ? s.address : s.name)
-                            .font(.footnote.monospaced()).foregroundStyle(p.secondaryText).lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer(minLength: 8)
-                    if !s.version.isEmpty { Text("v" + s.version).foregroundStyle(p.secondaryText) }
-                }
-            }
-            navRow(loc("qr.scanEntry"), symbol: "qrcode.viewfinder", color: Color(uiColor: .systemBlue)) { app.startQrScan() }
-            navRow(loc("settings.changePassword"), symbol: "key.fill", color: Color(uiColor: .systemGray)) { changePassword = true }
-            Button { confirmLogout = true } label: {
-                TileLabel(title: loc("settings.logout"), symbol: "rectangle.portrait.and.arrow.right", color: Color(uiColor: .systemRed), titleColor: p.danger)
-            }
-        }
-        .galaxyRow()
-    }
-
-    /// 带彩色图标块、可选右侧值与「>」的一行
-    private func navRow(_ title: String, symbol: String, color: Color, value: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                TileLabel(title: title, symbol: symbol, color: color)
-                Spacer(minLength: 8)
-                if let value { Text(value).foregroundStyle(p.secondaryText) }
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(p.tertiaryText)
-            }
+    var symbol: String {
+        switch self {
+        case .account: return "key.fill"
+        case .appearance: return "paintbrush.fill"
+        case .terminal: return "terminal.fill"
+        case .language: return "globe"
+        case .remote: return "display"
+        case .ai: return "sparkles"
+        case .privacy: return "lock.fill"
+        case .about: return "info.circle"
         }
     }
 
-    private var appearanceSection: some View {
-        Section(loc("settings.appearance")) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(loc("settings.theme")).foregroundStyle(p.text)
-                Picker("", selection: $settings.themeMode) {
-                    ForEach(ThemeMode.allCases) { Text(loc("theme." + $0.rawValue)).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-            .padding(.vertical, 4)
-            VStack(alignment: .leading, spacing: 10) {
-                Text(loc("settings.palette")).foregroundStyle(p.text)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 16) {
-                        ForEach(Palettes.families) { f in swatch(f) }
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-        }
-        .galaxyRow()
-    }
-
-    private func swatch(_ f: PaletteFamily) -> some View {
-        let selected = Palettes.migrate(settings.palette) == f.id
-        let color = Color(hex: p.isDark ? f.accentDark : f.accentLight)
-        return Button { settings.palette = f.id } label: {
-            VStack(spacing: 4) {
-                Circle().fill(color).frame(width: 30, height: 30)
-                    .overlay(Image(systemName: "checkmark").font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(p.isDark && f.darkText ? Color.black : .white).opacity(selected ? 1 : 0))
-                    .padding(4)
-                    .overlay(Circle().stroke(selected ? color : .clear, lineWidth: 2))
-                Text(loc(f.nameKey)).font(.caption).foregroundStyle(selected ? p.text : p.secondaryText)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(loc(f.nameKey))
-    }
-
-    /// 终端：配色预览卡、字号滑块、输入框、询问接续（与安卓一致）
-    private var terminalSection: some View {
-        Section(loc("settings.terminal")) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(loc("settings.terminalTheme")).foregroundStyle(p.text)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(TerminalTheme.all) { t in
-                            TerminalThemeCard(theme: t, selected: settings.terminalTheme == t.id, fontSize: settings.terminalFontSize) {
-                                settings.terminalTheme = t.id
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(loc("settings.fontSize")).foregroundStyle(p.text)
-                    Spacer()
-                    Text("\(Int(settings.terminalFontSize)) pt").foregroundStyle(p.secondaryText)
-                }
-                HStack(spacing: 10) {
-                    Text("A").font(.footnote).foregroundStyle(p.secondaryText)
-                    Slider(value: $settings.terminalFontSize, in: AppSettings.fontRange, step: 1)
-                    Text("A").font(.title3).foregroundStyle(p.secondaryText)
-                }
-            }
-            .padding(.vertical, 4)
-            Toggle(loc("terminal.inputBox"), isOn: $settings.terminalInputBox).tint(Color(uiColor: .systemGreen))
-            Toggle(loc("settings.askResume"), isOn: $settings.askResumeTerminal).tint(Color(uiColor: .systemGreen))
-        }
-        .galaxyRow()
-    }
-
-    private var aboutSection: some View {
-        Section(loc("settings.about")) {
-            LabeledContent(loc("about.version"), value: "\(AppInfo.version) (\(AppInfo.build))")
-            LabeledContent(loc("about.core")) {
-                Text(app.isMock ? loc("about.coreMock", app.account.core.coreVersion) : app.account.core.coreVersion)
-            }
-            if let path = CoreProvider.logPath(isMock: app.isMock) {
-                Button { shareLog = URL(fileURLWithPath: path) } label: {
-                    HStack {
-                        Text(loc("about.exportLog")).foregroundStyle(p.text)
-                        Spacer()
-                        Image(systemName: "square.and.arrow.up").foregroundStyle(p.tertiaryText)
-                    }
-                }
-            }
-            NavigationLink { LicensesView() } label: { Text(loc("about.licenses")).foregroundStyle(p.text) }
-            Link(destination: AppInfo.sourceURL) {
-                HStack {
-                    Text(loc("about.source")).foregroundStyle(p.text)
-                    Spacer()
-                    Image(systemName: "arrow.up.forward.square").foregroundStyle(p.tertiaryText)
-                }
-            }
-        }
-        .galaxyRow()
-    }
-
-    private func setAppLock(_ on: Bool) {
-        let ctx = LAContext()
-        var err: NSError?
-        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
-            app.showToast(loc("appLock.unavailable"), error: true)
-            return
-        }
-        if on {
-            // 打开前先验证一次，避免把自己锁在外面
-            ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: loc("lock.prompt")) { ok, _ in
-                DispatchQueue.main.async { if ok { settings.appLock = true } }
-            }
-        } else {
-            settings.appLock = false
+    var color: Color {
+        switch self {
+        case .account: return Color(uiColor: .systemBlue)
+        case .appearance: return Color(uiColor: .systemIndigo)
+        case .terminal: return Color(hex: "#5A5A60")
+        case .language: return Color(uiColor: .systemTeal)
+        case .remote: return Color(uiColor: .systemOrange)
+        case .ai: return Color(uiColor: .systemPurple)
+        case .privacy: return Color(uiColor: .systemGreen)
+        case .about: return Color(uiColor: .systemGray)
         }
     }
 }
 
-/// 终端配色预览卡：背景、提示符、文字与 6 个常用色（与安卓 TerminalThemeCard 一致）。
+/// 设置的导航与弹层状态。放在 MainView 上，iPhone 与 iPad 共用（分屏切换布局时不丢）。
+@MainActor
+final class SettingsModel: ObservableObject {
+    /// iPhone：首页上压的二级页
+    @Published var path: [SettingsPage] = []
+    /// iPad：右栏的二级页（nil = 账号与安全）
+    @Published var page: SettingsPage?
+    @Published var changePassword = false
+    /// 两步验证：添加面板（值 = 打开时是否已开启）
+    @Published var totpAdd: Bool?
+    /// 两步验证：删除 / 关闭时输验证码的面板
+    @Published var totpCode: TotpCodeAction?
+    @Published var shareLog: URL?
+    @Published var confirmLogout = false
+
+    /// iPad 右栏当前显示的二级页
+    var splitPage: SettingsPage { page ?? .account }
+
+    func open(_ target: SettingsPage, split: Bool) {
+        if split { page = target } else { path = [target] }
+    }
+}
+
+/// 设置标签页：iPhone 是带压栈的导航栈（弹层挂在这里）；iPad 中栏只放首页（弹层挂在整个三栏上）
+struct SettingsView: View {
+    @EnvironmentObject var model: SettingsModel
+    @Environment(\.splitLayout) private var split
+
+    var body: some View {
+        if split {
+            NavigationStack { SettingsHomeView() }
+        } else {
+            NavigationStack(path: $model.path) {
+                SettingsHomeView()
+                    .navigationDestination(for: SettingsPage.self) { SettingsPageView(page: $0) }
+            }
+            .modifier(SettingsPresenters())
+        }
+    }
+}
+
+/// 设置里的面板与确认框：与原来设置页上的完全一样，只是挂到外层
+struct SettingsPresenters: ViewModifier {
+    @EnvironmentObject var app: AppModel
+    @EnvironmentObject var account: GalaxyAccount
+    @EnvironmentObject var model: SettingsModel
+    @Environment(\.loc) private var loc
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $model.changePassword) { ChangePasswordSheet().environmentObject(app).environmentObject(account) }
+            .sheet(isPresented: Binding(get: { model.totpAdd != nil }, set: { if !$0 { model.totpAdd = nil } })) {
+                TotpAddSheet(enabled: model.totpAdd ?? false).environmentObject(app).environmentObject(account)
+            }
+            .sheet(item: $model.totpCode) { a in TotpCodeSheet(action: a).environmentObject(app).environmentObject(account) }
+            .sheet(item: Binding(get: { model.shareLog.map { ShareItem(url: $0) } }, set: { if $0 == nil { model.shareLog = nil } })) { s in
+                ShareSheet(items: [s.url])
+            }
+            .alert(loc("settings.logout"), isPresented: $model.confirmLogout) {
+                Button(loc("common.cancel"), role: .cancel) {}
+                Button(loc("settings.logout"), role: .destructive) { Task { await account.logout() } }
+            } message: { Text(loc("logout.message")) }
+    }
+}
+
+/// 设置首页：账号卡、两步验证状态卡、分组行（彩色图标块 + 标题 + 当前值摘要 + 箭头）、页底标志
+struct SettingsHomeView: View {
+    @EnvironmentObject var app: AppModel
+    @EnvironmentObject var account: GalaxyAccount
+    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var model: SettingsModel
+    @Environment(\.palette) private var p
+    @Environment(\.loc) private var loc
+    @Environment(\.splitLayout) private var split
+    /// 没允许的系统权限个数（回到 App 时重算：可能刚从系统设置改完）
+    @State private var permsNotAllowed = 0
+
+    var body: some View {
+        List {
+            if let u = account.user {
+                // 账号卡与两步验证卡是两张紧挨着的卡片：中间只留小间距
+                Section { accountCard(u) }.tightSectionSpacing(14)
+                Section { twoFactorCard(u) }
+            }
+            Section(loc("settings.account")) {
+                row(.account) {
+                    if account.user != nil { Text(loc(twoFactorOn ? "settings.tfaOnValue" : "settings.tfaOffValue")) }
+                }
+            }
+            Section(loc("settings.general")) {
+                row(.appearance) {
+                    HStack(spacing: 6) {
+                        Text(loc("theme." + settings.themeMode.rawValue))
+                        Circle().fill(p.accent).frame(width: 10, height: 10)
+                    }
+                }
+                row(.terminal) {
+                    let t = TerminalTheme.named(settings.terminalTheme)
+                    HStack(spacing: 8) {
+                        TerminalThemeSwatch(theme: t)
+                        Text("\(t.name) · \(Int(settings.terminalFontSize)) pt")
+                    }
+                }
+                row(.language) { Text(languageName) }
+            }
+            Section(loc("settings.remoteAi")) {
+                row(.remote) {
+                    Text(loc("quality." + settings.defaultQuality.rawValue) + " · " + loc(settings.remoteMouseMode ? "remote.modeMouse" : "remote.modeTouch"))
+                }
+                row(.ai) { Text(loc("mode." + settings.defaultAiMode.key)) }
+            }
+            Section(loc("settings.privacy")) {
+                row(.privacy) {
+                    if permsNotAllowed > 0 {
+                        Text(loc("settings.permsNotAllowed", permsNotAllowed))
+                    } else if settings.appLock {
+                        Text(loc("settings.appLockOn"))
+                    }
+                }
+            }
+            Section(loc("settings.about")) {
+                row(.about) { Text(AppInfo.version) }
+            }
+            Section {
+                VStack(spacing: 6) {
+                    AppMark(size: 28)
+                    Text("LemonGalaxy").font(.footnote).foregroundStyle(p.tertiaryText)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 12)
+                .listRowBackground(Color.clear)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .galaxyList()
+        .environment(\.defaultMinListRowHeight, 48)
+        .navigationTitle(loc("nav.settings"))
+        // 打开设置页（或回到这一页）时刷新验证器列表：两步验证卡片要显示个数
+        .task { await account.refreshTotp() }
+        .onAppear(perform: refreshPermissions)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in refreshPermissions() }
+    }
+
+    /// 与「两步验证」一节同一口径：验证器列表读到了按列表，没读到按账号信息
+    private var twoFactorOn: Bool {
+        account.totpList.authenticators.map { !$0.isEmpty } ?? (account.user?.totpEnabled == true)
+    }
+
+    private var languageName: String {
+        if settings.language == "system" { return loc("lang.system") }
+        return Localization.shared.packs.first { $0.code == settings.language }?.name ?? settings.language
+    }
+
+    private func open(_ page: SettingsPage) { model.open(page, split: split) }
+
+    private func refreshPermissions() {
+        permsNotAllowed = SystemPermission.listed.filter { [.denied, .notDetermined].contains($0.status) }.count
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(p.tertiaryText)
+    }
+
+    /// 分组行：iPad 上当前右栏显示的那一行垫选中色。标题优先：放不下时标题折两行、右侧值省略，标题不挤成省略号
+    private func row<V: View>(_ page: SettingsPage, @ViewBuilder value: () -> V) -> some View {
+        let selected = split && model.splitPage == page
+        return Button { open(page) } label: {
+            HStack(spacing: 8) {
+                TileLabel(title: loc(page.titleKey), symbol: page.symbol, color: page.color)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                Spacer(minLength: 8)
+                value()
+                    .font(.body)
+                    .foregroundStyle(p.secondaryText)
+                    .lineLimit(1)
+                chevron
+            }
+            .contentShape(Rectangle())
+        }
+        .listRowBackground(selected ? p.accent.opacity(p.isDark ? 0.28 : 0.14) : p.card)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// 账号卡：渐变圆形头像 + 显示名 / 用户名与连接状态 / 服务器与版本，点按进「账号与安全」
+    private func accountCard(_ u: UserInfo) -> some View {
+        let name = u.displayName.isEmpty ? u.username : u.displayName
+        return Button { open(.account) } label: {
+            HStack(spacing: 14) {
+                Circle()
+                    .fill(LinearGradient(colors: [p.accent.opacity(0.75), p.accent], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 64, height: 64)
+                    .overlay(Text(String(name.prefix(1)).uppercased()).font(.title2.weight(.bold)).foregroundStyle(p.accentText))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(.title3.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(u.username).lineLimit(1)
+                        StatusDot(color: stateColor, size: 7).padding(.leading, 2)
+                        Text(stateText).lineLimit(1).fixedSize()
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(p.secondaryText)
+                    if let s = account.server {
+                        HStack(spacing: 6) {
+                            Text(s.name.isEmpty ? s.address : s.name)
+                                .font(.footnote.monospaced()).foregroundStyle(p.secondaryText)
+                                .lineLimit(1).truncationMode(.middle)
+                            if !s.version.isEmpty {
+                                Text("v" + s.version).font(.footnote).foregroundStyle(p.tertiaryText).lineLimit(1).fixedSize()
+                            }
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                chevron
+            }
+            .frame(minHeight: 64)
+            .contentShape(Rectangle())
+        }
+        // 右边距与普通行一致，箭头上下对齐
+        .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 20))
+        .listRowBackground(p.card)
+    }
+
+    private var stateColor: Color {
+        switch account.clientState {
+        case .online: return p.success
+        case .connecting: return p.warning
+        case .offline, .loggedOut: return p.offline
+        }
+    }
+
+    private var stateText: String {
+        switch account.clientState {
+        case .online: return loc("status.online")
+        case .connecting: return loc("path.connecting")
+        case .offline, .loggedOut: return loc("status.offline")
+        }
+    }
+
+    /// 两步验证状态卡：已开启点按进「账号与安全」；未开启右侧「开启」直接打开添加验证器面板
+    @ViewBuilder private func twoFactorCard(_ u: UserInfo) -> some View {
+        if twoFactorOn {
+            let count = account.totpList.authenticators.map { a in loc(a.count == 1 ? "settings.authenticatorsOne" : "settings.authenticators", a.count) }
+            Button { open(.account) } label: {
+                HStack(spacing: 8) {
+                    // 「N 个验证器」放不下一行时挪到标题下面一行（英文标题长）
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            TileLabel(title: loc("settings.tfaOnTitle"), symbol: "checkmark.shield.fill", color: Color(uiColor: .systemGreen))
+                                .lineLimit(1)
+                                .fixedSize()
+                            Spacer(minLength: 8)
+                            if let count { Text(count).foregroundStyle(p.secondaryText).lineLimit(1).fixedSize() }
+                        }
+                        HStack(spacing: 14) {
+                            IconTile(symbol: "checkmark.shield.fill", color: Color(uiColor: .systemGreen))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(loc("settings.tfaOnTitle")).foregroundStyle(p.text)
+                                if let count { Text(count).font(.subheadline).foregroundStyle(p.secondaryText).lineLimit(1) }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    chevron
+                }
+                .contentShape(Rectangle())
+            }
+            .listRowBackground(p.card)
+        } else {
+            HStack(spacing: 8) {
+                // 「开启」按钮保持完整，放不下时标题折行
+                TileLabel(title: loc("settings.tfaOffTitle"), symbol: "shield.fill", color: Color(uiColor: .systemOrange))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(loc("settings.tfaTurnOn")) { model.totpAdd = account.user?.totpEnabled == true }
+                    .buttonStyle(TintedCapsuleButtonStyle())
+                    .fixedSize()
+            }
+            .listRowBackground(p.card)
+        }
+    }
+}
+
+/// 强调色浅底的小胶囊按钮（两步验证卡片上的「开启」）
+struct TintedCapsuleButtonStyle: ButtonStyle {
+    @Environment(\.palette) private var p
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 30)
+            .foregroundStyle(p.accent)
+            .background(Capsule().fill(p.accent.opacity(p.isDark ? 0.24 : 0.14)))
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// 终端配色小样：背景色圆角块里 3 个 ANSI 色小点（首页「终端」行的值）
+struct TerminalThemeSwatch: View {
+    let theme: TerminalTheme
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(theme.bgColor)
+            .frame(width: 24, height: 16)
+            .overlay(
+                HStack(spacing: 2) {
+                    ForEach([1, 2, 4], id: \.self) { i in Circle().fill(Color(hex: theme.ansi[i])).frame(width: 4, height: 4) }
+                }
+            )
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Color(uiColor: .separator), lineWidth: 0.5))
+    }
+}
+
+/// 终端配色预览卡：背景、提示符、文字与 6 个常用色（与安卓 TerminalThemeCard 一致），宽度填满所在网格列。
 struct TerminalThemeCard: View {
     let theme: TerminalTheme
     let selected: Bool
@@ -284,18 +399,22 @@ struct TerminalThemeCard: View {
                     }
                     .padding(.top, 6)
                 }
+                .lineLimit(1)
                 .padding(11)
-                .frame(width: 140, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(t.bgColor))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(selected ? p.accent : Color(uiColor: .separator), lineWidth: selected ? 2.5 : 0.5))
                 Text(t.name).font(selected ? .caption.weight(.medium) : .caption)
                     .foregroundStyle(selected ? p.accent : p.secondaryText).lineLimit(1)
-                    .frame(width: 140, alignment: .leading)
                     .padding(.leading, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(t.name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

@@ -515,7 +515,6 @@
     <string name="theme_system">跟随系统</string>
     <string name="theme_light">浅色</string>
     <string name="theme_dark">深色</string>
-    <string name="settings_palette">配色</string>
     <string name="palette_galaxy">星河</string>
     <string name="palette_lemon">柠檬</string>
     <string name="palette_ocean">海湾</string>
@@ -523,21 +522,14 @@
     <string name="palette_rose">玫瑰</string>
     <string name="settings_dynamic_color">动态取色</string>
     <string name="settings_dynamic_color_info">使用壁纸的颜色（Android 12 及以上），开启后上面的配色不再生效。</string>
-    <string name="settings_terminal_theme">终端配色</string>
-    <string name="settings_font_size">终端字号</string>
     <string name="settings_language">语言</string>
     <string name="lang_system">跟随系统</string>
-    <string name="settings_security">安全</string>
     <string name="settings_app_lock">应用锁</string>
     <string name="app_lock_info">打开应用或从后台回来时，需要指纹、面容或锁屏密码解锁。</string>
     <string name="app_lock_unavailable">请先在手机上设置锁屏</string>
     <string name="lock_title">LemonGalaxy 已锁定</string>
     <string name="lock_unlock">解锁</string>
     <string name="lock_prompt">解锁 LemonGalaxy</string>
-    <string name="settings_defaults">默认设置</string>
-    <string name="settings_default_quality">远程画面画质</string>
-    <string name="settings_default_ai_mode">AI 权限档位</string>
-    <string name="settings_default_input">远程桌面操作方式</string>
     <string name="settings_about">关于</string>
     <string name="about_version">版本</string>
     <string name="about_core">内核</string>
@@ -750,4 +742,37 @@
     <string name="totp_err_invalid">验证码不正确</string>
     <string name="totp_err_current_invalid">已有验证器的验证码不正确</string>
     <string name="totp_err_last">这个账号要求开启两步验证，不能删除最后一个验证器</string>
+    <!-- 设置首页（账号卡 + 分组行）与二级页 -->
+    <string name="settings_account_security">账号与安全</string>
+    <string name="settings_general">通用</string>
+    <string name="settings_remote_ai">远程与 AI</string>
+    <string name="settings_remote_desktop">远程桌面</string>
+    <string name="settings_ai_assistant">AI 助手</string>
+    <string name="settings_privacy">隐私</string>
+    <string name="settings_privacy_permissions">隐私与权限</string>
+    <string name="settings_about_app">关于 LemonGalaxy</string>
+    <string name="settings_tf_card_on">两步验证已开启</string>
+    <string name="settings_tf_card_off">两步验证未开启</string>
+    <string name="settings_tf_turn_on">开启</string>
+    <plurals name="settings_tf_authenticators">
+        <item quantity="other">%d 个验证器</item>
+    </plurals>
+    <string name="settings_tf_value_on">已开启两步验证</string>
+    <string name="settings_tf_value_off">未开启两步验证</string>
+    <plurals name="settings_perm_missing">
+        <item quantity="other">%d 项未授权</item>
+    </plurals>
+    <string name="settings_app_lock_on">应用锁已开启</string>
+    <string name="settings_display_name">显示名</string>
+    <string name="settings_group_sign_in">登录</string>
+    <string name="settings_group_accent">配色</string>
+    <string name="settings_group_terminal_colors">配色</string>
+    <string name="settings_group_font_size">字号</string>
+    <string name="settings_group_input">输入</string>
+    <string name="settings_group_default_quality">默认画质</string>
+    <string name="settings_group_default_input">默认操作方式</string>
+    <string name="settings_group_default_ai_mode">默认权限档位</string>
+    <string name="settings_group_info">信息</string>
+    <string name="settings_group_more">更多</string>
+    <string name="settings_version_fmt">版本 %s</string>
 </resources>

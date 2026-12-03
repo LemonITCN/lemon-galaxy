@@ -114,6 +114,7 @@ fun RouteContent(route: Route, container: AppContainer, nav: Navigator, showBack
         is Route.NewConversation -> ChatRoute(null, route.target, container, nav, showBack)
         is Route.EditEntry -> EditorRoute(route, container, nav)
         Route.Licenses -> LicensesScreen(onBack = { nav.pop() }, onOpen = openUrl)
+        is Route.Settings -> SettingsPageRoute(route.page, nav, showBack)
         Route.QrScan -> QrScanRoute(container, nav)
         Route.QrConfirm -> QrConfirmRoute(container, nav)
     }

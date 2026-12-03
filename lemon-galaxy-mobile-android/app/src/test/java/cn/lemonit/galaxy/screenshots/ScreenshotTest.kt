@@ -122,7 +122,11 @@ import cn.lemonit.galaxy.ui.remote.RecordingSavedDialog
 import cn.lemonit.galaxy.core.bridge.RecordingInfo
 import cn.lemonit.galaxy.ui.settings.AboutInfo
 import cn.lemonit.galaxy.ui.settings.SettingsActions
-import cn.lemonit.galaxy.ui.settings.SettingsScreen
+import cn.lemonit.galaxy.ui.settings.SettingsHomeScreen
+import cn.lemonit.galaxy.ui.settings.SettingsModel
+import cn.lemonit.galaxy.ui.settings.SettingsPageScreen
+import cn.lemonit.galaxy.app.SettingsPage
+import cn.lemonit.galaxy.core.bridge.ClientState
 import cn.lemonit.galaxy.ui.settings.TotpAddSheet
 import cn.lemonit.galaxy.ui.settings.TotpRemoveAlert
 import cn.lemonit.galaxy.ui.settings.TwoFactorSection
@@ -152,6 +156,8 @@ import org.robolectric.annotation.GraphicsMode
 
 private const val PHONE_ZH = "zh-rCN-w400dp-h860dp-port-xhdpi"
 private const val PHONE_EN = "en-rUS-w400dp-h860dp-port-xhdpi"
+private const val PHONE_TALL_ZH = "zh-rCN-w400dp-h1100dp-port-xhdpi"
+private const val PHONE_TALL_EN = "en-rUS-w400dp-h1100dp-port-xhdpi"
 private const val PHONE_LONG_ZH = "zh-rCN-w400dp-h1900dp-port-xhdpi"
 private const val PHONE_LONG_EN = "en-rUS-w400dp-h1900dp-port-xhdpi"
 private const val PHONE_LAND_ZH = "zh-rCN-w860dp-h400dp-land-xhdpi"
@@ -1101,24 +1107,40 @@ class ScreenshotTest {
         override fun onSource() = Unit
     }
 
-    private fun settings(dark: Boolean) = shot("settings", dark) {
-        SettingsScreen(
-            prefs = Prefs(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, terminalTheme = "nord", terminalFontSize = 14, appLock = true),
-            language = if (zh) AppLanguage.ZH else AppLanguage.EN,
-            user = Fixtures.user,
-            server = Fixtures.server,
-            totpEnabled = true,
-            themes = TerminalThemes.all(context),
-            about = AboutInfo("0.1.0", "0.1.0-mock", true),
-            biometricAvailable = true,
-            actions = noSettingsActions,
-            update = UpdateState.Available(MockData.update(zh)),
-            permissions = listOf(
-                PermissionState(AppPermission.CAMERA, if (dark) PermissionStatus.REQUEST else PermissionStatus.SETTINGS),
-                PermissionState(AppPermission.INSTALL_PACKAGES, PermissionStatus.GRANTED),
-            ),
-            totpList = TotpListState.Loaded(totpAuths()),
-        )
+    /** 设置各页的示例数据：已开启两步验证（2 个验证器）、有新版本、相机没授权。 */
+    private fun settingsModel(dark: Boolean, totpOn: Boolean = true) = SettingsModel(
+        prefs = Prefs(
+            themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT,
+            terminalTheme = "nord",
+            terminalFontSize = 14,
+            appLock = true,
+            defaultQuality = VideoQuality.HD,
+        ),
+        language = if (zh) AppLanguage.ZH else AppLanguage.EN,
+        user = Fixtures.user.copy(totpEnabled = totpOn),
+        server = Fixtures.server,
+        totpEnabled = totpOn,
+        themes = TerminalThemes.all(context),
+        about = AboutInfo("0.1.0", "0.1.0-mock", true),
+        biometricAvailable = true,
+        clientState = ClientState.ONLINE,
+        update = UpdateState.Available(MockData.update(zh)),
+        permissions = listOf(
+            PermissionState(AppPermission.CAMERA, if (dark) PermissionStatus.REQUEST else PermissionStatus.SETTINGS),
+            PermissionState(AppPermission.INSTALL_PACKAGES, PermissionStatus.GRANTED),
+        ),
+        canExportLog = true,
+        totpList = TotpListState.Loaded(if (totpOn) totpAuths() else emptyList()),
+    )
+
+    /** 设置首页：账号卡 + 两步验证状态卡 + 分组行。 */
+    private fun settingsHome(dark: Boolean, name: String = "settings_home", totpOn: Boolean = true) = shot(name, dark) {
+        SettingsHomeScreen(settingsModel(dark, totpOn), noSettingsActions)
+    }
+
+    /** 设置的二级页（手机上压栈打开，带返回）。 */
+    private fun settingsPage(page: SettingsPage, dark: Boolean) = shot("settings_${page.name.lowercase()}", dark) {
+        SettingsPageScreen(page, settingsModel(dark), noSettingsActions, onBack = {})
     }
 
     // ---------------- 两步验证（一个账号多个验证器） ----------------
@@ -1180,11 +1202,60 @@ class ScreenshotTest {
 
     @Test fun settingsTotpRemoveLastZhDark() = totpRemove(true, true, "settings_totp_remove_last")
 
+    @Test @Config(qualifiers = PHONE_TALL_ZH)
+    fun settingsHomeZhLight() = settingsHome(false)
+
+    @Test @Config(qualifiers = PHONE_TALL_EN)
+    fun settingsHomeEnDark() = settingsHome(true)
+
+    /** 两步验证未开启：橙色状态卡 + 「开启」按钮。 */
+    @Test @Config(qualifiers = PHONE_TALL_ZH)
+    fun settingsHomeTotpOffZhLight() = settingsHome(false, "settings_home_tf_off", totpOn = false)
+
+    @Test @Config(qualifiers = PHONE_TALL_EN)
+    fun settingsHomeTotpOffEnDark() = settingsHome(true, "settings_home_tf_off", totpOn = false)
+
+    @Test @Config(qualifiers = PHONE_TALL_ZH)
+    fun settingsAccountZhLight() = settingsPage(SettingsPage.ACCOUNT, false)
+
+    @Test @Config(qualifiers = PHONE_TALL_EN)
+    fun settingsAccountEnDark() = settingsPage(SettingsPage.ACCOUNT, true)
+
+    @Test fun settingsAppearanceZhLight() = settingsPage(SettingsPage.APPEARANCE, false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun settingsAppearanceEnDark() = settingsPage(SettingsPage.APPEARANCE, true)
+
     @Test @Config(qualifiers = PHONE_LONG_ZH)
-    fun settingsZhLight() = settings(false)
+    fun settingsTerminalZhLight() = settingsPage(SettingsPage.TERMINAL, false)
 
     @Test @Config(qualifiers = PHONE_LONG_EN)
-    fun settingsEnDark() = settings(true)
+    fun settingsTerminalEnDark() = settingsPage(SettingsPage.TERMINAL, true)
+
+    @Test fun settingsLanguageZhLight() = settingsPage(SettingsPage.LANGUAGE, false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun settingsLanguageEnDark() = settingsPage(SettingsPage.LANGUAGE, true)
+
+    @Test fun settingsRemoteZhLight() = settingsPage(SettingsPage.REMOTE, false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun settingsRemoteEnDark() = settingsPage(SettingsPage.REMOTE, true)
+
+    @Test fun settingsAiZhLight() = settingsPage(SettingsPage.AI, false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun settingsAiEnDark() = settingsPage(SettingsPage.AI, true)
+
+    @Test fun settingsPrivacyZhLight() = settingsPage(SettingsPage.PRIVACY, false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun settingsPrivacyEnDark() = settingsPage(SettingsPage.PRIVACY, true)
+
+    @Test fun settingsAboutZhLight() = settingsPage(SettingsPage.ABOUT, false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun settingsAboutEnDark() = settingsPage(SettingsPage.ABOUT, true)
 
     // ---------------- 平板双栏（真实 AppContainer + 模拟内核） ----------------
 
@@ -1278,11 +1349,49 @@ class ScreenshotTest {
         app("app_sessions_capsule", true, c, nav, settle = 2500)
     }
 
+    /** 平板设置三栏：侧栏 + 设置首页（中栏）+ 默认的「账号与安全」（右栏，首页那一行高亮）。 */
     @Test @Config(qualifiers = TABLET_EN)
     fun tabletSettingsEnDark() {
         val c = appContainer(true)
         val nav = Navigator(Tab.SETTINGS)
-        app("app_settings", true, c, nav, settle = 600)
+        app("app_settings", true, c, nav, settle = 1200) { c.account.totpList.value is TotpListState.Loaded }
+    }
+
+    /**
+     * 手机：真实 AppContainer + 模拟内核走一遍设置宿主：点首页「账号与安全」压栈进二级页，
+     * 在二级页里点「修改密码」，面板由宿主弹出；返回后回到设置首页。
+     */
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun appSettingsSubpageDialogZhLight() {
+        val c = appContainer(false)
+        val nav = Navigator(Tab.SETTINGS)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            GalaxyTheme(mode = ThemeMode.LIGHT) {
+                Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) { MainRoute(c, remember { nav }) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("账号与安全").performClick()
+        compose.waitForIdle()
+        assertEquals(Route.Settings(SettingsPage.ACCOUNT), nav.top)
+        compose.onNodeWithText("修改密码").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("当前密码").assertExists()
+        captureScreenRoboImage(fileFor("app_settings_subpage_dialog", false))
+        nav.pop()
+        compose.waitForIdle()
+        compose.onNodeWithText("隐私与权限").assertExists()
+    }
+
+    /** 平板上选了「外观」：中栏那一行高亮，右栏换成外观页。 */
+    @Test @Config(qualifiers = TABLET_ZH)
+    fun tabletSettingsAppearanceZhLight() {
+        val c = appContainer(false)
+        val nav = Navigator(Tab.SETTINGS).apply { push(Route.Settings(SettingsPage.APPEARANCE)) }
+        app("app_settings_appearance", false, c, nav, settle = 1200) { c.account.totpList.value is TotpListState.Loaded }
     }
 
     /**

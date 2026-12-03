@@ -62,6 +62,7 @@ import cn.lemonit.galaxy.app.QrLink
 import cn.lemonit.galaxy.app.RdpLinks
 import cn.lemonit.galaxy.app.Route
 import cn.lemonit.galaxy.app.SecretPromptBroker
+import cn.lemonit.galaxy.app.SettingsPage
 import cn.lemonit.galaxy.app.Tab
 import cn.lemonit.galaxy.core.CoreProvider
 import cn.lemonit.galaxy.ui.components.ButtonStyle
@@ -266,44 +267,42 @@ fun MainRoute(container: AppContainer, navigator: Navigator = remember { Navigat
     }
     ResumeSheetHost(container, nav)
     val c = Galaxy.colors
-    when {
-        top != null && top.fullscreen -> RouteContent(top, container, nav, showBack = true, openUrl = openUrl)
-        wide -> Row(Modifier.fillMaxSize().background(c.groupedBackground)) {
-            Sidebar(container, nav, compact = LocalConfiguration.current.screenWidthDp < 1000)
-            if (nav.tab == Tab.SETTINGS && top == null) {
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    TabContent(Tab.SETTINGS, container, nav, openUrl)
-                }
-            } else {
+    // 设置标签下建好设置宿主：首页与各二级页共用数据与操作，面板与确认框在宿主里统一弹出
+    SettingsHostProvider(container, nav, openUrl, active = nav.tab == Tab.SETTINGS) {
+        when {
+            top != null && top.fullscreen -> RouteContent(top, container, nav, showBack = true, openUrl = openUrl)
+            // 平板 / 横屏：侧栏 + 中栏（380，标签页首页）+ 右栏（打开的页面）
+            wide -> Row(Modifier.fillMaxSize().background(c.groupedBackground)) {
+                Sidebar(container, nav, compact = LocalConfiguration.current.screenWidthDp < 1000)
                 Box(Modifier.width(380.dp).fillMaxHeight()) {
                     TabContent(nav.tab, container, nav, openUrl)
                 }
                 Box(Modifier.width(0.5.dp).fillMaxHeight().background(c.opaqueSeparator))
                 Box(Modifier.weight(1f).fillMaxHeight()) {
-                    if (top != null) {
-                        RouteContent(top, container, nav, showBack = nav.stack.size > 1 || top is Route.EditEntry || top is Route.FileEditor || top is Route.Licenses, openUrl = openUrl)
-                    } else if (nav.tab == Tab.AI) {
+                    when {
+                        top != null -> RouteContent(top, container, nav, showBack = nav.stack.size > 1 || top is Route.EditEntry || top is Route.FileEditor || top is Route.Licenses, openUrl = openUrl)
                         // AI 页右侧没有打开的对话时就是一个新对话
-                        ChatRoute(null, null, container, nav, showBack = false)
-                    } else {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        nav.tab == Tab.AI -> ChatRoute(null, null, container, nav, showBack = false)
+                        // 设置：还没选二级页时右栏默认是「账号与安全」
+                        nav.tab == Tab.SETTINGS -> SettingsPageRoute(SettingsPage.ACCOUNT, nav, showBack = false)
+                        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(stringResource(R.string.select_item), style = Galaxy.type.body, color = c.tertiaryLabel)
                         }
                     }
                 }
             }
-        }
-        else -> AnimatedContent(
-            targetState = PhoneScreen(top, nav.stack.size),
-            transitionSpec = { pushTransition(initialState, targetState) },
-            contentKey = { it.route ?: nav.tab },
-            label = "nav",
-        ) { screen ->
-            val r = screen.route
-            if (r != null) {
-                RouteContent(r, container, nav, showBack = true, openUrl = openUrl)
-            } else {
-                TabsHome(container, nav, openUrl)
+            else -> AnimatedContent(
+                targetState = PhoneScreen(top, nav.stack.size),
+                transitionSpec = { pushTransition(initialState, targetState) },
+                contentKey = { it.route ?: nav.tab },
+                label = "nav",
+            ) { screen ->
+                val r = screen.route
+                if (r != null) {
+                    RouteContent(r, container, nav, showBack = true, openUrl = openUrl)
+                } else {
+                    TabsHome(container, nav, openUrl)
+                }
             }
         }
     }

@@ -1,21 +1,24 @@
 package cn.lemonit.galaxy.ui.settings
 
-import android.os.Build
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -26,52 +29,48 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.lemonit.galaxy.R
-import cn.lemonit.galaxy.app.AppPermission
 import cn.lemonit.galaxy.app.PermissionState
 import cn.lemonit.galaxy.app.PermissionStatus
-import cn.lemonit.galaxy.app.SELECTABLE_MODES
+import cn.lemonit.galaxy.app.SettingsPage
 import cn.lemonit.galaxy.app.TotpListState
 import cn.lemonit.galaxy.app.UpdateState
-import cn.lemonit.galaxy.core.bridge.AiMode
+import cn.lemonit.galaxy.core.bridge.ClientState
 import cn.lemonit.galaxy.core.bridge.ServerInfo
 import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.UserInfo
 import cn.lemonit.galaxy.data.AppLanguage
-import cn.lemonit.galaxy.data.AppSettings
 import cn.lemonit.galaxy.data.Prefs
-import cn.lemonit.galaxy.data.VideoQuality
 import cn.lemonit.galaxy.ui.ai.modeLabel
-import cn.lemonit.galaxy.ui.components.ActivityIndicator
 import cn.lemonit.galaxy.ui.components.BadgeDot
 import cn.lemonit.galaxy.ui.components.ButtonSize
 import cn.lemonit.galaxy.ui.components.ButtonStyle
 import cn.lemonit.galaxy.ui.components.Chevron
-import cn.lemonit.galaxy.ui.components.CircleGlyph
 import cn.lemonit.galaxy.ui.components.GroupedSection
-import cn.lemonit.galaxy.ui.components.InfoButton
+import cn.lemonit.galaxy.ui.components.IconRowInset
+import cn.lemonit.galaxy.ui.components.IconTile
 import cn.lemonit.galaxy.ui.components.InlinePage
 import cn.lemonit.galaxy.ui.components.IosButton
-import cn.lemonit.galaxy.ui.components.IosSlider
 import cn.lemonit.galaxy.ui.components.LargeTitlePage
 import cn.lemonit.galaxy.ui.components.ListRow
-import cn.lemonit.galaxy.ui.components.MenuPickerRow
 import cn.lemonit.galaxy.ui.components.PageMargin
-import cn.lemonit.galaxy.ui.components.SegmentedControl
-import cn.lemonit.galaxy.ui.components.ToggleRow
 import cn.lemonit.galaxy.ui.components.separatorInset
-import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.components.StatusDot
+import cn.lemonit.galaxy.ui.icons.AppMark
 import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
 import cn.lemonit.galaxy.ui.theme.Palette
 import cn.lemonit.galaxy.ui.theme.TerminalTheme
-import cn.lemonit.galaxy.ui.theme.ThemeMode
 
 interface SettingsActions {
     fun onPrefs(block: (Prefs) -> Prefs)
@@ -81,6 +80,9 @@ interface SettingsActions {
     fun onAppLock(enabled: Boolean)
     fun onLicenses()
     fun onSource()
+
+    /** 打开设置的二级页（手机上压栈，平板换右栏）。 */
+    fun onOpen(page: SettingsPage) = Unit
 
     /** 关于 - 检查更新；有新版本时点它重新打开更新弹框。 */
     fun onCheckUpdate() = Unit
@@ -109,306 +111,368 @@ interface SettingsActions {
 
 data class AboutInfo(val appVersion: String, val coreVersion: String, val mockCore: Boolean)
 
-@Composable
-fun SettingsScreen(
-    prefs: Prefs,
-    language: AppLanguage,
-    user: UserInfo?,
-    server: ServerInfo?,
-    totpEnabled: Boolean?,
-    themes: List<TerminalTheme>,
-    about: AboutInfo,
-    biometricAvailable: Boolean,
-    actions: SettingsActions,
-    update: UpdateState = UpdateState.Idle,
-    permissions: List<PermissionState> = emptyList(),
-    canExportLog: Boolean = false,
-    totpList: TotpListState = TotpListState.Loading,
+/** 设置首页与各二级页显示用的数据：宿主从各控制器收集，截图测试直接构造。 */
+data class SettingsModel(
+    val prefs: Prefs,
+    val language: AppLanguage,
+    val user: UserInfo?,
+    val server: ServerInfo?,
+    val totpEnabled: Boolean?,
+    val themes: List<TerminalTheme>,
+    val about: AboutInfo,
+    val biometricAvailable: Boolean,
+    val clientState: ClientState = ClientState.ONLINE,
+    val update: UpdateState = UpdateState.Idle,
+    val permissions: List<PermissionState> = emptyList(),
+    val canExportLog: Boolean = false,
+    val totpList: TotpListState = TotpListState.Loading,
 ) {
+    /** 当前终端配色（找不到时用列表第一个）。 */
+    val terminalTheme: TerminalTheme? get() = themes.firstOrNull { it.id == prefs.terminalTheme } ?: themes.firstOrNull()
+
+    /** 两步验证是否开着：列表读到后以列表为准（与「两步验证」一节一致）；账号信息还没有时为空。 */
+    val twoFactorOn: Boolean?
+        get() {
+            val enabled = totpEnabled ?: return null
+            return (totpList as? TotpListState.Loaded)?.authenticators?.isNotEmpty() ?: enabled
+        }
+
+    /** 验证器个数；列表还没读到时为空（不写个数）。 */
+    val authenticatorCount: Int? get() = (totpList as? TotpListState.Loaded)?.authenticators?.size
+
+    /** 还没允许的系统权限个数。 */
+    val missingPermissions: Int get() = permissions.count { it.status != PermissionStatus.GRANTED }
+
+    /** 有新版本（可下载或已下载待安装）：首页「关于」一行加红点。 */
+    val updateBadge: Boolean get() = update is UpdateState.Available || update is UpdateState.Downloaded
+}
+
+/** 二级页的标题（也是首页那一行的文字）。 */
+fun SettingsPage.titleRes(): Int = when (this) {
+    SettingsPage.ACCOUNT -> R.string.settings_account_security
+    SettingsPage.APPEARANCE -> R.string.settings_appearance
+    SettingsPage.TERMINAL -> R.string.settings_terminal
+    SettingsPage.LANGUAGE -> R.string.settings_language
+    SettingsPage.REMOTE -> R.string.settings_remote_desktop
+    SettingsPage.AI -> R.string.settings_ai_assistant
+    SettingsPage.PRIVACY -> R.string.settings_privacy_permissions
+    SettingsPage.ABOUT -> R.string.settings_about_app
+}
+
+/** 终端一行的图标块颜色（石墨深灰）。 */
+@Composable
+private fun graphiteTile(): Color = if (Galaxy.colors.isDark) Galaxy.colors.gray2 else Palette.GRAPHITE.lightAccent
+
+/**
+ * 设置首页：账号卡、两步验证状态卡，下面是分组行（彩色图标块 + 标题 + 当前值摘要 + 箭头），点进二级页。
+ * [selected] 是平板右栏正在显示的二级页（那一行高亮）；手机上为空。
+ */
+@Composable
+fun SettingsHomeScreen(model: SettingsModel, actions: SettingsActions, selected: SettingsPage? = null) {
     val c = Galaxy.colors
+    val prefs = model.prefs
+    val twoFactorOn = model.twoFactorOn
     LargeTitlePage(stringResource(R.string.settings_title)) {
-        item("account") {
-            GroupedSection {
-                ProfileRow(user)
+        item("account_card") {
+            GroupedSection { AccountCard(model) { actions.onOpen(SettingsPage.ACCOUNT) } }
+        }
+        if (model.user != null && twoFactorOn != null) {
+            item("two_factor_card") {
+                GroupedSection {
+                    TwoFactorCard(twoFactorOn, model.authenticatorCount, onOpen = { actions.onOpen(SettingsPage.ACCOUNT) }, onTurnOn = actions::onTotpAdd)
+                }
             }
+        }
+        item("group_account") {
             GroupedSection(header = stringResource(R.string.settings_account)) {
-                ListRow(
-                    title = stringResource(R.string.settings_server),
-                    subtitle = server?.address,
-                    subtitleStyle = Galaxy.type.footnote.copy(fontFamily = FontFamily.Monospace),
-                    icon = Lucide.Server, iconBackground = c.gray,
-                    value = server?.let { "v" + it.version },
+                PageRow(
+                    SettingsPage.ACCOUNT, Lucide.KeyRound, c.blue, selected, actions,
+                    value = twoFactorOn?.let { stringResource(if (it) R.string.settings_tf_value_on else R.string.settings_tf_value_off) },
                 )
-                ListRow(stringResource(R.string.settings_scan_login), icon = Lucide.ScanQrCode, iconBackground = c.blue, chevron = true, onClick = actions::onScanLogin)
-                ListRow(stringResource(R.string.settings_change_password), icon = Lucide.KeyRound, iconBackground = c.gray, chevron = true, onClick = actions::onChangePassword)
-                ListRow(stringResource(R.string.settings_logout), icon = Lucide.LogOut, iconBackground = c.red, titleColor = c.red, onClick = actions::onLogout)
             }
-            if (totpEnabled != null) TwoFactorSection(totpEnabled, totpList, actions)
         }
-        item("appearance") {
-            GroupedSection(header = stringResource(R.string.settings_appearance)) {
-                ControlRow(stringResource(R.string.settings_theme)) {
-                    val modes = ThemeMode.entries
-                    SegmentedControl(modes.map { stringResource(it.label) }, modes.indexOf(prefs.themeMode), { i -> actions.onPrefs { it.copy(themeMode = modes[i]) } })
+        item("group_general") {
+            GroupedSection(header = stringResource(R.string.settings_general)) {
+                PageRow(SettingsPage.APPEARANCE, Lucide.Paintbrush, c.indigo, selected, actions) {
+                    ValueText(stringResource(prefs.themeMode.label))
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(c.accent))
                 }
-                ControlRow(stringResource(R.string.settings_palette)) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        Palette.entries.forEach { p ->
-                            Swatch(p, selected = prefs.palette == p && !prefs.dynamicColor) { actions.onPrefs { it.copy(palette = p, dynamicColor = false) } }
-                        }
+                PageRow(SettingsPage.TERMINAL, Lucide.SquareTerminal, graphiteTile(), selected, actions) {
+                    model.terminalTheme?.let { t ->
+                        TerminalSwatch(t)
+                        Spacer(Modifier.width(8.dp))
+                        ValueText("${t.name} · ${prefs.terminalFontSize}")
                     }
                 }
-                val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                ToggleRow(
-                    stringResource(R.string.settings_dynamic_color),
-                    checked = prefs.dynamicColor && dynamicSupported,
-                    onCheckedChange = { on -> actions.onPrefs { it.copy(dynamicColor = on) } },
-                    enabled = dynamicSupported,
-                    titleAccessory = { InfoButton(stringResource(R.string.settings_dynamic_color_info)) },
+                PageRow(SettingsPage.LANGUAGE, Lucide.Globe, c.teal, selected, actions, value = stringResource(model.language.label))
+            }
+        }
+        item("group_remote_ai") {
+            GroupedSection(header = stringResource(R.string.settings_remote_ai)) {
+                PageRow(
+                    SettingsPage.REMOTE, Lucide.Monitor, c.orange, selected, actions,
+                    value = stringResource(prefs.defaultQuality.label) + " · " + stringResource(if (prefs.remoteMouseMode) R.string.rd_mode_mouse else R.string.rd_mode_touch),
+                )
+                PageRow(SettingsPage.AI, Lucide.Sparkles, c.purple, selected, actions, value = stringResource(modeLabel(prefs.defaultAiMode)))
+            }
+        }
+        item("group_privacy") {
+            val missing = model.missingPermissions
+            GroupedSection(header = stringResource(R.string.settings_privacy)) {
+                PageRow(
+                    SettingsPage.PRIVACY, Lucide.Lock, c.green, selected, actions,
+                    value = when {
+                        missing > 0 -> pluralStringResource(R.plurals.settings_perm_missing, missing, missing)
+                        prefs.appLock -> stringResource(R.string.settings_app_lock_on)
+                        else -> null
+                    },
                 )
             }
         }
-        item("terminal") {
-            GroupedSection(header = stringResource(R.string.settings_terminal)) {
-                ControlRow(stringResource(R.string.settings_terminal_theme)) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        themes.forEach { t ->
-                            TerminalThemeCard(t, prefs.terminalTheme == t.id, prefs.terminalFontSize) { actions.onPrefs { it.copy(terminalTheme = t.id) } }
-                        }
-                    }
-                }
-                ControlRow(
-                    stringResource(R.string.settings_font_size),
-                    value = "${prefs.terminalFontSize} sp",
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("A", style = Galaxy.type.footnote, color = c.secondaryLabel)
-                        IosSlider(
-                            value = prefs.terminalFontSize.toFloat(),
-                            onValueChange = { v -> actions.onPrefs { it.copy(terminalFontSize = kotlin.math.round(v).toInt()) } },
-                            valueRange = AppSettings.TERMINAL_FONT_MIN.toFloat()..AppSettings.TERMINAL_FONT_MAX.toFloat(),
-                            steps = AppSettings.TERMINAL_FONT_MAX - AppSettings.TERMINAL_FONT_MIN - 1,
-                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                        )
-                        Text("A", style = Galaxy.type.title3, color = c.secondaryLabel)
-                    }
-                }
-                ToggleRow(stringResource(R.string.terminal_input_box), prefs.terminalInputBox, { on -> actions.onPrefs { it.copy(terminalInputBox = on) } })
-                ToggleRow(stringResource(R.string.settings_ask_resume), prefs.askResumeTerminal, { on -> actions.onPrefs { it.copy(askResumeTerminal = on) } })
-            }
-        }
-        item("language") {
-            GroupedSection(header = stringResource(R.string.settings_language)) {
-                Box(Modifier.padding(horizontal = PageMargin, vertical = 12.dp)) {
-                    val langs = AppLanguage.entries
-                    SegmentedControl(langs.map { stringResource(it.label) }, langs.indexOf(language), { actions.onLanguage(langs[it]) })
-                }
-            }
-        }
-        item("security") {
-            GroupedSection(header = stringResource(R.string.settings_security)) {
-                ToggleRow(
-                    stringResource(R.string.settings_app_lock),
-                    checked = prefs.appLock,
-                    onCheckedChange = actions::onAppLock,
-                    icon = Lucide.Fingerprint, iconBackground = c.green,
-                    enabled = biometricAvailable || prefs.appLock,
-                    titleAccessory = { InfoButton(stringResource(if (biometricAvailable) R.string.app_lock_info else R.string.app_lock_unavailable)) },
-                )
-            }
-        }
-        if (permissions.isNotEmpty()) {
-            item("permissions") {
-                GroupedSection(header = stringResource(R.string.settings_permissions)) {
-                    permissions.forEach { p -> PermissionRow(p) { actions.onPermission(p) } }
-                }
-            }
-        }
-        item("defaults") {
-            GroupedSection(header = stringResource(R.string.settings_defaults)) {
-                MenuPickerRow(
-                    stringResource(R.string.settings_default_quality),
-                    VideoQuality.entries, prefs.defaultQuality, { stringResource(it.label) },
-                    { q -> actions.onPrefs { it.copy(defaultQuality = q) } },
-                    icon = Lucide.Monitor, iconBackground = c.indigo,
-                )
-                MenuPickerRow(
-                    stringResource(R.string.settings_default_input),
-                    listOf(false, true), prefs.remoteMouseMode,
-                    { stringResource(if (it) R.string.rd_mode_mouse else R.string.rd_mode_touch) },
-                    { m -> actions.onPrefs { it.copy(remoteMouseMode = m) } },
-                    icon = Lucide.Mouse, iconBackground = c.orange,
-                )
-                MenuPickerRow(
-                    stringResource(R.string.settings_default_ai_mode),
-                    SELECTABLE_MODES, prefs.defaultAiMode, { stringResource(modeLabel(it)) },
-                    { m: AiMode -> actions.onPrefs { it.copy(defaultAiMode = m) } },
-                    icon = Lucide.Sparkles, iconBackground = c.purple,
-                )
-            }
-        }
-        item("about") {
+        item("group_about") {
             GroupedSection(header = stringResource(R.string.settings_about)) {
-                ListRow(stringResource(R.string.about_version), value = about.appVersion)
-                ListRow(
-                    stringResource(R.string.about_core),
-                    value = if (about.mockCore) stringResource(R.string.about_core_mock, about.coreVersion) else about.coreVersion,
-                )
-                UpdateRow(update, about.appVersion, actions::onCheckUpdate)
-                if (canExportLog) {
-                    ListRow(
-                        stringResource(R.string.about_export_log),
-                        onClick = actions::onExportLog,
-                        trailing = { Icon(Lucide.Share, null, tint = c.tertiaryLabel, modifier = Modifier.size(18.dp)) },
-                    )
+                PageRow(SettingsPage.ABOUT, Lucide.Info, c.gray, selected, actions) {
+                    ValueText(model.about.appVersion)
+                    if (model.updateBadge) {
+                        Spacer(Modifier.width(8.dp))
+                        BadgeDot()
+                    }
                 }
-                ListRow(stringResource(R.string.about_licenses), chevron = true, onClick = actions::onLicenses)
-                ListRow(
-                    stringResource(R.string.about_source),
-                    onClick = actions::onSource,
-                    trailing = { Icon(Lucide.ExternalLink, null, tint = c.tertiaryLabel, modifier = Modifier.size(18.dp)) },
-                )
+            }
+        }
+        item("footer") {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Image(AppMark, null, Modifier.size(28.dp))
+                Spacer(Modifier.height(6.dp))
+                Text("LemonGalaxy", style = Galaxy.type.footnote, color = c.tertiaryLabel)
             }
         }
     }
 }
 
-/** 账号卡片：渐变圆形头像 + 名字 + 用户名（iOS 设置顶部的 Apple 账户那种）。 */
+/** 首页通向二级页的一行：右侧是当前值摘要（文字 [value] 或自定义 [valueContent]）和箭头。 */
 @Composable
-private fun ProfileRow(user: UserInfo?) {
+private fun PageRow(
+    page: SettingsPage,
+    icon: ImageVector,
+    tile: Color,
+    selected: SettingsPage?,
+    actions: SettingsActions,
+    value: String? = null,
+    valueContent: (@Composable RowScope.() -> Unit)? = null,
+) {
+    LinkRow(
+        stringResource(page.titleRes()),
+        icon = icon,
+        tile = tile,
+        selected = selected == page,
+        onClick = { actions.onOpen(page) },
+        valueText = value,
+        valueContent = valueContent,
+    )
+}
+
+/**
+ * 首页的一行（彩色图标块 + 标题 + 当前值 + 箭头），外观与 [ListRow] 相同。
+ * 标题优先：放不下时标题最多折两行、值省略，不会像 ListRow 那样把标题挤成「T…」；
+ * [stackWhenTight] 为真时放不下就把值挪到标题下面一行（两步验证卡的英文标题很长）。
+ */
+@Composable
+private fun LinkRow(
+    title: String,
+    icon: ImageVector,
+    tile: Color,
+    onClick: () -> Unit,
+    valueText: String? = null,
+    valueContent: (@Composable RowScope.() -> Unit)? = null,
+    selected: Boolean = false,
+    stackWhenTight: Boolean = false,
+) {
     val c = Galaxy.colors
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = PageMargin, vertical = 14.dp),
+        Modifier
+            .separatorInset(IconRowInset)
+            .fillMaxWidth()
+            .then(if (selected) Modifier.background(c.accent.copy(alpha = if (c.isDark) 0.22f else 0.12f)) else Modifier)
+            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(start = PageMargin, end = PageMargin - 2.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(icon, tile)
+        Spacer(Modifier.width(14.dp))
+        TitleValue(title, stackWhenTight, Modifier.weight(1f)) {
+            when {
+                valueContent != null -> valueContent()
+                valueText != null -> ValueText(valueText)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Chevron()
+    }
+}
+
+/** 标题与值：放得下时同一行（值靠右）；放不下时标题至少留 45% 宽、最多两行，值省略；或值挪到下一行。 */
+@Composable
+private fun TitleValue(title: String, stackWhenTight: Boolean, modifier: Modifier, value: @Composable RowScope.() -> Unit) {
+    Layout(
+        modifier = modifier,
+        content = {
+            Text(title, style = Galaxy.type.body, color = Galaxy.colors.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, content = value)
+        },
+    ) { ms, constraints ->
+        val max = constraints.maxWidth
+        val gap = 8.dp.roundToPx()
+        val titleNat = ms[0].maxIntrinsicWidth(Constraints.Infinity)
+        val valueNat = ms[1].maxIntrinsicWidth(Constraints.Infinity)
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        if (titleNat + gap + valueNat > max && stackWhenTight && valueNat > 0) {
+            val t = ms[0].measure(loose)
+            val v = ms[1].measure(loose)
+            val spacing = 2.dp.roundToPx()
+            val h = maxOf(t.height + spacing + v.height, constraints.minHeight)
+            layout(max, h) {
+                val top = (h - t.height - spacing - v.height) / 2
+                t.place(0, top)
+                v.place(0, top + t.height + spacing)
+            }
+        } else {
+            val titleW = if (titleNat + gap + valueNat <= max) titleNat else minOf(titleNat, maxOf(max - gap - valueNat, (max * 0.45f).toInt()))
+            val t = ms[0].measure(loose.copy(maxWidth = titleW.coerceIn(0, max)))
+            val v = ms[1].measure(loose.copy(maxWidth = (max - t.width - gap).coerceAtLeast(0)))
+            val h = maxOf(t.height, v.height, constraints.minHeight)
+            layout(max, h) {
+                t.place(0, (h - t.height) / 2)
+                v.place(max - v.width, (h - v.height) / 2)
+            }
+        }
+    }
+}
+
+/** 行尾的当前值文字（次要色，单行）。 */
+@Composable
+private fun ValueText(text: String) {
+    Text(
+        text,
+        style = Galaxy.type.body,
+        color = Galaxy.colors.secondaryLabel,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 180.dp),
+    )
+}
+
+/** 终端配色小样：终端背景色上三个 ANSI 色点。 */
+@Composable
+private fun TerminalSwatch(t: TerminalTheme) {
+    val shape = RoundedCornerShape(4.dp)
+    Box(
+        Modifier.size(24.dp, 16.dp).clip(shape).background(t.backgroundColor).border(0.5.dp, Galaxy.colors.separator, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            listOf(1, 2, 4).forEach { Box(Modifier.size(4.dp).clip(CircleShape).background(t.ansi(it))) }
+        }
+    }
+}
+
+/** 账号卡：渐变圆形头像 + 显示名、用户名与连接状态、服务器与版本（点按进「账号与安全」）。 */
+@Composable
+private fun AccountCard(model: SettingsModel, onClick: () -> Unit) {
+    val c = Galaxy.colors
+    val user = model.user
+    val name = user?.displayName?.ifBlank { user.username } ?: ""
+    val (statusColor, statusText) = when (model.clientState) {
+        ClientState.ONLINE -> c.green to R.string.state_online
+        ClientState.CONNECTING -> c.orange to R.string.state_connecting
+        ClientState.OFFLINE, ClientState.LOGGED_OUT -> c.gray to R.string.state_offline
+    }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 96.dp).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
-                .size(58.dp)
+                .size(64.dp)
                 .clip(CircleShape)
                 .background(Brush.linearGradient(listOf(c.accent.copy(alpha = 0.75f), c.accent))),
             contentAlignment = Alignment.Center,
         ) {
-            Text((user?.displayName ?: "?").take(1).uppercase(), style = Galaxy.type.title2, color = c.onAccent)
+            Text(name.take(1).uppercase().ifEmpty { "?" }, style = Galaxy.type.title2, color = c.onAccent)
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(user?.displayName ?: "", style = Galaxy.type.title3, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(2.dp))
-            Text(user?.username ?: "", style = Galaxy.type.subheadline, color = c.secondaryLabel, maxLines = 1)
-        }
-    }
-}
-
-/** 标题在上、控件在下的一行（分段控件、色块、滑块等）。 */
-@Composable
-private fun ControlRow(title: String, value: String? = null, content: @Composable () -> Unit) {
-    val c = Galaxy.colors
-    Column(Modifier.separatorInset(PageMargin).fillMaxWidth().padding(start = PageMargin, end = PageMargin, top = 12.dp, bottom = 14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = Galaxy.type.body, color = c.label, modifier = Modifier.weight(1f))
-            if (value != null) Text(value, style = Galaxy.type.body, color = c.secondaryLabel)
-        }
-        Spacer(Modifier.height(10.dp))
-        content()
-    }
-}
-
-/** 系统权限的一行：图标、名称、i（用途），右侧是状态或按钮（申请 / 去系统设置）。 */
-@Composable
-private fun PermissionRow(state: PermissionState, onAction: () -> Unit) {
-    val c = Galaxy.colors
-    val (icon, title, info) = when (state.permission) {
-        AppPermission.CAMERA -> Triple(Lucide.Camera, R.string.perm_camera, R.string.perm_camera_info)
-        AppPermission.INSTALL_PACKAGES -> Triple(Lucide.Package, R.string.perm_install, R.string.perm_install_info)
-    }
-    ListRow(
-        stringResource(title),
-        icon = icon,
-        iconBackground = if (state.permission == AppPermission.CAMERA) c.gray else c.orange,
-        titleAccessory = { InfoButton(stringResource(info)) },
-        onClick = if (state.status != PermissionStatus.GRANTED) onAction else null,
-        trailing = {
-            when (state.status) {
-                PermissionStatus.GRANTED -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircleGlyph(Glyphs.Checkmark, c.green, size = 18.dp)
+            Text(name, style = Galaxy.type.title3, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    user?.username.orEmpty(),
+                    style = Galaxy.type.subheadline,
+                    color = c.secondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(10.dp))
+                StatusDot(statusColor, size = 7.dp)
+                Spacer(Modifier.width(5.dp))
+                Text(stringResource(statusText), style = Galaxy.type.subheadline, color = c.secondaryLabel, maxLines = 1)
+            }
+            model.server?.let { s ->
+                Spacer(Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        s.name.ifBlank { s.address },
+                        style = Galaxy.type.footnote.copy(fontFamily = FontFamily.Monospace),
+                        color = c.secondaryLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.perm_granted), style = Galaxy.type.body, color = c.secondaryLabel)
+                    Text("v" + s.version, style = Galaxy.type.footnote, color = c.tertiaryLabel, maxLines = 1)
                 }
-                PermissionStatus.REQUEST -> IosButton(stringResource(R.string.perm_allow), onAction, style = ButtonStyle.Filled, size = ButtonSize.Small, fullWidth = false)
-                PermissionStatus.SETTINGS -> IosButton(stringResource(R.string.perm_open_settings), onAction, style = ButtonStyle.Gray, size = ButtonSize.Small, fullWidth = false)
             }
-        },
-    )
-}
-
-/** 关于里的「检查更新」行：状态写在副标题里，检查、下载时显示转圈。 */
-@Composable
-private fun UpdateRow(state: UpdateState, current: String, onClick: () -> Unit) {
-    val subtitle = when (state) {
-        UpdateState.Idle -> stringResource(R.string.update_idle, current)
-        UpdateState.Checking -> stringResource(R.string.update_checking)
-        is UpdateState.UpToDate -> stringResource(R.string.update_up_to_date, state.current)
-        is UpdateState.Available -> stringResource(R.string.update_available_short, state.info.version)
-        is UpdateState.Downloading -> stringResource(
-            R.string.update_downloading_short, state.info.version,
-            if (state.total <= 0) 0 else (state.done * 100 / state.total).toInt(),
-        )
-        is UpdateState.Downloaded -> stringResource(R.string.update_downloaded_short, state.info.version)
-        is UpdateState.Failed -> state.message
-    }
-    val busy = state is UpdateState.Checking || state is UpdateState.Downloading
-    ListRow(
-        stringResource(R.string.update_check),
-        subtitle = subtitle,
-        subtitleMaxLines = 2,
-        onClick = if (state is UpdateState.Checking) null else onClick,
-        trailing = {
-            when {
-                busy -> ActivityIndicator(size = 18.dp)
-                state is UpdateState.Available || state is UpdateState.Downloaded -> BadgeDot()
-                else -> Unit
-            }
-        },
-        chevron = !busy,
-    )
-}
-
-@Composable
-private fun Swatch(p: Palette, selected: Boolean, onClick: () -> Unit) {
-    val c = Galaxy.colors
-    val color = if (c.isDark) p.darkAccent else p.lightAccent
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(2.dp),
-    ) {
-        Box(
-            Modifier
-                .size(38.dp)
-                .border(2.dp, if (selected) color else Color.Transparent, CircleShape)
-                .padding(4.dp)
-                .clip(CircleShape)
-                .background(color),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) Icon(Glyphs.Checkmark, null, tint = if (c.isDark && p.darkText) Color.Black else Color.White, modifier = Modifier.size(14.dp))
         }
-        Spacer(Modifier.height(4.dp))
-        Text(stringResource(p.label), style = Galaxy.type.caption1, color = if (selected) c.label else c.secondaryLabel)
+        Spacer(Modifier.width(8.dp))
+        Chevron()
     }
 }
 
-/** 终端配色预览卡：背景、提示符、文字与 6 个常用色。 */
+/** 两步验证状态卡：已开启（绿，验证器个数，点按进「账号与安全」）/ 未开启（橙，「开启」直接打开添加面板）。 */
 @Composable
-fun TerminalThemeCard(t: TerminalTheme, selected: Boolean, fontSize: Int, onClick: () -> Unit) {
+private fun TwoFactorCard(on: Boolean, count: Int?, onOpen: () -> Unit, onTurnOn: () -> Unit) {
+    val c = Galaxy.colors
+    if (on) {
+        val countText = count?.let { pluralStringResource(R.plurals.settings_tf_authenticators, it, it) }
+        LinkRow(
+            stringResource(R.string.settings_tf_card_on),
+            icon = Lucide.ShieldCheck,
+            tile = c.green,
+            onClick = onOpen,
+            valueText = countText,
+            stackWhenTight = true,
+        )
+    } else {
+        ListRow(
+            stringResource(R.string.settings_tf_card_off),
+            icon = Lucide.Shield,
+            iconBackground = c.orange,
+            titleMaxLines = 2,
+            trailing = { IosButton(stringResource(R.string.settings_tf_turn_on), onTurnOn, style = ButtonStyle.Tinted, size = ButtonSize.Small, fullWidth = false) },
+            onClick = onTurnOn,
+        )
+    }
+}
+
+/** 终端配色预览卡：背景、提示符、文字与 6 个常用色；宽度由 [modifier] 决定（设置里两列 / 三列网格填满列宽）。 */
+@Composable
+fun TerminalThemeCard(t: TerminalTheme, selected: Boolean, fontSize: Int, modifier: Modifier = Modifier.width(140.dp), onClick: () -> Unit) {
     val c = Galaxy.colors
     val shape = RoundedCornerShape(16.dp)
-    Column(Modifier.width(140.dp).clickable(onClick = onClick)) {
+    Column(modifier.clickable(onClick = onClick)) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -419,8 +483,8 @@ fun TerminalThemeCard(t: TerminalTheme, selected: Boolean, fontSize: Int, onClic
         ) {
             val mono = Galaxy.type.footnote.copy(fontFamily = FontFamily.Monospace, fontSize = (fontSize.coerceIn(10, 13) - 1).sp, letterSpacing = 0.sp)
             Row {
-                Text("demo@web", style = mono, color = t.ansi(2), fontWeight = FontWeight.Bold)
-                Text(":~$ ", style = mono, color = t.ansi(4))
+                Text("demo@web", style = mono, color = t.ansi(2), fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(":~$ ", style = mono, color = t.ansi(4), maxLines = 1)
             }
             Text("ls -la", style = mono, color = t.foregroundColor)
             Row {
@@ -432,7 +496,7 @@ fun TerminalThemeCard(t: TerminalTheme, selected: Boolean, fontSize: Int, onClic
                 (1..6).forEach { Box(Modifier.size(10.dp).clip(CircleShape).background(t.ansi(it))) }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 t.name,
                 style = if (selected) Galaxy.type.caption1Emphasized else Galaxy.type.caption1,
@@ -464,7 +528,7 @@ val LICENSES = listOf(
 fun LicensesScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
     val c = Galaxy.colors
     InlinePage(stringResource(R.string.licenses_title), onBack = onBack) { pad ->
-        androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(top = pad.calculateTopPadding() + 8.dp, bottom = pad.calculateBottomPadding() + 24.dp)) {
+        LazyColumn(contentPadding = PaddingValues(top = pad.calculateTopPadding() + 8.dp, bottom = pad.calculateBottomPadding() + 24.dp)) {
             item {
                 GroupedSection {
                     LICENSES.forEach { l ->
@@ -481,6 +545,3 @@ fun LicensesScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
         }
     }
 }
-
-@Suppress("unused")
-private val keepChevron: @Composable () -> Unit = { Chevron() }

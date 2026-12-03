@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 
 enum class Tab { HOSTS, AI, FILES, SETTINGS }
 
+/** 设置的二级页（与 iOS 端同一组、同一顺序）。 */
+enum class SettingsPage { ACCOUNT, APPEARANCE, TERMINAL, LANGUAGE, REMOTE, AI, PRIVACY, ABOUT }
+
 /** 主界面上压栈打开的页面。手机上全屏覆盖，平板横屏时显示在右侧详情栏（远程桌面始终全屏）。 */
 sealed class Route {
     data class Terminal(val target: TargetRef?) : Route()
@@ -17,6 +20,9 @@ sealed class Route {
     data class NewConversation(val target: TargetRef?) : Route()
     data class EditEntry(val kind: EntryKind, val id: String?, val folderId: String?) : Route()
     data object Licenses : Route()
+
+    /** 设置的二级页：手机上压栈打开，平板横屏时显示在右栏。 */
+    data class Settings(val page: SettingsPage) : Route()
 
     /** 扫一扫（相机全屏） */
     data object QrScan : Route()
