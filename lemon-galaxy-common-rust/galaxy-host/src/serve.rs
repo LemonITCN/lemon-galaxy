@@ -323,6 +323,7 @@ async fn handle(host: Arc<HostService>, conn: quinn::Connection, sess: Arc<Activ
                 let (rate, conn, platform, display, hub, kbps_now) = (rate.clone(), conn.clone(), platform.clone(), req.display_id, host.captures.clone(), kbps_now.clone());
                 tokio::spawn(async move {
                     let mut max_free = conn.datagram_send_buffer_space().max(1);
+                    let mut stall = crate::rate::StallWatch::default();
                     loop {
                         tokio::time::sleep(Duration::from_secs(1)).await;
                         let st = conn.stats();
@@ -331,6 +332,16 @@ async fn handle(host: Arc<HostService>, conn: quinn::Connection, sess: Arc<Activ
                         // 积压 = QUIC 数据报队列里的 + 我们发送队列里还没交给 QUIC 的
                         let queued_bytes = max_free.saturating_sub(free) as u64 + backlog.load(Ordering::Relaxed);
                         let sample = crate::rate::Sample { sent_packets: st.path.sent_packets, lost_packets: st.path.lost_packets, queued_bytes };
+                        // 连接卡死（积压一直涨、几乎发不出包）：断开，让主控端重连时建新连接重新选路径
+                        if stall.update(sample, std::time::Instant::now()) {
+                            tracing::warn!(
+                                "画面发不出去：积压 {} 字节，10 秒里几乎没发出包（往返 {} 毫秒），连接已卡死，断开让主控端重连",
+                                sample.queued_bytes,
+                                st.path.rtt.as_millis()
+                            );
+                            conn.close(0u32.into(), b"stalled");
+                            break;
+                        }
                         let next = rate.lock().on_sample(sample, std::time::Instant::now());
                         if let Some(k) = next {
                             kbps_now.store(k, Ordering::Relaxed);

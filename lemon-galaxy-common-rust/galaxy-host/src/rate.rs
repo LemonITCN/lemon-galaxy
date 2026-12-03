@@ -110,6 +110,83 @@ impl RateCtl {
     }
 }
 
+/// 连接卡死：数据报积压超过这么多字节…
+const STALL_QUEUE_BYTES: u64 = 256 * 1024;
+/// …且这么久里 QUIC 几乎没发出包（少于 [`STALL_MIN_PACKETS`] 个）：路径已经不通（比如对方收不到、确认回不来），
+/// 连接却还没超时（零星小包还在通，空闲超时不会触发），画面永远发不出去
+const STALL_AFTER: Duration = Duration::from_secs(10);
+const STALL_MIN_PACKETS: u64 = 20;
+
+/// 看画面这一路所在的连接是不是卡死了（被控端）。卡死时断开连接，主控端重连时建新连接、重新选路径——
+/// 以前一直卡着：主控端的会话看起来还活着，重连反复复用这条连接，只有结束主控端进程才好。
+#[derive(Default)]
+pub struct StallWatch {
+    /// 开始积压时的已发包数与时刻
+    since: Option<(u64, Instant)>,
+}
+
+impl StallWatch {
+    /// 每秒采样一次；返回 true 表示卡死了
+    pub fn update(&mut self, s: Sample, now: Instant) -> bool {
+        if s.queued_bytes < STALL_QUEUE_BYTES {
+            self.since = None;
+            return false;
+        }
+        match self.since {
+            None => {
+                self.since = Some((s.sent_packets, now));
+                false
+            }
+            Some((sent0, t0)) => {
+                if s.sent_packets.saturating_sub(sent0) >= STALL_MIN_PACKETS {
+                    // 还在发（只是慢）：从这里重新算
+                    self.since = Some((s.sent_packets, now));
+                    false
+                } else {
+                    now.duration_since(t0) >= STALL_AFTER
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod stall_tests {
+    use super::*;
+
+    fn s(sent: u64, queued: u64) -> Sample {
+        Sample { sent_packets: sent, lost_packets: 0, queued_bytes: queued }
+    }
+
+    #[test]
+    fn stalled_when_backlog_grows_and_nothing_goes_out() {
+        let t = Instant::now();
+        let mut w = StallWatch::default();
+        // 实际日志（每 2 秒一行）：积压一路涨到 1 MB，18 秒里只多发了 4 个包；积压超过门槛 10 秒后判卡死
+        for (i, (sent, q)) in [(12042, 426_493), (12044, 471_508), (12044, 517_344), (12044, 572_719), (12044, 628_595)].iter().enumerate() {
+            assert!(!w.update(s(*sent, *q), t + Duration::from_secs(2 * i as u64)), "第 {i} 次不该判卡死");
+        }
+        assert!(w.update(s(12046, 831_640), t + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn slow_but_moving_or_drained_is_not_stalled() {
+        let t = Instant::now();
+        let mut w = StallWatch::default();
+        // 积压着但一直在发：不算
+        for i in 0..30u64 {
+            assert!(!w.update(s(1000 + i * 50, 900_000), t + Duration::from_secs(i)));
+        }
+        // 积压清掉了：重新算
+        let mut w = StallWatch::default();
+        assert!(!w.update(s(5, 900_000), t));
+        assert!(!w.update(s(5, 0), t + Duration::from_secs(9)));
+        assert!(!w.update(s(5, 900_000), t + Duration::from_secs(11)));
+        assert!(!w.update(s(5, 900_000), t + Duration::from_secs(15)));
+        assert!(w.update(s(5, 900_000), t + Duration::from_secs(21)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

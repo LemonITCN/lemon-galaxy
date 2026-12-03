@@ -651,11 +651,19 @@ impl PeerSession {
                             c.request_keyframe().await;
                         }
                     }
-                    if quiet >= if got_any { STALL_DEAD } else { STALL_DEAD_FIRST } || frozen >= STALL_FROZEN {
+                    let dead_after = if got_any { STALL_DEAD } else { STALL_DEAD_FIRST };
+                    if quiet >= dead_after || frozen >= STALL_FROZEN {
                         tracing::info!("画面没有响应：{} 秒没收到画面数据，{} 秒没交出画面", quiet.as_secs(), frozen.as_secs());
                         close_once.fire("画面没有响应".into());
                         if let Some(c) = ch2.upgrade() {
                             c.stop().await;
+                        }
+                        // 一点画面数据都收不到（被控端本该每秒至少一帧，不是重组卡住）：多半整条连接的路径已经不通、只剩零星小包
+                        // （比如对方改走了带不动画面的 TCP 中转），会话看起来还活着，各端重连时复用它只会一直失败，
+                        // 以前只有结束进程才好。断开整条连接：重连时建新连接、两边重新选路径
+                        if quiet >= dead_after {
+                            tracing::warn!("{} 秒没收到任何画面数据，连接可能已卡死，断开整条连接以便重连", quiet.as_secs());
+                            conn.close(0u32.into(), b"video stalled");
                         }
                         break;
                     }
