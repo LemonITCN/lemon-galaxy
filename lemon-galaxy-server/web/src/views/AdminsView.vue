@@ -102,7 +102,7 @@ async function create() {
             </div>
           </template>
           <template v-else-if="column.key === 'totp'">
-            <StatusBadge :tone="record.totp_enabled ? 'success' : 'warning'" :text="record.totp_enabled ? t('admins.totpBound') : t('admins.totpPending')" />
+            <StatusBadge :tone="record.totp_enabled ? 'success' : 'warning'" :text="record.totp_enabled ? ((record.totp_count ?? 1) > 1 ? t('admins.totpBoundN', { n: record.totp_count ?? 1 }) : t('admins.totpBound')) : t('admins.totpPending')" />
           </template>
           <template v-else-if="column.key === 'login'">
             <a-tooltip v-if="record.last_login_at" :title="dateTime(record.last_login_at, true)">

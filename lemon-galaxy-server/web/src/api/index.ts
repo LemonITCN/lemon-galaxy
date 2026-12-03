@@ -22,6 +22,7 @@ import type {
   Settings,
   SetupStatus,
   TimelinePoint,
+  TotpAuthenticator,
   TotpSetupResult,
   UpdateList,
   UpdatePackage,
@@ -47,6 +48,13 @@ export const logout = () => post<OkResult>('/logout', {}, { silent: true, noAuth
 export const me = () => get<MeResult>('/me', undefined, { silent: true, noAuthRedirect: true })
 export const totpSetup = () => post<TotpSetupResult>('/totp/setup', {}, { silent: true, noAuthRedirect: true })
 export const totpVerify = (code: string) => post<OkResult>('/totp/verify', { code }, { silent: true, noAuthRedirect: true })
+/** 本人的验证器（一台手机一个） */
+export const totpList = () => get<{ authenticators: TotpAuthenticator[] }>('/totp', undefined, { silent: true })
+/** 再加一个验证器：先 totpSetup 拿二维码，再带上新验证器的验证码、名字，以及当前密码和任一个已有验证器的验证码 */
+export const totpAdd = (code: string, name: string, password: string, current_code: string) =>
+  post<OkResult>('/totp/verify', { code, name, password, current_code }, { silent: true })
+/** 删掉一个验证器（最后一个不能删） */
+export const totpRemove = (id: number, password: string, code: string) => post<OkResult>(`/totp/${id}/remove`, { password, code }, { silent: true })
 export const changePassword = (old_password: string, new_password: string) =>
   post<OkResult>('/password', { old_password, new_password }, { silent: true })
 

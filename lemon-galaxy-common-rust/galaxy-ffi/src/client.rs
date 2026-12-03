@@ -8,6 +8,7 @@ use crate::types::*;
 use crate::{config, other, rt, run, GalaxyError, Result};
 use galaxy_client::account::{self, DeviceMeta, FirstLogin, LoggedIn, LoginOutcome};
 use galaxy_client::api::Api;
+use galaxy_client::error::ClientError;
 use galaxy_client::connector::Connector;
 use galaxy_client::identity::Identity;
 use galaxy_client::signal::{SignalClient, SignalState};
@@ -763,6 +764,73 @@ impl GalaxyClient {
             let _: serde_json::Value = inner.api()?.post("/auth/totp/disable", &serde_json::json!({ "code": code })).await?;
             if let Some(s) = inner.saved.lock().as_mut() {
                 s.user.totp_enabled = false;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// 本人的验证器列表（一台手机一个）。服务器还是只支持一个验证器的旧版本时：开着两步验证就返回一个 id 为 0 的验证器。
+    pub async fn totp_list(&self) -> Result<Vec<TotpAuthenticator>> {
+        let inner = self.inner.clone();
+        run(async move {
+            let r: std::result::Result<galaxy_proto::api::TotpListResp, _> = inner.api()?.get("/auth/totp").await;
+            let list = match r {
+                Ok(r) => r.authenticators,
+                Err(ClientError::NotFound(_)) => {
+                    let on = inner.saved.lock().as_ref().is_some_and(|s| s.user.totp_enabled);
+                    return Ok(if on { vec![TotpAuthenticator { id: 0, name: String::new(), created_at_ms: 0, last_used_at_ms: 0 }] } else { vec![] });
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if let Some(s) = inner.saved.lock().as_mut() {
+                s.user.totp_enabled = !list.is_empty();
+            }
+            Ok(list
+                .into_iter()
+                .map(|a| TotpAuthenticator { id: a.id, name: a.name, created_at_ms: a.created_at, last_used_at_ms: a.last_used_at })
+                .collect())
+        })
+        .await
+    }
+
+    /// 确认添加 `totp_setup` 生成的验证器：`code` 是新验证器上的验证码，`name` 是给它起的名字（如「iPhone」）。
+    /// 已经有验证器时（再加一台手机）还要 `current_code`：任一个已有验证器的验证码。第一次开两步验证时 `current_code` 为空。
+    pub async fn totp_add(&self, code: String, name: Option<String>, current_code: Option<String>) -> Result<()> {
+        let inner = self.inner.clone();
+        run(async move {
+            let api = inner.api()?;
+            let adding = current_code.as_deref().is_some_and(|c| !c.is_empty());
+            if adding && matches!(api.get::<galaxy_proto::api::TotpListResp>("/auth/totp").await, Err(ClientError::NotFound(_))) {
+                return Err(ClientError::Other("服务器版本较旧，还不支持多个验证器，请先升级服务器".into()).into());
+            }
+            let req = galaxy_proto::api::TotpCodeReq { code, name: name.filter(|n| !n.trim().is_empty()), current_code: current_code.filter(|c| !c.is_empty()) };
+            let _: serde_json::Value = api.post("/auth/totp/verify", &req).await?;
+            if let Some(s) = inner.saved.lock().as_mut() {
+                s.user.totp_enabled = true;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// 删掉一个验证器（比如丢了的那台手机）：`code` 是任一个验证器的验证码。删掉最后一个就关闭了两步验证
+    /// （管理员要求开启两步验证的账号不能删最后一个）。id 为 0（旧版服务器）时等于关闭两步验证。
+    pub async fn totp_remove(&self, id: i64, code: String) -> Result<()> {
+        let inner = self.inner.clone();
+        run(async move {
+            let api = inner.api()?;
+            if id == 0 {
+                let _: serde_json::Value = api.post("/auth/totp/disable", &serde_json::json!({ "code": code })).await?;
+            } else {
+                let _: serde_json::Value = api.post("/auth/totp/remove", &galaxy_proto::api::TotpRemoveReq { id, code }).await?;
+            }
+            let left = match api.get::<galaxy_proto::api::TotpListResp>("/auth/totp").await {
+                Ok(r) => !r.authenticators.is_empty(),
+                Err(_) => id != 0,
+            };
+            if let Some(s) = inner.saved.lock().as_mut() {
+                s.user.totp_enabled = left;
             }
             Ok(())
         })

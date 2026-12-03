@@ -52,6 +52,36 @@ final class MockCoreTests: XCTestCase {
         XCTAssertEqual(b.phase, .main)
     }
 
+    /// 两步验证多个验证器：示例两个、添加要已有验证码、删到最后一个即关闭；错误都是 Auth + code（与真内核一致）
+    func testTotpAuthenticators() async throws {
+        func authCode(_ e: Error) -> String? {
+            if let g = e as? GalaxyError, case .Auth(let code, _) = g { return code }
+            return nil
+        }
+        let a = makeAccount()
+        _ = try await a.login(server: server, username: "alice", password: "x", totp: nil)
+        await a.refreshTotp()
+        XCTAssertEqual(a.totpList, .loaded([]))
+        do { try await a.totpAdd(code: "000000", name: "Pixel", currentCode: nil); XCTFail() } catch { XCTAssertEqual(authCode(error), "totp_invalid") }
+        try await a.totpAdd(code: "123456", name: "  Pixel  ", currentCode: nil)
+        XCTAssertEqual(a.totpList.authenticators?.map(\.name), ["Pixel"])
+        XCTAssertEqual(a.user?.totpEnabled, true)
+
+        let b = makeAccount()
+        _ = try await b.login(server: server, username: "totp-alice", password: "x", totp: "123456")
+        await b.refreshTotp()
+        let list = try XCTUnwrap(b.totpList.authenticators)
+        XCTAssertEqual(list.count, 2)
+        XCTAssertEqual(list[1].lastUsedAtMs, 0)
+        do { try await b.totpAdd(code: "123456", name: "iPad", currentCode: "000000"); XCTFail() } catch { XCTAssertEqual(authCode(error), "totp_current_invalid") }
+        try await b.totpAdd(code: "123456", name: "iPad", currentCode: "123456")
+        XCTAssertEqual(b.totpList.authenticators?.count, 3)
+        do { try await b.totpRemove(id: list[0].id, code: "000000"); XCTFail() } catch { XCTAssertEqual(authCode(error), "totp_invalid") }
+        for x in b.totpList.authenticators ?? [] { try await b.totpRemove(id: x.id, code: "123456") }
+        XCTAssertEqual(b.totpList, .loaded([]))
+        XCTAssertEqual(b.user?.totpEnabled, false)
+    }
+
     func testVaultEditing() async throws {
         let a = makeAccount()
         _ = try await a.login(server: server, username: "alice", password: "x", totp: nil)

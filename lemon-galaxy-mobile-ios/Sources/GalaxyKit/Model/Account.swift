@@ -24,6 +24,18 @@ public final class PeerConnection: ObservableObject {
     public var isAlive: Bool { closedReason == nil && !session.isClosed() }
 }
 
+/// 设置页「两步验证」一节读到的验证器列表：读取中 / 读到了 / 读失败（显示错误与重试，不整页报错）。
+public enum TotpListState: Equatable {
+    case loading
+    case loaded([TotpAuthenticator])
+    case failed(String)
+
+    public var authenticators: [TotpAuthenticator]? {
+        if case .loaded(let a) = self { return a }
+        return nil
+    }
+}
+
 /// 账号、设备列表、加密库与连接池。界面只通过它和内核打交道（AI、传输各有自己的模型）。
 @MainActor
 public final class GalaxyAccount: ObservableObject {
@@ -40,6 +52,8 @@ public final class GalaxyAccount: ObservableObject {
     @Published public private(set) var devices: [DeviceInfo] = []
     @Published public private(set) var vault: [VaultEntry] = []
     @Published public private(set) var refreshing = false
+    /// 两步验证的验证器（一台手机一个；与安卓 AccountController.totpList 一致）
+    @Published public private(set) var totpList: TotpListState = .loading
     /// 进行中的 RDP 端口转发
     @Published public internal(set) var rdpForwards: [RdpForward] = []
     /// 远程升级被控端的进度（设备 id → 状态；Logic/DeviceUpgrade.swift），离开详情再回来还能看到
@@ -116,9 +130,42 @@ public final class GalaxyAccount: ObservableObject {
         user = client.currentUser()
     }
 
+    /// 关闭两步验证（删掉全部验证器），code 是任一个验证器的验证码
     public func totpDisable(_ code: String) async throws {
         try await client.totpDisable(code: code)
         user = client.currentUser()
+        totpList = .loaded([])
+    }
+
+    /// 打开设置页（或回到这一页）时刷新验证器列表；已有数据时刷新期间保留旧列表，读失败也不覆盖已读到的列表
+    public func refreshTotp() async {
+        if totpList.authenticators == nil { totpList = .loading }
+        await loadTotp()
+    }
+
+    private func loadTotp() async {
+        do {
+            let list = try await client.totpList()
+            totpList = .loaded(list)
+            user = client.currentUser()
+        } catch {
+            if totpList.authenticators == nil { totpList = .failed(describeError(error)) }
+        }
+    }
+
+    /// 添加一个验证器（第一次开启时 currentCode 为空）。错误：Auth(totp_invalid) 新验证码不对，Auth(totp_current_invalid) 已有验证码不对
+    public func totpAdd(code: String, name: String?, currentCode: String?) async throws {
+        let n = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await client.totpAdd(code: code, name: (n?.isEmpty ?? true) ? nil : n, currentCode: (currentCode?.isEmpty ?? true) ? nil : currentCode)
+        user = client.currentUser()
+        await loadTotp()
+    }
+
+    /// 删除一个验证器（删掉最后一个就关闭了两步验证；管理员要求开启时报 totp_last）
+    public func totpRemove(id: Int64, code: String) async throws {
+        try await client.totpRemove(id: id, code: code)
+        user = client.currentUser()
+        await loadTotp()
     }
 
     public func logout() async {
@@ -136,6 +183,7 @@ public final class GalaxyAccount: ObservableObject {
         vault = []
         upgrades = [:]
         upgradeDetail = [:]
+        totpList = .loading
         clientState = client.state()
     }
 

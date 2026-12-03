@@ -122,6 +122,12 @@ import cn.lemonit.galaxy.core.bridge.RecordingInfo
 import cn.lemonit.galaxy.ui.settings.AboutInfo
 import cn.lemonit.galaxy.ui.settings.SettingsActions
 import cn.lemonit.galaxy.ui.settings.SettingsScreen
+import cn.lemonit.galaxy.ui.settings.TotpAddSheet
+import cn.lemonit.galaxy.ui.settings.TotpRemoveAlert
+import cn.lemonit.galaxy.ui.settings.TwoFactorSection
+import cn.lemonit.galaxy.app.TotpListState
+import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
+import cn.lemonit.galaxy.core.bridge.TotpSetup
 import cn.lemonit.galaxy.ui.terminal.TerminalActions
 import cn.lemonit.galaxy.ui.terminal.TerminalScreen
 import cn.lemonit.galaxy.ui.terminal.TerminalTabUi
@@ -1023,7 +1029,6 @@ class ScreenshotTest {
         override fun onPrefs(block: (Prefs) -> Prefs) = Unit
         override fun onLanguage(lang: AppLanguage) = Unit
         override fun onChangePassword() = Unit
-        override fun onTwoFactor() = Unit
         override fun onLogout() = Unit
         override fun onAppLock(enabled: Boolean) = Unit
         override fun onLicenses() = Unit
@@ -1046,8 +1051,68 @@ class ScreenshotTest {
                 PermissionState(AppPermission.CAMERA, if (dark) PermissionStatus.REQUEST else PermissionStatus.SETTINGS),
                 PermissionState(AppPermission.INSTALL_PACKAGES, PermissionStatus.GRANTED),
             ),
+            totpList = TotpListState.Loaded(totpAuths()),
         )
     }
+
+    // ---------------- 两步验证（一个账号多个验证器） ----------------
+
+    private fun totpAuths() = listOf(
+        TotpAuthenticator(1, "iPhone", MockData.NOW - 42 * 86_400_000L, MockData.NOW - 2 * 3_600_000L),
+        TotpAuthenticator(2, if (zh) "工作手机" else "Work phone", MockData.NOW - 6 * 86_400_000L, 0),
+    )
+
+    private val totpSetup = TotpSetup("JBSWY3DPEHPK3PXPLGALAXY2", "otpauth://totp/LemonGalaxy:alice?secret=JBSWY3DPEHPK3PXPLGALAXY2&issuer=LemonGalaxy")
+
+    /** 设置页的「两步验证」一节单独截：已开启 2 个验证器 / 未开启 / 列表读失败。 */
+    private fun totpSection(dark: Boolean, name: String, enabled: Boolean, list: TotpListState) = shot(name, dark) {
+        Column(Modifier.fillMaxSize().background(cn.lemonit.galaxy.ui.theme.Galaxy.colors.groupedBackground).padding(top = 24.dp)) {
+            TwoFactorSection(enabled, list, noSettingsActions)
+        }
+    }
+
+    @Test fun settingsTotpOnZhLight() = totpSection(false, "settings_totp_on", true, TotpListState.Loaded(totpAuths()))
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun settingsTotpOnEnDark() = totpSection(true, "settings_totp_on", true, TotpListState.Loaded(totpAuths()))
+
+    @Test fun settingsTotpOffZhDark() = totpSection(true, "settings_totp_off", false, TotpListState.Loaded(emptyList()))
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun settingsTotpOffEnLight() = totpSection(false, "settings_totp_off", false, TotpListState.Loaded(emptyList()))
+
+    @Test fun settingsTotpFailedZhLight() = totpSection(false, "settings_totp_failed", true, TotpListState.Failed("连不上服务器"))
+
+    /** 添加面板（已开启，再加一台手机：多一栏「已有验证器的验证码」）。 */
+    private fun totpAddSheet(dark: Boolean, enabled: Boolean, name: String) = shotScreen(name, dark) {
+        Column(Modifier.fillMaxSize().background(cn.lemonit.galaxy.ui.theme.Galaxy.colors.groupedBackground)) {
+            TwoFactorSection(enabled, TotpListState.Loaded(if (enabled) totpAuths() else emptyList()), noSettingsActions)
+        }
+        TotpAddSheet(enabled = enabled, setup = { totpSetup }, add = { _, _, _ -> }, onDone = {}, onDismiss = {})
+    }
+
+    @Test fun settingsTotpAddZhLight() = totpAddSheet(false, true, "settings_totp_add")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun settingsTotpAddEnDark() = totpAddSheet(true, true, "settings_totp_add")
+
+    @Test fun settingsTotpEnableZhDark() = totpAddSheet(true, false, "settings_totp_enable")
+
+    /** 删除确认：输入任一个验证器的验证码；最后一个时说明会关闭两步验证。 */
+    private fun totpRemove(dark: Boolean, last: Boolean, name: String) = shotScreen(name, dark) {
+        val auths = totpAuths()
+        Column(Modifier.fillMaxSize().background(cn.lemonit.galaxy.ui.theme.Galaxy.colors.groupedBackground).padding(top = 24.dp)) {
+            TwoFactorSection(true, TotpListState.Loaded(if (last) auths.take(1) else auths), noSettingsActions)
+        }
+        TotpRemoveAlert(auths[if (last) 0 else 1], isLast = last, remove = { _, _ -> }, onDone = {}, onDismiss = {})
+    }
+
+    @Test fun settingsTotpRemoveZhLight() = totpRemove(false, false, "settings_totp_remove")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun settingsTotpRemoveEnDark() = totpRemove(true, false, "settings_totp_remove")
+
+    @Test fun settingsTotpRemoveLastZhDark() = totpRemove(true, true, "settings_totp_remove_last")
 
     @Test @Config(qualifiers = PHONE_LONG_ZH)
     fun settingsZhLight() = settings(false)

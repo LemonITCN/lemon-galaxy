@@ -10,7 +10,9 @@ struct SettingsView: View {
     @Environment(\.loc) private var loc
     @State private var confirmLogout = false
     @State private var changePassword = false
-    @State private var totpSheet = false
+    /// 两步验证：添加面板（值 = 打开时是否已开启）、删除 / 关闭的验证码面板
+    @State private var totpAdd: Bool?
+    @State private var totpCode: TotpCodeAction?
     @State private var shareLog: URL?
 
     // 分组顺序与安卓一致：账号 → 外观 → 终端 → 语言 → 安全 → 系统权限 → 默认设置 → 关于
@@ -18,6 +20,9 @@ struct SettingsView: View {
         Form {
             profileSection
             accountSection
+            if account.user != nil {
+                TwoFactorSection(onAdd: { totpAdd = account.user?.totpEnabled == true }, onCode: { totpCode = $0 })
+            }
             appearanceSection
             terminalSection
             Section(loc("settings.language")) {
@@ -61,7 +66,12 @@ struct SettingsView: View {
         .galaxyList()
         .navigationTitle(loc("nav.settings"))
         .sheet(isPresented: $changePassword) { ChangePasswordSheet().environmentObject(app).environmentObject(account) }
-        .sheet(isPresented: $totpSheet) { TotpSheet().environmentObject(app).environmentObject(account) }
+        .sheet(isPresented: Binding(get: { totpAdd != nil }, set: { if !$0 { totpAdd = nil } })) {
+            TotpAddSheet(enabled: totpAdd ?? false).environmentObject(app).environmentObject(account)
+        }
+        .sheet(item: $totpCode) { a in TotpCodeSheet(action: a).environmentObject(app).environmentObject(account) }
+        // 打开设置页（或回到这一页）时刷新两步验证的验证器列表
+        .task { await account.refreshTotp() }
         .sheet(item: Binding(get: { shareLog.map { ShareItem(url: $0) } }, set: { if $0 == nil { shareLog = nil } })) { s in ShareSheet(items: [s.url]) }
         .alert(loc("settings.logout"), isPresented: $confirmLogout) {
             Button(loc("common.cancel"), role: .cancel) {}
@@ -106,8 +116,6 @@ struct SettingsView: View {
             }
             navRow(loc("qr.scanEntry"), symbol: "qrcode.viewfinder", color: Color(uiColor: .systemBlue)) { app.startQrScan() }
             navRow(loc("settings.changePassword"), symbol: "key.fill", color: Color(uiColor: .systemGray)) { changePassword = true }
-            navRow(loc("settings.twoFactor"), symbol: "lock.shield.fill", color: Color(uiColor: .systemGreen),
-                   value: loc(account.user?.totpEnabled == true ? "tf.on" : "tf.off")) { totpSheet = true }
             Button { confirmLogout = true } label: {
                 TileLabel(title: loc("settings.logout"), symbol: "rectangle.portrait.and.arrow.right", color: Color(uiColor: .systemRed), titleColor: p.danger)
             }
@@ -391,84 +399,5 @@ struct ChangePasswordSheet: View {
         if !new.isEmpty && new.count < 8 { return loc("password.tooShort") }
         if !confirm.isEmpty && confirm != new { return loc("password.mismatch") }
         return nil
-    }
-}
-
-struct TotpSheet: View {
-    @EnvironmentObject var app: AppModel
-    @EnvironmentObject var account: GalaxyAccount
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.palette) private var p
-    @Environment(\.loc) private var loc
-    @State private var setup: TotpSetup?
-    @State private var code = ""
-    @State private var error: String?
-    @State private var busy = false
-
-    var enabled: Bool { account.user?.totpEnabled == true }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if enabled {
-                    Section {
-                        TextField(loc("login.totpCode"), text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode).font(.title3.monospacedDigit())
-                    } footer: { Text(loc("totp.disablePrompt")) }
-                    .galaxyRow()
-                } else if let setup {
-                    Section {
-                        LabeledContent(loc("totp.secret")) {
-                            Text(setup.secret).font(.footnote.monospaced()).textSelection(.enabled)
-                        }
-                        Button { UIPasteboard.general.string = setup.secret; app.showToast(loc("common.copied")) } label: { Label(loc("common.copy"), systemImage: "doc.on.doc") }
-                        if let url = URL(string: setup.otpauthUri), UIApplication.shared.canOpenURL(url) {
-                            Link(destination: url) { Label(loc("totp.openAuthenticator"), systemImage: "arrow.up.forward.app") }
-                        }
-                    } footer: {
-                        HStack { Spacer(); InfoButton(text: loc("totp.setupInfo"), size: 13) }
-                    }
-                    .galaxyRow()
-                    Section {
-                        TextField(loc("login.totpCode"), text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode).font(.title3.monospacedDigit())
-                    }
-                    .galaxyRow()
-                } else {
-                    Section { HStack { ProgressView(); Text(loc("common.loading")).foregroundStyle(p.secondaryText) } }.galaxyRow()
-                }
-                if let error { Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }.galaxyRow() }
-            }
-            .galaxyList()
-            .navigationTitle(loc(enabled ? "totp.disableTitle" : "totp.setupTitle"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(loc("common.cancel")) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else {
-                        Button(loc(enabled ? "totp.disable" : "totp.enable"), action: submit).disabled(code.count != 6)
-                    }
-                }
-            }
-            .task {
-                guard !enabled, setup == nil else { return }
-                do { setup = try await account.totpSetup() } catch { self.error = describeError(error) }
-            }
-        }
-    }
-
-    private func submit() {
-        busy = true
-        Task {
-            do {
-                if enabled {
-                    try await account.totpDisable(code)
-                    app.showToast(loc("totp.disabledToast"))
-                } else {
-                    try await account.totpVerify(code)
-                    app.showToast(loc("totp.enabledToast"))
-                }
-                dismiss()
-            } catch { self.error = describeError(error) }
-            busy = false
-        }
     }
 }

@@ -25,9 +25,21 @@ internal interface ICoreClient
     void QrLoginCancel();
     Task ChangePassword(string oldPassword, string newPassword, string? totp);
     Task Logout();
+    /// <summary>生成一个新验证器的二维码（第一次开启或再加一台手机都用它；再调一次换一个）</summary>
     Task<TotpSetup> TotpSetup();
+    /// <summary>第一次开启时确认（等同 TotpAdd(code, null, null)，保留兼容）</summary>
     Task TotpVerify(string code);
+    /// <summary>关闭两步验证（删掉全部验证器）：code 是任一个验证器的验证码；管理员要求开启的账号会被拒绝</summary>
     Task TotpDisable(string code);
+    /// <summary>本人的验证器列表（一台手机一个）；旧版服务器（不支持多个验证器）开着两步验证时返回一个 id 为 0 的验证器</summary>
+    Task<TotpAuthenticator[]> TotpList();
+    /// <summary>
+    /// 确认添加 TotpSetup 生成的验证器：code 是新验证器上的验证码，name 是名字（可空）；
+    /// 已经有验证器时 currentCode 必须是任一个已有验证器的验证码，第一次开启时为空
+    /// </summary>
+    Task TotpAdd(string code, string? name, string? currentCode);
+    /// <summary>删掉一个验证器：code 是任一个验证器（包括要删的那个）的验证码；删掉最后一个就是关闭两步验证；id 为 0（旧版服务器）时等于关闭</summary>
+    Task TotpRemove(long id, string code);
 
     DeviceInfo[] Devices();
     Task RefreshDevices();

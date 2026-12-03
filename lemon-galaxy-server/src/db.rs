@@ -1,6 +1,6 @@
 //! SQLite 单文件数据库（WAL）。所有访问经由阻塞线程池，避免卡住异步运行时。
 
-use r2d2_sqlite::rusqlite::{self, Connection};
+use r2d2_sqlite::rusqlite::{self, Connection, OptionalExtension};
 use r2d2_sqlite::SqliteConnectionManager;
 use std::path::Path;
 
@@ -18,6 +18,26 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     }
     if !has("devices", "update_channel")? {
         c.execute_batch("ALTER TABLE devices ADD COLUMN update_channel TEXT NOT NULL DEFAULT ''")?;
+    }
+    // 两步验证改成一个账号多个验证器（totp.rs）：待定的新密钥另放一列，已绑定的密钥搬进验证器表（只搬一次）
+    for t in ["admins", "users"] {
+        if !has(t, "totp_pending")? {
+            c.execute_batch(&format!("ALTER TABLE {t} ADD COLUMN totp_pending BLOB"))?;
+        }
+    }
+    let moved: Option<String> = c.query_row("SELECT value FROM meta WHERE key = 'totp_multi'", [], |r| r.get(0)).optional()?;
+    if moved.is_none() {
+        c.execute_batch(
+            "BEGIN;
+             INSERT INTO admin_totp(admin_id, name, secret, created_at, last_used_at)
+               SELECT id, '', totp_secret, created_at, 0 FROM admins WHERE totp_enabled = 1 AND totp_secret IS NOT NULL;
+             UPDATE admins SET totp_pending = totp_secret, totp_secret = NULL WHERE totp_enabled = 0 AND totp_secret IS NOT NULL;
+             INSERT INTO user_totp(user_id, name, secret, created_at, last_used_at)
+               SELECT id, '', totp_secret, created_at, 0 FROM users WHERE totp_enabled = 1 AND totp_secret IS NOT NULL;
+             UPDATE users SET totp_pending = totp_secret, totp_secret = NULL WHERE totp_enabled = 0 AND totp_secret IS NOT NULL;
+             INSERT INTO meta(key, value) VALUES('totp_multi', '1');
+             COMMIT;",
+        )?;
     }
     Ok(())
 }
@@ -39,6 +59,17 @@ CREATE TABLE IF NOT EXISTS admins (
   created_at INTEGER NOT NULL,
   last_login_at INTEGER NOT NULL DEFAULT 0
 );
+
+-- 两步验证的验证器（一个账号可以有多个，见 totp.rs）；secret 用服务器密钥封存
+CREATE TABLE IF NOT EXISTS admin_totp (
+  id INTEGER PRIMARY KEY,
+  admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+  name TEXT NOT NULL DEFAULT '',
+  secret BLOB NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS admin_totp_owner ON admin_totp(admin_id);
 
 CREATE TABLE IF NOT EXISTS admin_sessions (
   token_hash BLOB PRIMARY KEY,
@@ -77,6 +108,16 @@ CREATE TABLE IF NOT EXISTS users (
   created_at INTEGER NOT NULL,
   last_login_at INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS user_totp (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL DEFAULT '',
+  secret BLOB NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS user_totp_owner ON user_totp(user_id);
 
 CREATE TABLE IF NOT EXISTS devices (
   id BLOB PRIMARY KEY,
@@ -262,3 +303,54 @@ impl Db {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use r2d2_sqlite::rusqlite::params;
+
+    /// 老库（一个账号一个密钥存在账号行里）升级：已绑定的搬进验证器表、账号行留着同一份（退回旧版本照样能登录），
+    /// 没确认的待定密钥挪到 totp_pending；只搬一次，之后新加的待定密钥不会被当成已绑定的
+    #[test]
+    fn totp_moves_to_authenticator_table_once() {
+        let dir = std::env::temp_dir().join(format!("lg-db-totp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            // 老版本的库：没有验证器表、没有 totp_pending 列
+            c.execute_batch(SCHEMA).unwrap();
+            c.execute_batch("DROP TABLE admin_totp; DROP TABLE user_totp;").unwrap();
+            c.execute("INSERT INTO admins(id, username, password_hash, totp_secret, totp_enabled, created_at) VALUES(1, 'a', 'h', x'0102', 1, 5)", []).unwrap();
+            c.execute("INSERT INTO admins(id, username, password_hash, totp_secret, totp_enabled, created_at) VALUES(2, 'b', 'h', x'0909', 0, 6)", []).unwrap();
+            c.execute("INSERT INTO users(id, username, opaque_record, totp_secret, totp_enabled, created_at) VALUES(7, 'u', x'00', x'0304', 1, 8)", []).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let (n, secret, mirror, enabled): (i64, Vec<u8>, Vec<u8>, i64) = db
+            .call_sync(|c| {
+                c.query_row(
+                    "SELECT (SELECT COUNT(*) FROM admin_totp WHERE admin_id = 1), (SELECT secret FROM admin_totp WHERE admin_id = 1), totp_secret, totp_enabled FROM admins WHERE id = 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+            })
+            .unwrap();
+        assert_eq!((n, secret.as_slice(), mirror.as_slice(), enabled), (1, &[1u8, 2][..], &[1u8, 2][..], 1));
+        let (pending, old): (Option<Vec<u8>>, Option<Vec<u8>>) =
+            db.call_sync(|c| c.query_row("SELECT totp_pending, totp_secret FROM admins WHERE id = 2", [], |r| Ok((r.get(0)?, r.get(1)?)))).unwrap();
+        assert_eq!((pending.as_deref(), old), (Some(&[9u8, 9][..]), None), "没确认的待定密钥挪到 totp_pending");
+        let u: i64 = db.call_sync(|c| c.query_row("SELECT COUNT(*) FROM user_totp WHERE user_id = 7", [], |r| r.get(0))).unwrap();
+        assert_eq!(u, 1);
+        // 再打开一次不重复搬；之后又开始添加的待定密钥不受影响
+        db.call_sync(|c| c.execute("UPDATE admins SET totp_pending = x'0505' WHERE id = 1", params![])).unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        let (n, pending): (i64, Option<Vec<u8>>) = db
+            .call_sync(|c| c.query_row("SELECT (SELECT COUNT(*) FROM admin_totp WHERE admin_id = 1), totp_pending FROM admins WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?))))
+            .unwrap();
+        assert_eq!((n, pending.as_deref()), (1, Some(&[5u8, 5][..])));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

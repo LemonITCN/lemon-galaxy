@@ -47,6 +47,7 @@ import cn.lemonit.galaxy.core.bridge.TerminalChannelInterface
 import cn.lemonit.galaxy.core.bridge.TerminalOptions
 import cn.lemonit.galaxy.core.bridge.TerminalSessionInfo
 import cn.lemonit.galaxy.core.bridge.TerminalSink
+import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.TotpSetup
 import cn.lemonit.galaxy.core.bridge.TransferInterface
 import cn.lemonit.galaxy.core.bridge.TransferListener
@@ -136,6 +137,9 @@ internal class UniffiClient(private val c: FGalaxyClient) : GalaxyClientInterfac
     override suspend fun totpSetup(): TotpSetup = ffi { c.totpSetup().toBridge() }
     override suspend fun totpVerify(code: String) = ffi { c.totpVerify(code) }
     override suspend fun totpDisable(code: String) = ffi { c.totpDisable(code) }
+    override suspend fun totpList(): List<TotpAuthenticator> = ffi { c.totpList().map { it.toBridge() } }
+    override suspend fun totpAdd(code: String, name: String?, currentCode: String?) = ffi { c.totpAdd(code, name, currentCode) }
+    override suspend fun totpRemove(id: Long, code: String) = ffi { c.totpRemove(id, code) }
 
     override suspend fun qrScan(text: String): QrScanInfo = ffi { c.qrScan(text).toBridge() }
     override suspend fun qrApprove() = ffi { c.qrApprove() }

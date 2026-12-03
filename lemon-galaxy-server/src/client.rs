@@ -1,9 +1,9 @@
 #![allow(deprecated)]
 //! 客户端接口 /api/v1/*（docs/api.md 第二部分）：登录、改密码、设备、加密库、吊销列表。
 
-use crate::admin::{totp, totp_ok};
 use crate::audit::{self, Target};
-use crate::auth::{new_token, token_hash, Ctx, User, UserAny};
+use crate::auth::{new_token, token_hash, Ctx, User, UserAny, UserSession};
+use crate::totp::Owner;
 use crate::error::{AppError, AppResult};
 use crate::state::{bump_stat, PendingLogin, St};
 use axum::extract::{Path, Query, State};
@@ -26,8 +26,10 @@ pub fn routes() -> Router<St> {
         .route("/auth/login/finish", post(login_finish))
         .route("/auth/password/start", post(password_start))
         .route("/auth/password/finish", post(password_finish))
+        .route("/auth/totp", get(totp_list))
         .route("/auth/totp/setup", post(totp_setup))
         .route("/auth/totp/verify", post(totp_verify))
+        .route("/auth/totp/remove", post(totp_remove))
         .route("/auth/totp/disable", post(totp_disable))
         .route("/auth/logout", post(logout))
         .route("/account", get(account))
@@ -63,7 +65,6 @@ pub(crate) struct UserRow {
     pub(crate) record: Vec<u8>,
     pub(crate) disabled: bool,
     pub(crate) must_change: bool,
-    pub(crate) totp_secret: Option<Vec<u8>>,
     pub(crate) totp_enabled: bool,
     pub(crate) epoch: i64,
     pub(crate) pubkey: Option<Vec<u8>>,
@@ -79,7 +80,7 @@ pub(crate) async fn load_user(st: &St, username: String) -> anyhow::Result<Optio
     st.db
         .call(move |c| {
             c.query_row(
-                "SELECT id, username, display_name, opaque_record, disabled, must_change_password, totp_secret, totp_enabled,
+                "SELECT id, username, display_name, opaque_record, disabled, must_change_password, NULL, totp_enabled,
                         account_epoch, account_pubkey, wrapped_secrets, wrapped_nonce, ai_enabled, failed_logins, locked_until
                  FROM users WHERE username = ?1",
                 params![username],
@@ -91,7 +92,6 @@ pub(crate) async fn load_user(st: &St, username: String) -> anyhow::Result<Optio
                         record: r.get(3)?,
                         disabled: r.get::<_, i64>(4)? != 0,
                         must_change: r.get::<_, i64>(5)? != 0,
-                        totp_secret: r.get(6)?,
                         totp_enabled: r.get::<_, i64>(7)? != 0,
                         epoch: r.get(8)?,
                         pubkey: r.get(9)?,
@@ -175,11 +175,11 @@ async fn login_finish(State(st): State<St>, ctx: Ctx, Json(req): Json<LoginFinis
     if user.disabled {
         return Err(AppError::new(StatusCode::FORBIDDEN, "disabled").lang(ctx.lang));
     }
+    // 任一个验证器的验证码都认
     if user.totp_enabled {
-        let secret = user.totp_secret.as_deref().and_then(|b| st.keys.open(b, "user-totp")).unwrap_or_default();
         match req.totp_code.as_deref() {
             None | Some("") => return Err(AppError::new(StatusCode::UNAUTHORIZED, "need_totp").lang(ctx.lang)),
-            Some(code) if totp_ok(&secret, &user.username, code) => {}
+            Some(code) if crate::totp::check(&st, Owner::User(user.id), &user.username, code).await?.is_some() => {}
             Some(_) => return Err(register_failure(&st, &ctx, user.id, &user.username).await),
         }
     }
@@ -316,43 +316,79 @@ async fn password_finish(State(st): State<St>, UserAny(s): UserAny, Json(req): J
     Ok(Json(json!({ "ok": true })))
 }
 
+/// 本人的验证器列表
+async fn totp_list(State(st): State<St>, User(s): User) -> AppResult<Json<TotpListResp>> {
+    let list = crate::totp::list(&st, Owner::User(s.user_id as i64)).await?;
+    Ok(Json(TotpListResp {
+        authenticators: list
+            .into_iter()
+            .map(|a| TotpAuthenticator { id: a.id, name: a.name, created_at: a.created_at, last_used_at: a.last_used_at })
+            .collect(),
+    }))
+}
+
+/// 生成一个新验证器的二维码（第一次开两步验证，或再加一台手机）；验证码对了才生效
 async fn totp_setup(State(st): State<St>, User(s): User) -> AppResult<Json<TotpSetupResp>> {
-    let secret = totp_rs::Secret::generate_secret().to_bytes().map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let t = totp(&secret, &s.username)?;
-    let enc = st.keys.seal(&secret, "user-totp-pending");
-    let uid = s.user_id as i64;
-    st.db
-        .call(move |c| c.execute("UPDATE users SET totp_secret = ?1 WHERE id = ?2 AND totp_enabled = 0", params![enc, uid]))
-        .await?;
-    Ok(Json(TotpSetupResp { secret: t.get_secret_base32(), otpauth_uri: t.get_url() }))
+    let (secret, otpauth_uri) = crate::totp::begin(&st, Owner::User(s.user_id as i64), &s.username).await?;
+    Ok(Json(TotpSetupResp { secret, otpauth_uri }))
+}
+
+/// 核对任一个已有验证器的验证码（管理两步验证前证明是本人），带频率限制
+async fn confirm_code(st: &St, s: &UserSession, code: &str, err: &'static str) -> AppResult<()> {
+    let o = Owner::User(s.user_id as i64);
+    if !crate::totp::rate_ok(st, o) {
+        return Err(AppError::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited").lang(s.lang));
+    }
+    if crate::totp::check(st, o, &s.username, code).await?.is_none() {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, err).lang(s.lang));
+    }
+    Ok(())
 }
 
 async fn totp_verify(State(st): State<St>, User(s): User, Json(req): Json<TotpCodeReq>) -> AppResult<Json<Value>> {
-    let uid = s.user_id as i64;
-    let enc: Option<Vec<u8>> = st.db.call(move |c| c.query_row("SELECT totp_secret FROM users WHERE id=?1", params![uid], |r| r.get(0))).await?;
-    let secret = enc.as_deref().and_then(|b| st.keys.open(b, "user-totp-pending")).ok_or_else(|| AppError::bad_request("").lang(s.lang))?;
-    if !totp_ok(&secret, &s.username, &req.code) {
-        return Err(AppError::new(StatusCode::BAD_REQUEST, "totp_invalid").lang(s.lang));
+    let o = Owner::User(s.user_id as i64);
+    let first = crate::totp::count(&st, o).await? == 0;
+    if !first {
+        confirm_code(&st, &s, req.current_code.as_deref().unwrap_or(""), "totp_current_invalid").await?;
     }
-    let fin = st.keys.seal(&secret, "user-totp");
-    st.db.call(move |c| c.execute("UPDATE users SET totp_secret = ?1, totp_enabled = 1 WHERE id = ?2", params![fin, uid])).await?;
+    let name = crate::totp::clean_name(req.name.as_deref());
+    let Some(id) = crate::totp::finish(&st, o, &s.username, &req.code, name.clone()).await? else {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "totp_invalid").lang(s.lang));
+    };
+    audit::log(&st, &s.actor(), if first { "user.totp_enable" } else { "user.totp_add" }, Target::new("user", s.user_id, &s.username), json!({ "authenticator": id, "name": name })).await;
+    Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+/// 删掉一个验证器；删掉最后一个就是关闭两步验证（管理员要求开启时不能删最后一个）
+async fn totp_remove(State(st): State<St>, User(s): User, Json(req): Json<TotpRemoveReq>) -> AppResult<Json<Value>> {
+    let uid = s.user_id as i64;
+    let o = Owner::User(uid);
+    confirm_code(&st, &s, &req.code, "totp_invalid").await?;
+    let list = crate::totp::list(&st, o).await?;
+    let Some(item) = list.iter().find(|a| a.id == req.id) else {
+        return Err(AppError::not_found().lang(s.lang));
+    };
+    if list.len() <= 1 {
+        let required: i64 = st.db.call(move |c| c.query_row("SELECT require_totp FROM users WHERE id = ?1", params![uid], |r| r.get(0))).await?;
+        if required != 0 {
+            return Err(AppError::new(StatusCode::CONFLICT, "totp_last").lang(s.lang));
+        }
+    }
+    crate::totp::remove(&st, o, req.id).await?;
+    audit::log(&st, &s.actor(), "user.totp_remove", Target::new("user", s.user_id, &s.username), json!({ "authenticator": req.id, "name": item.name })).await;
     Ok(Json(json!({ "ok": true })))
 }
 
+/// 关闭两步验证：删掉全部验证器
 async fn totp_disable(State(st): State<St>, User(s): User, Json(req): Json<TotpCodeReq>) -> AppResult<Json<Value>> {
     let uid = s.user_id as i64;
-    let (enc, required): (Option<Vec<u8>>, i64) = st
-        .db
-        .call(move |c| c.query_row("SELECT totp_secret, require_totp FROM users WHERE id=?1", params![uid], |r| Ok((r.get(0)?, r.get(1)?))))
-        .await?;
+    let required: i64 = st.db.call(move |c| c.query_row("SELECT require_totp FROM users WHERE id=?1", params![uid], |r| r.get(0))).await?;
     if required != 0 {
         return Err(AppError::forbidden().lang(s.lang));
     }
-    let secret = enc.as_deref().and_then(|b| st.keys.open(b, "user-totp")).unwrap_or_default();
-    if !totp_ok(&secret, &s.username, &req.code) {
-        return Err(AppError::new(StatusCode::BAD_REQUEST, "totp_invalid").lang(s.lang));
-    }
-    st.db.call(move |c| c.execute("UPDATE users SET totp_secret = NULL, totp_enabled = 0 WHERE id = ?1", params![uid])).await?;
+    confirm_code(&st, &s, &req.code, "totp_invalid").await?;
+    crate::totp::clear(&st, Owner::User(uid)).await?;
+    audit::log(&st, &s.actor(), "user.totp_disable", Target::new("user", s.user_id, &s.username), json!({})).await;
     Ok(Json(json!({ "ok": true })))
 }
 

@@ -95,8 +95,6 @@ struct AccountSettings: View {
     @State private var confirmPw = ""
     @State private var busy = false
     @State private var message: (String, Bool)?
-    @State private var totpSetup: TotpSetup?
-    @State private var totpCode = ""
     @State private var totpEnabled = false
     @State private var pwTotp = ""
 
@@ -143,59 +141,9 @@ struct AccountSettings: View {
                     }
                 }
             }
-            totpSection
+            TwoFactorSection(enabled: $totpEnabled)
         }
         .onAppear { totpEnabled = app.client.currentUser()?.totpEnabled ?? false }
-    }
-
-    @ViewBuilder
-    private var totpSection: some View {
-        let client = app.client
-        SettingsSection(title: loc("account.totp"), info: loc("account.totp.info")) {
-            if let setup = totpSetup {
-                HStack(alignment: .top, spacing: 18) {
-                    if let qr = QRCode.image(setup.otpauthUri) {
-                        Image(nsImage: qr).interpolation(.none).resizable().frame(width: 132, height: 132)
-                            .padding(6).background(RoundedRectangle(cornerRadius: 8).fill(.white))
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(loc("account.totp.scan")).font(.system(size: 12.5)).foregroundStyle(p.secondaryText)
-                        Text(setup.secret).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
-                        HStack {
-                            TextField("000000", text: $totpCode).fieldStyle().frame(width: 110).font(.system(size: 14, design: .monospaced))
-                            Button(loc("account.totp.confirm")) {
-                                Task {
-                                    do { try await client.totpVerify(code: totpCode); totpEnabled = true; totpSetup = nil; totpCode = "" }
-                                    catch { app.showError(error) }
-                                }
-                            }
-                            .buttonStyle(PrimaryButtonStyle()).disabled(totpCode.count != 6)
-                            Button(loc("common.cancel")) { totpSetup = nil }.buttonStyle(SecondaryButtonStyle())
-                        }
-                    }
-                }
-            } else {
-                HStack {
-                    Label(totpEnabled ? loc("account.totp.on") : loc("account.totp.off"), systemImage: totpEnabled ? "checkmark.shield.fill" : "shield")
-                        .foregroundStyle(totpEnabled ? p.success : p.secondaryText).font(.system(size: 13))
-                    Spacer()
-                    if totpEnabled {
-                        TextField(loc("account.totp.codeToDisable"), text: $totpCode).fieldStyle().frame(width: 150)
-                        Button(loc("account.totp.disable")) {
-                            Task {
-                                do { try await client.totpDisable(code: totpCode); totpEnabled = false; totpCode = "" } catch { app.showError(error) }
-                            }
-                        }
-                        .buttonStyle(SecondaryButtonStyle(destructive: true)).disabled(totpCode.count != 6)
-                    } else {
-                        Button(loc("account.totp.enable")) {
-                            Task { do { totpSetup = try await client.totpSetup() } catch { app.showError(error) } }
-                        }
-                        .buttonStyle(PrimaryButtonStyle())
-                    }
-                }
-            }
-        }
     }
 
     private func changePassword() {

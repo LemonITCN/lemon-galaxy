@@ -95,16 +95,22 @@ internal static class SettingsViews
             (L.T("account.server"), s?.Name ?? "—"), (L.T("account.address"), s?.Address ?? "—"), (L.T("account.serverVersion"), s?.Version ?? "—"),
             (L.T("account.ai"), u?.AiEnabled == true ? L.T("common.on") : L.T("common.off")),
         });
-        return K.PageScroll(K.Col(22, PageTitle(L.T("settings.page.account")), header, info, ChangePassword(app), Totp(app)), 780);
+        var totp = new TotpState { Enabled = (app.Client.CurrentUser() ?? u)?.TotpEnabled ?? false };
+        return K.PageScroll(K.Col(22, PageTitle(L.T("settings.page.account")), header, info, ChangePassword(app, totp), Totp(app, totp)), 780).Also(e => e.Name = "AccountPage");
     }
 
-    private static FrameworkElement ChangePassword(AppModel app)
+    private static FrameworkElement ChangePassword(AppModel app, TotpState totp)
     {
-        var totpEnabled = app.User?.TotpEnabled ?? false;
         var oldPw = K.PasswordField(width: 260);
         var newPw = K.PasswordField(width: 260);
         var confirm = K.PasswordField(width: 260);
         var code = K.TextField("000000", mono: true, width: 120);
+        // 开着两步验证时才要验证码；在下面一节开启 / 关闭后跟着显示 / 隐藏
+        var codeRow = FormRow(L.T("account.totpCode"), code);
+        codeRow.Name = "PasswordTotpRow";
+        void SyncCodeRow() => codeRow.Visibility = totp.Enabled ? Visibility.Visible : Visibility.Collapsed;
+        SyncCodeRow();
+        totp.Watch(codeRow, SyncCodeRow);
         var message = K.Text("", 12.5, Th.Success);
         var busy = false;
         Btn? submit = null;
@@ -121,7 +127,8 @@ internal static class SettingsViews
             {
                 try
                 {
-                    await app.Client.ChangePassword(oldPw.Text, newPw.Text, code.Text.Trim().Length == 0 ? null : code.Text.Trim());
+                    var c = totp.Enabled ? code.Text.Trim() : "";
+                    await app.Client.ChangePassword(oldPw.Text, newPw.Text, c.Length == 0 ? null : c);
                     message.Text = L.T("account.passwordChanged");
                     message.Foreground = Th.Success;
                     oldPw.Text = newPw.Text = confirm.Text = code.Text = "";
@@ -141,73 +148,356 @@ internal static class SettingsViews
             FormRow(L.T("account.oldPassword"), oldPw),
             FormRow(L.T("account.newPassword"), newPw),
             FormRow(L.T("account.confirmPassword"), confirm),
-            totpEnabled ? FormRow(L.T("account.totpCode"), code) : null,
+            codeRow,
             K.Row(10, K.Gap(170), submit, K.Grow(message)));
     }
 
+    // ---------- 两步验证：一个账号多个验证器（每台手机上的验证器 App 各扫一个二维码） ----------
+
     private sealed class TotpState : Observable
     {
-        public TotpSetup? Setup;
         public bool Enabled;
-        public string Code = "";
+        /// <summary>验证器列表；null = 还没读到</summary>
+        public TotpAuthenticator[]? List;
+        public bool Loading;
+        public string? LoadError;
+        /// <summary>添加面板（第一次开启或再加一台）用的二维码与密钥；null = 没在添加</summary>
+        public TotpSetup? Setup;
+        public bool SetupBusy;
     }
 
-    private static FrameworkElement Totp(AppModel app)
+    private static FrameworkElement Totp(AppModel app, TotpState st)
     {
-        var st = new TotpState { Enabled = app.Client.CurrentUser()?.TotpEnabled ?? false };
+        async Task Load()
+        {
+            st.Loading = true;
+            st.Notify();
+            try
+            {
+                var list = await app.Client.TotpList();
+                st.List = list;
+                st.Enabled = list.Length > 0;
+                st.LoadError = null;
+            }
+            catch (Exception e) { st.LoadError = Fmt.Error(e); }
+            st.Loading = false;
+            if (app.Client.CurrentUser() is { } u) app.User = u;
+            st.Notify();
+        }
+
+        void StartAdd() => Ui.Run(async () =>
+        {
+            if (st.SetupBusy) return;
+            st.SetupBusy = true;
+            st.Notify();
+            try { st.Setup = await app.Client.TotpSetup(); }
+            catch (Exception e) { app.ShowToast(TotpErrorText(e), true); }
+            st.SetupBusy = false;
+            st.Notify();
+        });
+
+        // 添加面板按「这次的二维码 + 是不是第一次开启」缓存：列表在后台刷新导致整节重建时，已经填的名字和验证码不丢
+        (TotpSetup setup, bool first, FrameworkElement panel)? panelCache = null;
+
         var body = new Region(() =>
         {
+            var count = st.List?.Length ?? 0;
+            var statusText = !st.Enabled ? L.T("account.totp.off")
+                : st.List == null ? L.T("account.totp.on")
+                : count == 1 ? L.T("account.totp.onCount.one") : L.T("account.totp.onCount", count);
+            UIElement? action = null;
+            if (st.Setup == null && st.List != null)
+            {
+                action = st.Enabled
+                    ? K.SecondaryButton(L.T("account.totp.add"), StartAdd, icon: "plus", enabled: !st.SetupBusy)
+                    : K.PrimaryButton(L.T("account.totp.turnOn"), StartAdd, icon: "shield", enabled: !st.SetupBusy);
+            }
+            var status = K.Row(8,
+                K.Icon(st.Enabled ? "shieldCheck" : "shield", 16, st.Enabled ? Th.Success : Th.Secondary),
+                K.Text(statusText, 13.5, st.Enabled ? Th.Success : Th.Secondary, FontWeights.Medium),
+                st.Loading || st.SetupBusy ? K.Spinner(13) : null,
+                K.Spacer(), action);
+
+            var items = new List<UIElement?> { status };
+            if (st.LoadError != null)
+            {
+                items.Add(K.Box(K.Row(10, K.Icon("alertCircle", 15, Th.Danger), K.Grow(K.Text(L.T("account.totp.loadFailed", st.LoadError), 12.5, Th.Danger, wrap: true)),
+                        K.SecondaryButton(L.T("common.retry"), () => Ui.Run(Load), icon: "refresh", enabled: !st.Loading)),
+                    Th.B(Th.P.Danger, 0.08), 8, Th.B(Th.P.Danger, 0.3), 1, new Thickness(12, 8, 8, 8)));
+            }
             if (st.Setup is { } setup)
             {
-                var code = K.TextField("000000", st.Code, v => st.Code = v, mono: true, width: 120, fontSize: 14);
-                var confirm = K.PrimaryButton(L.T("account.totp.confirm"), () => Ui.Run(async () =>
-                {
-                    try
-                    {
-                        await app.Client.TotpVerify(st.Code.Trim());
-                        st.Enabled = true;
-                        st.Setup = null;
-                        st.Code = "";
-                        st.Notify();
-                    }
-                    catch (Exception e) { app.ShowError(e); }
-                }));
-                return K.Row(18,
-                    K.Top(new Border { Background = Brushes.White, CornerRadius = new CornerRadius(8), Padding = new Thickness(4), Child = QrImage.Image(setup.OtpauthUri, 140) }),
-                    K.Grow(K.Col(10,
-                        K.Text(L.T("account.totp.scan"), 13, Th.Secondary, wrap: true),
-                        K.SelectableText(setup.Secret, 13.5, Th.Text, mono: true),
-                        K.Row(8, code, confirm, K.SecondaryButton(L.T("common.cancel"), () => { st.Setup = null; st.Notify(); })))));
+                var first = !st.Enabled;
+                if (panelCache is not { } c || !ReferenceEquals(c.setup, setup) || c.first != first)
+                    panelCache = (setup, first, TotpAddPanel(app, st, setup, first, Load));
+                items.Add(K.HLine());
+                items.Add(panelCache.Value.panel);
             }
-            var status = K.Row(6, K.Icon(st.Enabled ? "shieldCheck" : "shield", 16, st.Enabled ? Th.Success : Th.Secondary),
-                K.Text(st.Enabled ? L.T("account.totp.on") : L.T("account.totp.off"), 13.5, st.Enabled ? Th.Success : Th.Secondary));
-            if (st.Enabled)
+            else
             {
-                var code = K.TextField(L.T("account.totp.codeToDisable"), st.Code, v => st.Code = v, width: 170);
-                return K.Row(8, status, K.Spacer(), code, K.SecondaryButton(L.T("account.totp.disable"), () => Ui.Run(async () =>
+                panelCache = null;
+                if (st.Enabled && st.List is { Length: > 0 } list)
                 {
-                    try
-                    {
-                        await app.Client.TotpDisable(st.Code.Trim());
-                        st.Enabled = false;
-                        st.Code = "";
-                        st.Notify();
-                    }
-                    catch (Exception e) { app.ShowError(e); }
-                }), destructive: true));
+                    items.Add(TotpList(app, list, Load));
+                    items.Add(K.Left(K.LinkButton(L.T("account.totp.turnOff"), () => ConfirmTotpDisable(app, Load), Th.Danger, 12.5)));
+                }
             }
-            return K.Row(8, status, K.Spacer(), K.PrimaryButton(L.T("account.totp.enable"), () => Ui.Run(async () =>
+            return K.Col(14, items);
+        }).On(st);
+        Ui.Run(Load);
+        return Section(L.T("account.totp"), L.T("account.totp.info"), body).Also(e => e.Name = "TotpSection");
+    }
+
+    private static string TotpName(TotpAuthenticator a) => a.Name.Trim().Length == 0 ? L.T("account.totp.unnamed") : a.Name.Trim();
+
+    private static string Digits(string s) => new(s.Where(c => c is >= '0' and <= '9').ToArray());
+
+    private static void SetError(TextBlock t, string? message)
+    {
+        t.Text = message ?? "";
+        t.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>
+    /// 两步验证接口的错误码。真内核里 400（验证码不对）与 429（太频繁）只带服务器的提示文字（GalaxyException.Other，没有错误码），
+    /// 按服务器固定的中英文提示认回来；409（最后一个不能删）等是 Auth，直接带错误码。
+    /// </summary>
+    private static string? TotpErrorCode(Exception e)
+    {
+        if (e is AggregateException ag && ag.InnerException != null) e = ag.InnerException;
+        if (e is GalaxyException.Auth a) return a.code;
+        var msg = Fmt.Error(e);
+        if (msg.Contains("已有验证器的验证码不正确") || msg.Contains("existing authenticator is incorrect")) return "totp_current_invalid";
+        if (msg.Contains("两步验证码不正确") || msg.Contains("Invalid two-factor code")) return "totp_invalid";
+        if (msg.Contains("操作太频繁") || msg.Contains("Too many requests")) return "rate_limited";
+        return null;
+    }
+
+    /// <summary>出错提示：认得的错误码用界面自己的文案（中英文都有），其余用内核给的提示</summary>
+    private static string TotpErrorText(Exception e)
+    {
+        var code = TotpErrorCode(e);
+        return code is "totp_invalid" or "totp_current_invalid" or "rate_limited" or "totp_last" ? L.T("account.totp.err." + code) : Fmt.Error(e);
+    }
+
+    /// <summary>验证器列表：每行 手机图标、名字、添加日期与最近使用、删除</summary>
+    private static FrameworkElement TotpList(AppModel app, TotpAuthenticator[] list, Func<Task> reload)
+    {
+        var rows = new List<UIElement?>();
+        foreach (var a in list)
+        {
+            var parts = new List<string>();
+            if (a.CreatedAtMs > 0) parts.Add(L.T("account.totp.addedAt", Fmt.Local(a.CreatedAtMs).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+            if (a.LastUsedAtMs > 0) parts.Add(L.T("account.totp.lastUsed", Fmt.Relative(a.LastUsedAtMs)));
+            else if (a.Id != 0) parts.Add(L.T("account.totp.neverUsed"));
+            var icon = new Border
+            {
+                Width = 32, Height = 32, CornerRadius = new CornerRadius(8), Background = Th.B(Th.P.Accent, 0.12),
+                Child = K.Center(K.Icon("phone", 16, Th.Accent, 1.8)),
+            };
+            var item = a;
+            var remove = K.IconButton("trash", L.T("account.totp.remove"), () => ConfirmTotpRemove(app, item, list.Length == 1, reload), size: 14, w: 30, h: 28);
+            remove.Name = "TotpRemove" + a.Id.ToString(CultureInfo.InvariantCulture);
+            if (rows.Count > 0) rows.Add(K.Margin(K.HLine(), 56, 0, 0, 0));
+            // 英文的「last used …」「not used …」排在开头时首字母大写
+            var sub = string.Join(" · ", parts);
+            if (sub.Length > 0) sub = char.ToUpper(sub[0], CultureInfo.CurrentCulture) + sub.Substring(1);
+            rows.Add(K.Pad(K.Row(12, icon,
+                K.Grow(K.Col(3, K.Text(TotpName(a), 13.5, Th.Text, FontWeights.Medium), sub.Length == 0 ? null : K.Text(sub, 12, Th.Secondary))),
+                remove), 12, 9, 8, 9));
+        }
+        return K.Box(K.Col(0, rows), Th.Elevated, 8, Th.Border);
+    }
+
+    /// <summary>
+    /// 添加面板：二维码（白底黑块、留白边、整数倍放大不糊）+ 分组显示的密钥（可复制）+ 名字 + 新验证器的验证码
+    /// +（已开启时）已有验证器的验证码 + 完成 / 取消
+    /// </summary>
+    private static FrameworkElement TotpAddPanel(AppModel app, TotpState st, TotpSetup setup, bool first, Func<Task> reload)
+    {
+        var name = K.TextField(L.T("account.totp.namePlaceholder"), width: 260);
+        name.Name = "TotpName";
+        if (name.Box != null) name.Box.MaxLength = 40;
+        var newCode = K.TextField("000000", mono: true, width: 150, fontSize: 14);
+        newCode.Name = "TotpNewCode";
+        Field? current = null;
+        if (!first)
+        {
+            current = K.TextField("000000", mono: true, width: 150, fontSize: 14);
+            current.Name = "TotpCurrentCode";
+        }
+        var error = K.Text("", 12.5, Th.Danger, wrap: true);
+        error.Name = "TotpAddError";
+        SetError(error, null);
+        var busy = false;
+        Btn? done = null;
+        void Update()
+        {
+            if (done != null) done.IsEnabled = !busy && Digits(newCode.Text).Length == 6 && (current == null || Digits(current.Text).Length == 6);
+        }
+        void Submit()
+        {
+            if (done is not { IsEnabled: true }) return;
+            busy = true;
+            Update();
+            SetError(error, null);
+            Ui.Run(async () =>
             {
                 try
                 {
-                    st.Setup = await app.Client.TotpSetup();
-                    st.Notify();
+                    var n = name.Text.Trim();
+                    await app.Client.TotpAdd(Digits(newCode.Text), n.Length == 0 ? null : n, current == null ? null : Digits(current.Text));
+                    busy = false;
+                    st.Setup = null;
+                    app.ShowToast(L.T(first ? "account.totp.enabled" : "account.totp.added"));
+                    await reload();
                 }
-                catch (Exception e) { app.ShowError(e); }
-            })));
-        }).On(st);
-        return Section(L.T("account.totp"), L.T("account.totp.info"), body);
+                catch (Exception e)
+                {
+                    busy = false;
+                    SetError(error, TotpErrorText(e));
+                    switch (TotpErrorCode(e))
+                    {
+                        case "totp_current_invalid" when current != null:
+                            current.Text = "";
+                            current.FocusInput();
+                            break;
+                        case "totp_invalid":
+                            newCode.Text = "";
+                            newCode.FocusInput();
+                            break;
+                    }
+                    Update();
+                }
+            });
+        }
+        done = K.PrimaryButton(L.T("account.totp.finishAdd"), Submit);
+        var cancel = K.SecondaryButton(L.T("common.cancel"), () => { st.Setup = null; st.Notify(); });
+        newCode.Changed += _ => Update();
+        newCode.Submitted += Submit;
+        if (current != null)
+        {
+            current.Changed += _ => Update();
+            current.Submitted += Submit;
+        }
+        name.Submitted += () => newCode.FocusInput();
+        Update();
+
+        var secret = setup.Secret.Replace(" ", "");
+        var grouped = string.Join(" ", Enumerable.Range(0, (secret.Length + 3) / 4).Select(i => secret.Substring(i * 4, Math.Min(4, secret.Length - i * 4))));
+        var copy = K.IconButton("copy", L.T("common.copy"), () =>
+        {
+            if (!app.SelfTest) SysClipboard.SetText(secret);
+            app.ShowToast(L.T("common.copied"));
+        }, size: 13);
+        FrameworkElement Labeled(string label, UIElement content) => K.Col(6, K.Text(label, 12.5, Th.Secondary), content);
+        var codes = K.Row(16, K.Top(Labeled(L.T("account.totp.newCode"), newCode)), current == null ? null : K.Top(Labeled(L.T("account.totp.currentCode"), current)));
+        codes.HorizontalAlignment = HorizontalAlignment.Left;
+        return K.Col(14,
+            K.Row(6, K.Semi(first ? L.T("account.totp.turnOn") : L.T("account.totp.add"), 14), K.Info(L.T("account.totp.scan"))),
+            K.Row(22,
+                K.Top(TotpQr(setup.OtpauthUri, 184)),
+                K.Grow(K.Col(14,
+                    Labeled(L.T("account.totp.secret"), K.Row(4, K.SelectableText(grouped, 14, Th.Text, mono: true, wrap: false).Also(t => t.Name = "TotpSecret"), copy).Also(r => r.HorizontalAlignment = HorizontalAlignment.Left)),
+                    Labeled(L.T("account.totp.name"), K.Left(name)),
+                    codes,
+                    K.Row(8, done, cancel),
+                    error))));
     }
+
+    /// <summary>二维码：沿用扫码登录的点阵（按设备像素整数倍放大、不抗锯齿、四周至少 4 格白边），白底在深色主题下也不变</summary>
+    private static FrameworkElement TotpQr(string text, double side)
+    {
+        FrameworkElement? matrix = null;
+        try
+        {
+            var m = QrCode.Encode(text);
+            var n = m.GetLength(0);
+            var bits = new bool[n * n];
+            for (var y = 0; y < n; y++)
+                for (var x = 0; x < n; x++)
+                    bits[y * n + x] = m[y, x];
+            matrix = new QrMatrix(bits, n);
+        }
+        catch (Exception e) { Log.Error("两步验证二维码生成失败：" + e.Message); }
+        return new Border
+        {
+            Width = side, Height = side, Background = Brushes.White, BorderBrush = Th.Border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(3), UseLayoutRounding = true, SnapsToDevicePixels = true, Child = matrix,
+        };
+    }
+
+    /// <summary>验证码输入 + 出错提示 + 危险按钮的确认卡片（删除一个验证器、关闭两步验证共用）</summary>
+    private static FrameworkElement TotpCodeCard(AppModel app, string cardName, string icon, string title, string message, string button, Func<string, Task> run, string done, Func<Task> reload)
+    {
+        var code = K.TextField(L.T("account.totp.anyCode"), mono: true, width: 220, fontSize: 14);
+        code.Name = cardName + "Code";
+        var error = K.Text("", 12.5, Th.Danger, wrap: true);
+        SetError(error, null);
+        var busy = false;
+        Btn? confirm = null;
+        void Update()
+        {
+            if (confirm != null) confirm.IsEnabled = !busy && Digits(code.Text).Length == 6;
+        }
+        void Submit()
+        {
+            if (confirm is not { IsEnabled: true }) return;
+            busy = true;
+            Update();
+            SetError(error, null);
+            Ui.Run(async () =>
+            {
+                try
+                {
+                    await run(Digits(code.Text));
+                    app.CloseModal();
+                    app.ShowToast(done);
+                    await reload();
+                }
+                catch (Exception e)
+                {
+                    busy = false;
+                    SetError(error, TotpErrorText(e));
+                    if (TotpErrorCode(e) is "totp_invalid" or "totp_current_invalid")
+                    {
+                        code.Text = "";
+                        code.FocusInput();
+                    }
+                    Update();
+                }
+            });
+        }
+        confirm = K.PrimaryButton(button, Submit, destructive: true);
+        code.Changed += _ => Update();
+        code.Submitted += Submit;
+        code.Escaped += () => app.CloseModal(true);
+        code.Loaded += (_, _) => code.FocusInput();
+        Update();
+        return K.Col(12,
+            K.Row(10, K.Icon(icon, 18, Th.Danger), K.Grow(K.Semi(title, 15))),
+            K.Text(message, 13, Th.Secondary, wrap: true),
+            K.Margin(K.Col(6, K.Text(L.T("account.totp.code"), 12.5, Th.Secondary), K.Left(code)), 0, 4, 0, 0),
+            error,
+            K.Margin(Modals.Buttons(K.SecondaryButton(L.T("common.cancel"), () => app.CloseModal()), confirm), 0, 6, 0, 0)).Also(c => c.Name = cardName);
+    }
+
+    private static void ConfirmTotpRemove(AppModel app, TotpAuthenticator a, bool last, Func<Task> reload)
+        => app.ShowModal(new ModalSpec
+        {
+            Width = 420,
+            Build = () => TotpCodeCard(app, "TotpRemoveCard", "trash", L.T("account.totp.removeTitle", TotpName(a)),
+                L.T(last ? "account.totp.removeLastMessage" : "account.totp.removeMessage"), L.T("common.delete"),
+                code => app.Client.TotpRemove(a.Id, code), L.T("account.totp.removed"), reload),
+        });
+
+    private static void ConfirmTotpDisable(AppModel app, Func<Task> reload)
+        => app.ShowModal(new ModalSpec
+        {
+            Width = 420,
+            Build = () => TotpCodeCard(app, "TotpDisableCard", "shield", L.T("account.totp.turnOff"), L.T("account.totp.disableMessage"), L.T("account.totp.turnOff"),
+                code => app.Client.TotpDisable(code), L.T("account.totp.disabled"), reload),
+        });
 
     // ---------- 外观 ----------
 

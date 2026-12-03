@@ -65,6 +65,48 @@ class MockCoreTest {
         client = newClient()
     }
 
+    /** 两步验证多个验证器：示例两个、添加要已有验证码、删到最后一个即关闭；错误都是 Auth + code。 */
+    @Test
+    fun totpMultipleAuthenticators() = runBlocking<Unit> {
+        // 普通账号没开两步验证：列表为空，第一次添加不需要已有验证码
+        client.login(server, "alice", "pw", null)
+        assertTrue(client.totpList().isEmpty())
+        try {
+            client.totpAdd("000000", "Pixel", null)
+            fail("wrong totp accepted")
+        } catch (e: GalaxyException.Auth) {
+            assertEquals("totp_invalid", e.code)
+        }
+        client.totpAdd("123456", "Pixel", null)
+        assertEquals(listOf("Pixel"), client.totpList().map { it.name })
+        assertEquals(true, client.currentUser()?.totpEnabled)
+        client.logout()
+
+        // totp 开头的账号带两个示例验证器（模拟内核的验证器不分账号，换一个新内核）
+        client = newClient()
+        client.login(server, "totp-alice", "pw", "123456")
+        val list = client.totpList()
+        assertEquals(2, list.size)
+        assertEquals(0L, list[1].lastUsedAtMs)
+        try {
+            client.totpAdd("123456", "iPad", "000000")
+            fail("wrong current code accepted")
+        } catch (e: GalaxyException.Auth) {
+            assertEquals("totp_current_invalid", e.code)
+        }
+        client.totpAdd("123456", "  iPad  ", "123456")
+        assertEquals("iPad", client.totpList().last().name)
+        try {
+            client.totpRemove(list[0].id, "000000")
+            fail("wrong code accepted")
+        } catch (e: GalaxyException.Auth) {
+            assertEquals("totp_invalid", e.code)
+        }
+        client.totpList().forEach { client.totpRemove(it.id, "123456") }
+        assertTrue(client.totpList().isEmpty())
+        assertEquals(false, client.currentUser()?.totpEnabled)
+    }
+
     @Test
     fun loginVariantsAndRestore() = runBlocking<Unit> {
         assertEquals(LoginResult.NEED_TOTP, client.login(server, "totp-alice", "pw", null))

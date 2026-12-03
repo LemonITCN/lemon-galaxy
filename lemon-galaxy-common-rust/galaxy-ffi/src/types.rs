@@ -242,6 +242,17 @@ pub struct TotpSetup {
     pub otpauth_uri: String,
 }
 
+/// 两步验证的一个验证器（一台手机上的验证器 App）。一个账号可以有多个，登录时任一个的验证码都认。
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct TotpAuthenticator {
+    pub id: i64,
+    /// 空 = 没起名（界面显示「验证器」）
+    pub name: String,
+    pub created_at_ms: i64,
+    /// 0 = 还没用来登录过
+    pub last_used_at_ms: i64,
+}
+
 // ---------------- 加密库 ----------------
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq)]

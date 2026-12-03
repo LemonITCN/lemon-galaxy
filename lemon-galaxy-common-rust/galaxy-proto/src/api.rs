@@ -316,8 +316,41 @@ pub struct TotpSetupResp {
     pub otpauth_uri: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// 确认添加验证器（`/auth/totp/verify`）与关闭两步验证（`/auth/totp/disable`）。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TotpCodeReq {
+    /// verify：新验证器上的验证码；disable：任一个验证器的验证码
+    pub code: String,
+    /// verify：新验证器的名字（如「iPhone」）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// verify：已经有验证器时要带上任一个已有验证器的验证码（证明是本人）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_code: Option<String>,
+}
+
+/// 两步验证的一个验证器（一台手机上的验证器 App）
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TotpAuthenticator {
+    pub id: i64,
+    /// 空 = 没起名（以前只有一个验证器时绑定的）
+    #[serde(default)]
+    pub name: String,
+    pub created_at: i64,
+    /// 0 = 还没用来登录过
+    #[serde(default)]
+    pub last_used_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TotpListResp {
+    pub authenticators: Vec<TotpAuthenticator>,
+}
+
+/// 删掉一个验证器（`/auth/totp/remove`）：`code` 是任一个验证器的验证码。删掉最后一个即关闭两步验证。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TotpRemoveReq {
+    pub id: i64,
     pub code: String,
 }
 

@@ -19,6 +19,7 @@ mod qr;
 mod service;
 mod state;
 mod tls;
+mod totp;
 mod tui;
 mod udp;
 mod update;
@@ -461,7 +462,11 @@ fn admin_cli(db: &db::Db, cmd: &AdminCmd) -> anyhow::Result<()> {
             anyhow::ensure!(password.chars().count() >= 8, "密码至少 8 位");
             let h = admin::hash_password(password)?;
             let n = db.call_sync(|c| {
-                let n = c.execute("UPDATE admins SET password_hash = ?1, totp_secret = NULL, totp_enabled = 0 WHERE username = ?2", params![h, username])?;
+                let n = c.execute("UPDATE admins SET password_hash = ?1 WHERE username = ?2", params![h, username])?;
+                let ids: Vec<i64> = c.prepare("SELECT id FROM admins WHERE username = ?1")?.query_map(params![username], |r| r.get(0))?.collect::<Result<_, _>>()?;
+                for id in ids {
+                    totp::clear_sync(c, totp::Owner::Admin(id))?;
+                }
                 c.execute("DELETE FROM admin_sessions WHERE admin_id IN (SELECT id FROM admins WHERE username = ?1)", params![username])?;
                 Ok(n)
             })?;

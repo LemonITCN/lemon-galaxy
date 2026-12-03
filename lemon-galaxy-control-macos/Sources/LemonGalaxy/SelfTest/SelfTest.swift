@@ -1106,6 +1106,22 @@ enum SelfTest {
             shot("\(prefix)-8\(SettingsPage.allCases.firstIndex(of: page)!)-settings-\(page.rawValue)", app, window: window, host: host)
         }
 
+        // 两步验证：两台手机的验证器、添加面板（再加一台要已有验证器的验证码）、删除确认、未开启
+        let day: Int64 = 86_400_000
+        let demo = [
+            TotpAuthenticator(id: 1, name: "iPhone", createdAtMs: Clock.nowMs - 40 * day, lastUsedAtMs: Clock.nowMs - 2 * 3_600_000),
+            TotpAuthenticator(id: 2, name: zh ? "小米 14" : "Pixel 9", createdAtMs: Clock.nowMs - 3 * day, lastUsedAtMs: 0),
+        ]
+        let demoSetup = TotpSetup(secret: "JBSWY3DPEHPK3PXPLGALAXYDEMO2345", otpauthUri: "otpauth://totp/LemonGalaxy:alice?secret=JBSWY3DPEHPK3PXPLGALAXYDEMO2345&issuer=LemonGalaxy")
+        let totpShots: [(String, TwoFactorSection.Mode, Bool, TotpSetup?)] = [
+            ("list", .list, true, nil), ("add", .add, true, demoSetup), ("remove", .remove(2), true, nil), ("off", .list, false, nil), ("enable", .add, false, demoSetup),
+        ]
+        for (n, mode, on, setup) in totpShots {
+            shotView("\(prefix)-81b-totp-\(n)", app, dark: dark, size: CGSize(width: 780, height: mode == .add ? 330 : 260)) {
+                TwoFactorSection(enabled: .constant(on), mode: mode, items: on ? demo : [], setup: setup).padding(20)
+            }
+        }
+
         // 更新卡片：有新版本、下载中、下载完成
         app.settingsPage = .about
         app.modal = .update

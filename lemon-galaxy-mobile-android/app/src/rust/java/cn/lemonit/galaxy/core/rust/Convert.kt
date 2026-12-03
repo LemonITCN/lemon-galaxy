@@ -49,6 +49,7 @@ import cn.lemonit.galaxy.core.bridge.TerminalOptions
 import cn.lemonit.galaxy.core.bridge.TerminalSessionInfo
 import cn.lemonit.galaxy.core.bridge.ToolCallView
 import cn.lemonit.galaxy.core.bridge.ToolResultView
+import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.TotpSetup
 import cn.lemonit.galaxy.core.bridge.TouchPhase
 import cn.lemonit.galaxy.core.bridge.UpdateInfo
@@ -105,6 +106,7 @@ import uniffi.galaxy_ffi.TerminalOptions as FTerminalOptions
 import uniffi.galaxy_ffi.TerminalSessionInfo as FTerminalSessionInfo
 import uniffi.galaxy_ffi.ToolCallView as FToolCallView
 import uniffi.galaxy_ffi.ToolResultView as FToolResultView
+import uniffi.galaxy_ffi.TotpAuthenticator as FTotpAuthenticator
 import uniffi.galaxy_ffi.TotpSetup as FTotpSetup
 import uniffi.galaxy_ffi.TouchPhase as FTouchPhase
 import uniffi.galaxy_ffi.UserInfo as FUserInfo
@@ -163,6 +165,7 @@ internal fun CoreConfig.toFfi() = FCoreConfig(dataDir, cacheDir, logLevel, platf
 internal fun FUserInfo.toBridge() = UserInfo(id, username, displayName, aiEnabled, totpEnabled)
 internal fun FServerInfo.toBridge() = ServerInfo(address, name, version)
 internal fun FTotpSetup.toBridge() = TotpSetup(secret, otpauthUri)
+internal fun FTotpAuthenticator.toBridge() = TotpAuthenticator(id, name, createdAtMs, lastUsedAtMs)
 internal fun FQrScanInfo.toBridge() = QrScanInfo(deviceName, deviceKind, platform, osVersion, appVersion, ip, expiresAtMs, grantsControl)
 internal fun FDeviceInfo.toBridge() = DeviceInfo(id, kind.toBridge(), platform.toBridge(), hostname, osVersion, arch, appVersion, online, lanSeen, lastSeenAt, isSelf, updateVersion)
 internal fun FPathInfo.toBridge() = PathInfo(kind.toBridge(), rttMs, remoteAddr)

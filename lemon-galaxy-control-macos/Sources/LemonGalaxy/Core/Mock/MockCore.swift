@@ -23,6 +23,8 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
     private var _vault: [VaultEntry]
     private var pendingLogin: (server: String, username: String, mustChange: Bool)?
     private var _totpEnabled = false
+    /// 模拟的验证器（开着两步验证的账号默认两台手机）
+    private var _totps: [TotpAuthenticator] = []
     private var savedConversations: [String: MockAgentConversation] = [:]
     private lazy var hostService = MockHostService(client: self)
     /// 本机 MCP 服务（docs/mcp.md）
@@ -542,18 +544,45 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
         return TotpSetup(secret: secret, otpauthUri: "otpauth://totp/LemonGalaxy:\(currentUser()?.username ?? "user")?secret=\(secret)&issuer=LemonGalaxy")
     }
     override func totpVerify(code: String) async throws {
-        await delay(200)
-        guard code.count == 6, code.allSatisfy(\.isNumber) else {
-            throw GalaxyError.Auth(code: "totp_invalid", detail: zh ? "验证码不正确" : "Incorrect verification code")
-        }
-        lock.locked { _totpEnabled = true; _user?.totpEnabled = true }
+        try await totpAdd(code: code, name: nil, currentCode: nil)
     }
     override func totpDisable(code: String) async throws {
         await delay(200)
-        guard code.count == 6 else {
-            throw GalaxyError.Auth(code: "totp_invalid", detail: zh ? "验证码不正确" : "Incorrect verification code")
+        guard mockCodeOk(code) else { throw mockTotpError("totp_invalid") }
+        lock.locked { _totps = []; _totpEnabled = false; _user?.totpEnabled = false }
+    }
+    /// 模拟：6 位数字算对，000000 算错（自测出错误提示用）
+    private func mockCodeOk(_ code: String) -> Bool { code.count == 6 && code.allSatisfy(\.isNumber) && code != "000000" }
+    private func mockTotpError(_ code: String) -> GalaxyError {
+        switch code {
+        case "totp_current_invalid": return .Auth(code: code, detail: zh ? "已有验证器的验证码不正确" : "The code from your existing authenticator is incorrect")
+        default: return .Auth(code: code, detail: zh ? "两步验证码不正确" : "Invalid two-factor code")
         }
-        lock.locked { _totpEnabled = false; _user?.totpEnabled = false }
+    }
+    override func totpList() async throws -> [TotpAuthenticator] {
+        await delay(150)
+        return lock.locked { _totps }
+    }
+    override func totpAdd(code: String, name: String?, currentCode: String?) async throws {
+        await delay(200)
+        let has = lock.locked { !_totps.isEmpty }
+        if has, !mockCodeOk(currentCode ?? "") { throw mockTotpError("totp_current_invalid") }
+        guard mockCodeOk(code) else { throw mockTotpError("totp_invalid") }
+        lock.locked {
+            let id = (_totps.map(\.id).max() ?? 100) + 1
+            _totps.append(TotpAuthenticator(id: id, name: name ?? "", createdAtMs: Int64(Date().timeIntervalSince1970 * 1000), lastUsedAtMs: 0))
+            _totpEnabled = true
+            _user?.totpEnabled = true
+        }
+    }
+    override func totpRemove(id: Int64, code: String) async throws {
+        await delay(200)
+        guard mockCodeOk(code) else { throw mockTotpError("totp_invalid") }
+        lock.locked {
+            _totps.removeAll { $0.id == id }
+            _totpEnabled = !_totps.isEmpty
+            _user?.totpEnabled = _totpEnabled
+        }
     }
     override func listConversations() -> [ConversationSummary] {
         let all = lock.locked { Array(savedConversations.values) }

@@ -711,4 +711,32 @@
     <string name="rd_vd_local_size">本机屏幕：%1$d×%2$d</string>
     <string name="rd_keyboard_hide">收起键盘</string>
     <string name="rd_view_only">只能查看：你在这台设备上没有控制权限</string>
+    <!-- 两步验证：一个账号多个验证器 -->
+    <plurals name="totp_status_on">
+        <item quantity="other">已开启 · %d 个验证器</item>
+    </plurals>
+    <string name="totp_section_info">每台手机上的验证器 App 各扫一个二维码，登录时任一台的验证码都可以用。丢了一台手机时只删那一台。</string>
+    <string name="totp_status">状态</string>
+    <string name="totp_auth_default_name">验证器</string>
+    <string name="totp_auth_added">添加于 %s</string>
+    <string name="totp_auth_last_used">最近使用 %s</string>
+    <string name="totp_auth_never_used">还没用来登录过</string>
+    <string name="totp_add">添加验证器</string>
+    <string name="totp_add_done">完成添加</string>
+    <string name="totp_name">名字</string>
+    <string name="totp_name_placeholder">如 iPhone、工作手机</string>
+    <string name="totp_new_code">新验证器显示的 6 位验证码</string>
+    <string name="totp_current_code">已有验证器的验证码</string>
+    <string name="totp_six_digits">6 位数字</string>
+    <string name="totp_any_code">任一个验证器的验证码</string>
+    <string name="totp_added_toast">已添加验证器</string>
+    <string name="totp_removed_toast">已删除验证器</string>
+    <string name="totp_remove_title">删除验证器「%s」？</string>
+    <string name="totp_remove_message">删除后这台手机上的验证码不能再用来登录。</string>
+    <string name="totp_remove_last_message">删除最后一个验证器会关闭两步验证。</string>
+    <string name="totp_disable_message">关闭后会删除全部验证器，登录时不再需要验证码。请输入任一个验证器的验证码。</string>
+    <string name="totp_qr_desc">供验证器 App 扫描的二维码</string>
+    <string name="totp_err_invalid">验证码不正确</string>
+    <string name="totp_err_current_invalid">已有验证器的验证码不正确</string>
+    <string name="totp_err_last">这个账号要求开启两步验证，不能删除最后一个验证器</string>
 </resources>

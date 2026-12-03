@@ -123,7 +123,9 @@ async fn main() -> anyhow::Result<()> {
         "login" => {
             let server = ServerAddr::parse(&args[1]).map_err(anyhow::Error::msg)?;
             let api = Api::new(server.clone(), "zh-CN")?;
-            let out = account::login(&api, &id, &meta(), &args[2], &args[3], None).await?;
+            // 两步验证码从环境变量 GALAXY_DEV_TOTP 给（scripts/e2e-totp.py）
+            let code = std::env::var("GALAXY_DEV_TOTP").ok().filter(|c| !c.is_empty());
+            let out = account::login(&api, &id, &meta(), &args[2], &args[3], code.as_deref()).await?;
             let l = match out {
                 LoginOutcome::Done(l) => l,
                 LoginOutcome::MustChangePassword(fl) => {

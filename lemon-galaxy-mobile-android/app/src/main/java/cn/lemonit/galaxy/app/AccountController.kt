@@ -4,6 +4,7 @@ import cn.lemonit.galaxy.core.bridge.ClientState
 import cn.lemonit.galaxy.core.bridge.GalaxyClientInterface
 import cn.lemonit.galaxy.core.bridge.LoginResult
 import cn.lemonit.galaxy.core.bridge.ServerInfo
+import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.TotpSetup
 import cn.lemonit.galaxy.core.bridge.UserInfo
 import cn.lemonit.galaxy.data.AppSettings
@@ -16,6 +17,13 @@ import kotlinx.coroutines.launch
 
 /** 登录流程的步骤。 */
 enum class LoginStep { CREDENTIALS, TOTP, CHANGE_PASSWORD }
+
+/** 设置页「两步验证」一节读到的验证器列表：读取中 / 读到了 / 读失败（显示错误与重试，不整页报错）。 */
+sealed interface TotpListState {
+    data object Loading : TotpListState
+    data class Loaded(val authenticators: List<TotpAuthenticator>) : TotpListState
+    data class Failed(val message: String) : TotpListState
+}
 
 data class LoginUiState(
     val server: String = "",
@@ -55,6 +63,9 @@ class AccountController(
     private val _totpEnabled = MutableStateFlow<Boolean?>(null)
     val totpEnabled: StateFlow<Boolean?> = _totpEnabled.asStateFlow()
 
+    private val _totpList = MutableStateFlow<TotpListState>(TotpListState.Loading)
+    val totpList: StateFlow<TotpListState> = _totpList.asStateFlow()
+
     fun onClientState(state: ClientState) {
         _clientState.value = state
     }
@@ -76,6 +87,8 @@ class AccountController(
         _server.value = client.server()
         _signedIn.value = true
         _totpEnabled.value = client.currentUser()?.totpEnabled
+        // 换了账号：不沿用上一个账号的验证器列表
+        _totpList.value = TotpListState.Loading
     }
 
     fun edit(block: (LoginUiState) -> LoginUiState) = _login.update { block(it).copy(error = null) }
@@ -138,16 +151,45 @@ class AccountController(
 
     suspend fun totpSetup(): TotpSetup = client.totpSetup()
 
-    suspend fun totpVerify(code: String) {
-        client.totpVerify(code)
-        _totpEnabled.value = true
-        _user.value = client.currentUser() ?: _user.value?.copy(totpEnabled = true)
+    /** 打开设置页（或回到这一页）时刷新验证器列表；已有数据时刷新期间保留旧列表，不闪成读取中。 */
+    fun refreshTotp() {
+        if (_totpList.value !is TotpListState.Loaded) _totpList.value = TotpListState.Loading
+        scope.launch { loadTotp() }
+    }
+
+    private suspend fun loadTotp() {
+        try {
+            val list = client.totpList()
+            _totpList.value = TotpListState.Loaded(list)
+            syncTotpEnabled(list.isNotEmpty())
+        } catch (e: Exception) {
+            if (_totpList.value !is TotpListState.Loaded) _totpList.value = TotpListState.Failed(e.userMessage())
+        }
+    }
+
+    private fun syncTotpEnabled(on: Boolean) {
+        _totpEnabled.value = on
+        _user.value = client.currentUser() ?: _user.value?.copy(totpEnabled = on)
+    }
+
+    /** 添加一个验证器（第一次开启时 [currentCode] 为空）。成功后刷新列表与状态。 */
+    suspend fun totpAdd(code: String, name: String?, currentCode: String?) {
+        client.totpAdd(code, name?.trim()?.takeIf { it.isNotEmpty() }, currentCode?.takeIf { it.isNotEmpty() })
+        syncTotpEnabled(true)
+        loadTotp()
+    }
+
+    /** 删除一个验证器（删掉最后一个就关闭了两步验证）。成功后刷新列表与状态。 */
+    suspend fun totpRemove(id: Long, code: String) {
+        client.totpRemove(id, code)
+        loadTotp()
+        if (_totpList.value !is TotpListState.Loaded) syncTotpEnabled(client.currentUser()?.totpEnabled ?: true)
     }
 
     suspend fun totpDisable(code: String) {
         client.totpDisable(code)
-        _totpEnabled.value = false
-        _user.value = client.currentUser() ?: _user.value?.copy(totpEnabled = false)
+        syncTotpEnabled(false)
+        _totpList.value = TotpListState.Loaded(emptyList())
     }
 
     companion object {

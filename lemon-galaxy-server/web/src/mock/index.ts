@@ -210,12 +210,22 @@ async function route(req: MockRequest): Promise<MockResponse> {
     audit('admin.logout', 'admin', String(me!.id), me!.username, me!.id)
     return ok()
   }
+  if (M('GET', '/totp')) {
+    return ok({ authenticators: me!.totps ?? [] })
+  }
   if (M('POST', '/totp/setup')) {
     const secret = Array.from({ length: 32 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[int(0, 31)]).join('')
     return ok({ secret, otpauth_uri: `otpauth://totp/LemonGalaxy:${me!.username}?secret=${secret}&issuer=LemonGalaxy` })
   }
   if (M('POST', '/totp/verify')) {
     if (!/^\d{6}$/.test(String(body.code ?? ''))) fail(400, 'totp_invalid', '验证码错误', 'Incorrect code')
+    me!.totps ??= []
+    if (me!.totps.length > 0) {
+      if (body.password !== me!.password) fail(400, 'password_invalid', '当前密码不正确', 'Current password is incorrect')
+      if (body.current_code !== MOCK_TOTP) fail(400, 'totp_current_invalid', '已有验证器的验证码不正确', 'The code from your existing authenticator is incorrect')
+    }
+    me!.totps.push({ id: nextId(), name: String(body.name ?? ''), created_at: Date.now(), last_used_at: 0 })
+    me!.totp_count = me!.totps.length
     me!.totp_enabled = true
     s.stage = 'done'
     saveSession(s)
@@ -223,6 +233,17 @@ async function route(req: MockRequest): Promise<MockResponse> {
     return ok()
   }
   if (s.stage !== 'done') fail(403, 'forbidden', '请先绑定两步验证', 'Set up two-factor authentication first')
+
+  const rm = M('POST', '/totp/:id/remove')
+  if (rm) {
+    if (body.password !== me!.password) fail(400, 'password_invalid', '当前密码不正确', 'Current password is incorrect')
+    if (body.code !== MOCK_TOTP) fail(400, 'totp_invalid', '两步验证码不正确', 'Invalid two-factor code')
+    const list = me!.totps ?? []
+    if (list.length <= 1) fail(409, 'totp_last', '这是最后一个验证器，不能删除；先添加新的验证器再删它', 'This is your last authenticator. Add a new one before removing it')
+    me!.totps = list.filter((x) => x.id !== Number(rm.id))
+    me!.totp_count = me!.totps.length
+    return ok()
+  }
 
   if (M('POST', '/password')) {
     if (body.old_password !== me!.password) fail(400, 'invalid_credentials', '当前密码不正确', 'Current password is incorrect')

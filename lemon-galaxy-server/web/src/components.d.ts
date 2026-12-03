@@ -64,6 +64,7 @@ declare module 'vue' {
     RouterView: typeof import('vue-router')['RouterView']
     StatusBadge: typeof import('./components/StatusBadge.vue')['default']
     TrendChart: typeof import('./components/TrendChart.vue')['default']
+    TwoFactorModal: typeof import('./components/TwoFactorModal.vue')['default']
     TypeConfirmModal: typeof import('./components/TypeConfirmModal.vue')['default']
     UserSelect: typeof import('./components/UserSelect.vue')['default']
   }

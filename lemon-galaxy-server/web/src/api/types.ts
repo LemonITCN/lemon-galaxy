@@ -25,6 +25,8 @@ export interface AdminUser {
   id: number
   username: string
   totp_enabled: boolean
+  /** 绑定了几个验证器（每台手机一个） */
+  totp_count?: number
   created_at: number
   last_login_at: number
 }
@@ -44,6 +46,16 @@ export interface MeResult {
 export interface TotpSetupResult {
   secret: string
   otpauth_uri: string
+}
+
+/** 两步验证的一个验证器（一台手机上的验证器 App），登录时任一个的验证码都认 */
+export interface TotpAuthenticator {
+  id: number
+  /** 空 = 没起名 */
+  name: string
+  created_at: number
+  /** 0 = 还没用来登录过 */
+  last_used_at: number
 }
 
 // ---------- 概览 ----------
@@ -267,11 +279,17 @@ export const AUDIT_ACTIONS = [
   'admin.delete',
   'admin.password',
   'admin.totp_bind',
+  'admin.totp_add',
+  'admin.totp_remove',
   'user.create',
   'user.update',
   'user.delete',
   'user.reset_password',
   'user.reset_totp',
+  'user.totp_enable',
+  'user.totp_add',
+  'user.totp_remove',
+  'user.totp_disable',
   'user.revoke_sessions',
   'user.login',
   'user.login_qr',

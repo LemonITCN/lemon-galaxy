@@ -33,9 +33,11 @@ import cn.lemonit.galaxy.app.Navigator
 import cn.lemonit.galaxy.app.Route
 import cn.lemonit.galaxy.app.Tab
 import cn.lemonit.galaxy.app.TargetRef
+import cn.lemonit.galaxy.app.TotpListState
 import cn.lemonit.galaxy.app.UpdateState
 import cn.lemonit.galaxy.app.userMessage
 import cn.lemonit.galaxy.core.CoreProvider
+import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.VaultData
 import cn.lemonit.galaxy.core.bridge.VaultEntry
 import cn.lemonit.galaxy.core.platform.HoldMulticastLock
@@ -65,7 +67,9 @@ import cn.lemonit.galaxy.ui.settings.AboutInfo
 import cn.lemonit.galaxy.ui.settings.ChangePasswordDialog
 import cn.lemonit.galaxy.ui.settings.SettingsActions
 import cn.lemonit.galaxy.ui.settings.SettingsScreen
-import cn.lemonit.galaxy.ui.settings.TwoFactorDialog
+import cn.lemonit.galaxy.ui.settings.TotpAddSheet
+import cn.lemonit.galaxy.ui.settings.TotpCodeAlert
+import cn.lemonit.galaxy.ui.settings.TotpRemoveAlert
 import cn.lemonit.galaxy.ui.settings.UnknownSourcesDialog
 import cn.lemonit.galaxy.ui.settings.UpdateActions
 import cn.lemonit.galaxy.ui.settings.UpdateDialog
@@ -446,9 +450,12 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
     val user by container.account.user.collectAsState()
     val server by container.account.server.collectAsState()
     val totp by container.account.totpEnabled.collectAsState()
+    val totpList by container.account.totpList.collectAsState()
     var language by remember { mutableStateOf(container.settings.language()) }
     var changePw by remember { mutableStateOf(false) }
-    var twoFactor by remember { mutableStateOf(false) }
+    var totpAdd by remember { mutableStateOf(false) }
+    var totpRemove by remember { mutableStateOf<TotpAuthenticator?>(null) }
+    var totpDisable by remember { mutableStateOf(false) }
     var logout by remember { mutableStateOf(false) }
     var unknownSources by remember { mutableStateOf(false) }
     val updateState by container.updates.state.collectAsState()
@@ -461,6 +468,10 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
     val lockVerifyTitle = stringResource(R.string.app_lock_verify)
     val tfOn = stringResource(R.string.totp_enabled_toast)
     val tfOff = stringResource(R.string.totp_disabled_toast)
+    val tfAdded = stringResource(R.string.totp_added_toast)
+    val tfRemoved = stringResource(R.string.totp_removed_toast)
+    // 打开设置页（或切回这一页）时刷新两步验证的验证器列表
+    LaunchedEffect(Unit) { container.account.refreshTotp() }
     // 系统权限：回到前台、申请完、申请记录变了都重新读
     val activity = context.findActivity()
     var permissions by remember { mutableStateOf(AppPermissions.states(context, activity, prefs.cameraAsked)) }
@@ -498,9 +509,19 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
                 changePw = true
             }
 
-            override fun onTwoFactor() {
-                twoFactor = true
+            override fun onTotpAdd() {
+                totpAdd = true
             }
+
+            override fun onTotpRemove(auth: TotpAuthenticator) {
+                totpRemove = auth
+            }
+
+            override fun onTotpDisable() {
+                totpDisable = true
+            }
+
+            override fun onTotpRetry() = container.account.refreshTotp()
 
             override fun onLogout() {
                 logout = true
@@ -566,6 +587,7 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
         update = updateState,
         permissions = permissions,
         canExportLog = remember { container.core.logPath()?.let { File(it).isFile } == true },
+        totpList = totpList,
     )
     if (updateDialog) {
         UpdateDialog(
@@ -599,14 +621,34 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
     if (changePw) {
         ChangePasswordDialog(container.account::changePassword, requireTotp = totp == true, onDone = { container.toast(pwDone) }, onDismiss = { changePw = false })
     }
-    if (twoFactor && totp != null) {
-        TwoFactorDialog(
-            enabled = totp == true,
+    if (totpAdd && totp != null) {
+        val wasOn = totp == true
+        TotpAddSheet(
+            enabled = wasOn,
             setup = container.account::totpSetup,
-            verify = container.account::totpVerify,
-            disable = container.account::totpDisable,
-            onDone = { on -> container.toast(if (on) tfOn else tfOff) },
-            onDismiss = { twoFactor = false },
+            add = container.account::totpAdd,
+            onDone = { container.toast(if (wasOn) tfAdded else tfOn) },
+            onDismiss = { totpAdd = false },
+        )
+    }
+    totpRemove?.let { a ->
+        val count = (totpList as? TotpListState.Loaded)?.authenticators?.size ?: 1
+        TotpRemoveAlert(
+            auth = a,
+            isLast = count <= 1,
+            remove = container.account::totpRemove,
+            onDone = { container.toast(if (count <= 1) tfOff else tfRemoved) },
+            onDismiss = { totpRemove = null },
+        )
+    }
+    if (totpDisable) {
+        TotpCodeAlert(
+            title = stringResource(R.string.totp_disable_title),
+            message = stringResource(R.string.totp_disable_message),
+            confirmText = stringResource(R.string.totp_disable),
+            run = container.account::totpDisable,
+            onDone = { container.toast(tfOff) },
+            onDismiss = { totpDisable = false },
         )
     }
     if (logout) {

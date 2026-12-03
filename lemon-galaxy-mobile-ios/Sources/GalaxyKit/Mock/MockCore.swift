@@ -3,7 +3,8 @@ import Foundation
 // 模拟内核：假账号、假设备、假加密库。只给开发与 selftest 用，界面通过 Bridge 类型访问，不依赖这里的内部细节。
 // 登录规则（便于手动演示各个步骤）：
 //   - 密码为 wrong：账号或密码错误；
-//   - 用户名含 totp：先要求两步验证码（任意 6 位数字通过）；
+//   - 用户名含 totp：先要求两步验证码（任意 6 位数字通过），这样登录的账号带两个示例验证器；
+//   - 两步验证的设置（添加 / 删除验证器、关闭）只认验证码 123456；
 //   - 用户名含 new：登录后必须改密码；
 //   - 其余任意用户名密码都能登录。
 // 扫码确认登录（qrScan）：任意 lemongalaxy://login?v=1&s=…&t=…&k=… 都能扫，票据决定模拟哪种情况（见 qrScan）。
@@ -23,7 +24,9 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
     private var _devices: [DeviceInfo]
     private var _vault: [VaultEntry]
     private var pendingLogin: (server: String, username: String, mustChange: Bool)?
-    private var _totpEnabled = false
+    /// 两步验证的验证器（一台手机一个）；有验证器 = 开着两步验证
+    private var _totpAuths: [TotpAuthenticator] = []
+    private var totpNextId: Int64 = 1
     private var savedConversations: [String: MockAgentConversation] = [:]
     var timers: [DispatchSourceTimer] = []
     let queue = DispatchQueue(label: "mock.core.callbacks")
@@ -74,6 +77,7 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
         if let t = totp, !t.isEmpty, t.count != 6 || !t.allSatisfy(\.isNumber) {
             throw GalaxyError.Auth(code: "totp_invalid", detail: zh ? "验证码不正确" : "Incorrect verification code")
         }
+        if username.lowercased().contains("totp") { seedTotpSamples() }
         if username.lowercased().contains("new") {
             lock.locked { pendingLogin = (server, username, true) }
             return .mustChangePassword
@@ -85,7 +89,7 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
     private func finishLogin(server: String, username: String) {
         let display = username.prefix(1).uppercased() + username.dropFirst()
         lock.lock()
-        _user = UserInfo(id: 3, username: username, displayName: display, aiEnabled: true, totpEnabled: _totpEnabled)
+        _user = UserInfo(id: 3, username: username, displayName: display, aiEnabled: true, totpEnabled: !_totpAuths.isEmpty)
         _server = ServerInfo(address: server, name: zh ? "LemonIT 总部" : "LemonIT HQ", version: "0.1.0")
         pendingLogin = nil
         lock.unlock()
@@ -390,18 +394,58 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
         return TotpSetup(secret: secret, otpauthUri: "otpauth://totp/LemonGalaxy:\(currentUser()?.username ?? "user")?secret=\(secret)&issuer=LemonGalaxy")
     }
     override func totpVerify(code: String) async throws {
-        await delay(200)
-        guard code.count == 6, code.allSatisfy(\.isNumber) else {
-            throw GalaxyError.Auth(code: "totp_invalid", detail: zh ? "验证码不正确" : "Incorrect verification code")
-        }
-        lock.locked { _totpEnabled = true; _user?.totpEnabled = true }
+        try await totpAdd(code: code, name: nil, currentCode: nil)
     }
     override func totpDisable(code: String) async throws {
         await delay(200)
-        guard code.count == 6 else {
-            throw GalaxyError.Auth(code: "totp_invalid", detail: zh ? "验证码不正确" : "Incorrect verification code")
+        guard code == "123456" else { throw totpInvalid() }
+        lock.locked { _totpAuths.removeAll(); _user?.totpEnabled = false }
+    }
+    override func totpList() async throws -> [TotpAuthenticator] {
+        await delay(200)
+        return lock.locked { _totpAuths }
+    }
+    override func totpAdd(code: String, name: String?, currentCode: String?) async throws {
+        await delay(200)
+        let on = lock.locked { !_totpAuths.isEmpty }
+        if on && currentCode != "123456" {
+            throw GalaxyError.Auth(code: "totp_current_invalid", detail: zh ? "已有验证器的验证码不正确（模拟：123456）" : "Incorrect code from an existing authenticator (mock: 123456)")
         }
-        lock.locked { _totpEnabled = false; _user?.totpEnabled = false }
+        guard code == "123456" else { throw totpInvalid() }
+        let clean = String((name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        lock.locked {
+            _totpAuths.append(TotpAuthenticator(id: totpNextId, name: clean, createdAtMs: now, lastUsedAtMs: 0))
+            totpNextId += 1
+            _user?.totpEnabled = true
+        }
+    }
+    override func totpRemove(id: Int64, code: String) async throws {
+        await delay(200)
+        guard code == "123456" else { throw totpInvalid() }
+        let found = lock.locked { () -> Bool in
+            guard let i = _totpAuths.firstIndex(where: { $0.id == id }) else { return false }
+            _totpAuths.remove(at: i)
+            _user?.totpEnabled = !_totpAuths.isEmpty
+            return true
+        }
+        if !found { throw GalaxyError.Other(detail: zh ? "验证器不存在" : "Authenticator not found") }
+    }
+    private func totpInvalid() -> GalaxyError {
+        GalaxyError.Auth(code: "totp_invalid", detail: zh ? "验证码不正确（模拟：123456）" : "Incorrect code (mock: 123456)")
+    }
+    /// 用户名含 totp 的账号第一次登录时：放两个示例验证器（一个用过、一个还没用来登录过）
+    private func seedTotpSamples() {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let day: Int64 = 86_400_000
+        lock.locked {
+            guard _totpAuths.isEmpty else { return }
+            _totpAuths = [
+                TotpAuthenticator(id: 1, name: "iPhone", createdAtMs: now - 42 * day, lastUsedAtMs: now - 2 * 3_600_000),
+                TotpAuthenticator(id: 2, name: zh ? "工作手机" : "Work phone", createdAtMs: now - 6 * day, lastUsedAtMs: 0),
+            ]
+            totpNextId = 3
+        }
     }
     override func listConversations() -> [ConversationSummary] {
         let all = lock.locked { Array(savedConversations.values) }

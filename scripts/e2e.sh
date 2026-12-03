@@ -265,5 +265,16 @@ LAST="$(grep -o -E '(二维码：|QR: )lemongalaxy://login\?[^ ]*' "$WORK/qrwork
 "$BIN/galaxy-dev" --data "$WORK/ctl" qr-approve "$LAST" >/dev/null 2>&1 && fail "用过的二维码还能再确认"
 echo "扫码登录通过"
 
+# 放最后：会给 alice 开两步验证（测完删掉最后一个验证器即关闭），管理员是单独建的
+step "两步验证：一个账号多个验证器（管理员与普通用户）"
+if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
+  PY=python3; command -v python3 >/dev/null 2>&1 && python3 -c 'import sys' >/dev/null 2>&1 || PY=python
+  "$BIN/lemon-galaxy-server" --data-dir "$WORK/srv" --port "$PORT" admin create totpadmin admin-pass-123 >/dev/null
+  "$PY" -I "$(dirname "$0")/e2e-totp.py" admin "${ADDR%%#*}" totpadmin admin-pass-123 "$WORK" || fail "管理员多个验证器"
+  "$PY" -I "$(dirname "$0")/e2e-totp.py" user "$ADDR" "$BIN/galaxy-dev" "$WORK/ctl" alice alice-new-pass-456 "$WORK" || fail "普通用户多个验证器"
+else
+  echo "没有 Python，跳过"
+fi
+
 echo
 echo "端到端测试全部通过"

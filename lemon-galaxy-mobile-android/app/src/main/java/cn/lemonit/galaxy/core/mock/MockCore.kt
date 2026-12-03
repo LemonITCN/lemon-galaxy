@@ -37,6 +37,7 @@ import cn.lemonit.galaxy.core.bridge.SshInfo
 import cn.lemonit.galaxy.core.bridge.SshSessionInterface
 import cn.lemonit.galaxy.core.bridge.ToolCallView
 import cn.lemonit.galaxy.core.bridge.ToolResultView
+import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.TotpSetup
 import cn.lemonit.galaxy.core.bridge.UserInfo
 import cn.lemonit.galaxy.core.bridge.VaultData
@@ -56,7 +57,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * 模拟账号（登录页 i 弹层里也有说明）：
  *   - 任意用户名 + 任意密码 → 直接登录；密码写 wrong → 密码错误
- *   - 用户名以 totp 开头 → 需要两步验证码，正确的码是 123456
+ *   - 用户名以 totp 开头 → 需要两步验证码，正确的码是 123456；这样登录的账号带两个示例验证器（设置 → 两步验证）
  *   - 用户名以 new 开头 → 首次登录，强制改密码
  */
 class MockCore(private val assets: (String) -> ByteArray) : GalaxyCore {
@@ -103,7 +104,10 @@ internal class MockClient(
     private val vault = ConcurrentHashMap<String, VaultEntry>().apply { MockData.vault(System.currentTimeMillis()).forEach { put(it.id, it) } }
     private val hosts = ConcurrentHashMap<String, MockHost>()
     private val conversations = ConcurrentHashMap<String, MockConversation>()
-    private var totpEnabled = false
+    /** 两步验证的验证器（一台手机一个）；有验证器 = 开着两步验证。验证码 123456 算对。 */
+    private val totpAuths = mutableListOf<TotpAuthenticator>()
+    private var totpNextId = 1L
+    private val totpEnabled: Boolean get() = synchronized(totpAuths) { totpAuths.isNotEmpty() }
     private var seeded = false
     @Volatile private var lanDiscovery = false
 
@@ -137,7 +141,7 @@ internal class MockClient(
                 setState(ClientState.LOGGED_OUT)
                 throw GalaxyException.Auth("totp_invalid", tr("验证码不正确", "Incorrect verification code"))
             }
-            totpEnabled = true
+            seedTotpSamples()
         }
         this.server = ServerInfo(server, "LemonGalaxy", "0.1.0")
         this.user = UserInfo(3u, name, displayName(name), aiEnabled = !aiOffUser(name), totpEnabled = totpEnabled)
@@ -444,18 +448,47 @@ internal class MockClient(
         return TotpSetup(secret, "otpauth://totp/LemonGalaxy:${user?.username ?: "user"}?secret=$secret&issuer=LemonGalaxy")
     }
 
-    override suspend fun totpVerify(code: String) {
-        delay(300)
-        if (code != "123456") throw GalaxyException.Auth("totp_invalid", tr("验证码不正确（模拟：123456）", "Incorrect code (mock: 123456)"))
-        totpEnabled = true
-        user = user?.copy(totpEnabled = true)
-    }
+    override suspend fun totpVerify(code: String) = totpAdd(code, null, null)
 
     override suspend fun totpDisable(code: String) {
         delay(300)
         if (code != "123456") throw GalaxyException.Auth("totp_invalid", tr("验证码不正确（模拟：123456）", "Incorrect code (mock: 123456)"))
-        totpEnabled = false
+        synchronized(totpAuths) { totpAuths.clear() }
         user = user?.copy(totpEnabled = false)
+    }
+
+    override suspend fun totpList(): List<TotpAuthenticator> {
+        delay(250)
+        return synchronized(totpAuths) { totpAuths.toList() }
+    }
+
+    override suspend fun totpAdd(code: String, name: String?, currentCode: String?) {
+        delay(300)
+        if (totpEnabled && currentCode != "123456") {
+            throw GalaxyException.Auth("totp_current_invalid", tr("已有验证器的验证码不正确（模拟：123456）", "Incorrect code from an existing authenticator (mock: 123456)"))
+        }
+        if (code != "123456") throw GalaxyException.Auth("totp_invalid", tr("验证码不正确（模拟：123456）", "Incorrect code (mock: 123456)"))
+        synchronized(totpAuths) {
+            totpAuths += TotpAuthenticator(totpNextId++, name?.trim()?.take(40).orEmpty(), System.currentTimeMillis(), 0)
+        }
+        user = user?.copy(totpEnabled = true)
+    }
+
+    override suspend fun totpRemove(id: Long, code: String) {
+        delay(300)
+        if (code != "123456") throw GalaxyException.Auth("totp_invalid", tr("验证码不正确（模拟：123456）", "Incorrect code (mock: 123456)"))
+        val removed = synchronized(totpAuths) { totpAuths.removeAll { it.id == id } }
+        if (!removed) throw GalaxyException.Other(tr("验证器不存在", "Authenticator not found"))
+        user = user?.copy(totpEnabled = totpEnabled)
+    }
+
+    /** 以 totp 开头的账号第一次登录时：放两个示例验证器（一个用过、一个还没用来登录过）。 */
+    private fun seedTotpSamples() = synchronized(totpAuths) {
+        if (totpAuths.isNotEmpty()) return@synchronized
+        val now = System.currentTimeMillis()
+        val day = 86_400_000L
+        totpAuths += TotpAuthenticator(totpNextId++, "iPhone", now - 42 * day, now - 2 * 3_600_000L)
+        totpAuths += TotpAuthenticator(totpNextId++, tr("工作手机", "Work phone"), now - 6 * day, 0)
     }
 
     // ---------------- 扫码登录（手机一侧） ----------------

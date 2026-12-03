@@ -1580,6 +1580,42 @@ public struct ToolResultView: Equatable, Hashable {
 extension ToolResultView: Sendable {}
 #endif
 
+public struct TotpAuthenticator: Equatable, Hashable {
+    public var id: Int64
+    /**
+     * 空 = 没起名（界面显示「验证器」）
+     */
+    public var name: String
+    public var createdAtMs: Int64
+    /**
+     * 0 = 还没用来登录过
+     */
+    public var lastUsedAtMs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: Int64, 
+        /**
+         * 空 = 没起名（界面显示「验证器」）
+         */name: String, createdAtMs: Int64, 
+        /**
+         * 0 = 还没用来登录过
+         */lastUsedAtMs: Int64) {
+        self.id = id
+        self.name = name
+        self.createdAtMs = createdAtMs
+        self.lastUsedAtMs = lastUsedAtMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TotpAuthenticator: Sendable {}
+#endif
+
 public struct TotpSetup: Equatable, Hashable {
     public var secret: String
     public var otpauthUri: String
@@ -2652,7 +2688,24 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
     
     func state()  -> ClientState
     
+    /**
+     * 确认添加 `totp_setup` 生成的验证器：`code` 是新验证器上的验证码，`name` 是给它起的名字（如「iPhone」）。
+     * 已经有验证器时（再加一台手机）还要 `current_code`：任一个已有验证器的验证码。第一次开两步验证时 `current_code` 为空。
+     */
+    func totpAdd(code: String, name: String?, currentCode: String?) async throws 
+    
     func totpDisable(code: String) async throws 
+    
+    /**
+     * 本人的验证器列表（一台手机一个）。服务器还是只支持一个验证器的旧版本时：开着两步验证就返回一个 id 为 0 的验证器。
+     */
+    func totpList() async throws  -> [TotpAuthenticator]
+    
+    /**
+     * 删掉一个验证器（比如丢了的那台手机）：`code` 是任一个验证器的验证码。删掉最后一个就关闭了两步验证
+     * （管理员要求开启两步验证的账号不能删最后一个）。id 为 0（旧版服务器）时等于关闭两步验证。
+     */
+    func totpRemove(id: Int64, code: String) async throws 
     
     func totpSetup() async throws  -> TotpSetup
     
@@ -3408,7 +3461,10 @@ open class GalaxyClient: GalaxyClientProtocol, @unchecked Sendable {
     open func setLanDiscovery(active: Bool) { bridgeUnimplemented() }
     open func startPortForward(entryId: String, prompt: SecretPrompt) async throws  -> PortForward { bridgeUnimplemented() }
     open func state()  -> ClientState { bridgeUnimplemented() }
+    open func totpAdd(code: String, name: String?, currentCode: String?) async throws { bridgeUnimplemented() }
     open func totpDisable(code: String) async throws { bridgeUnimplemented() }
+    open func totpList() async throws  -> [TotpAuthenticator] { bridgeUnimplemented() }
+    open func totpRemove(id: Int64, code: String) async throws { bridgeUnimplemented() }
     open func totpSetup() async throws  -> TotpSetup { bridgeUnimplemented() }
     open func totpVerify(code: String) async throws { bridgeUnimplemented() }
     open func upgradeDevice(deviceId: String, listener: UpgradeListener) { bridgeUnimplemented() }

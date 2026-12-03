@@ -69,6 +69,8 @@ impl Api {
             403 => ClientError::Permission(message),
             404 => ClientError::NotFound(message),
             409 => ClientError::Auth { code, message },
+            // 两步验证码、当前密码不对：保留错误码，界面据此只清空填错的那一栏（以前 400 一律变成 Other，码就丢了）
+            400 if code.starts_with("totp_") || code == "password_invalid" => ClientError::Auth { code, message },
             _ => ClientError::Other(message),
         })
     }

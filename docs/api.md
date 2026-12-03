@@ -9,7 +9,7 @@
 - 二进制数据（密钥、密文、OPAQUE 消息）用 base64url 无填充字符串。
 - 分页：`?page=1&page_size=20`，返回 `{ "items": [...], "total": 123 }`。
 - 错误：HTTP 状态码 + `{ "error": { "code": "invalid_credentials", "message": "人类可读说明" } }`。
-  常见 code：`bad_request`、`unauthorized`、`forbidden`、`not_found`、`conflict`、`rate_limited`、`locked`、`need_totp`、`totp_invalid`、`must_change_password`、`setup_required`、`internal`。
+  常见 code：`bad_request`、`unauthorized`、`forbidden`、`not_found`、`conflict`、`rate_limited`、`locked`、`need_totp`、`totp_invalid`、`totp_current_invalid`、`totp_last`、`password_invalid`、`must_change_password`、`setup_required`、`internal`。
 - 后台的 `message` 按请求头 `Accept-Language`（`zh-CN` / `en`）返回对应语言。
 
 ---
@@ -35,13 +35,21 @@
   - 成功：`200 { "stage": "done", "csrf_token": "...", "admin": AdminUser }`
 - `POST /admin/logout` → `{ "ok": true }`
 - `GET /admin/me` → `{ "admin": AdminUser, "csrf_token": "...", "stage": "done" | "totp_setup" }`；未登录 401
-- `POST /admin/totp/setup` → `{ "secret": "BASE32...", "otpauth_uri": "otpauth://totp/LemonGalaxy:admin?secret=...&issuer=LemonGalaxy" }`
-- `POST /admin/totp/verify` `{ "code": "123456" }` → `{ "ok": true }`（绑定完成，Cookie 转为正式状态）
+- 两步验证可以有多个验证器（每台手机上的验证器 App 各扫一个二维码，各自一个密钥），登录时任一个的验证码都认；丢了一台只删那一台。
+- `GET /admin/totp` → `{ "authenticators": [{ "id", "name", "created_at", "last_used_at" }] }`（本人的；`name` 空 = 没起名，`last_used_at` 0 = 还没用来登录过）
+- `POST /admin/totp/setup` → `{ "secret": "BASE32...", "otpauth_uri": "otpauth://totp/LemonGalaxy:admin?secret=...&issuer=LemonGalaxy" }`：生成一个新验证器（待定，验证码对了才生效；再调一次换一个）。
+  已有验证器的账号只能在登录完成（`stage: done`）后调。
+- `POST /admin/totp/verify` `{ "code": "123456", "name"?: "iPhone", "password"?: "...", "current_code"?: "654321" }` → `{ "ok": true, "id": 2 }`：
+  第一次绑定只要 `code`（绑定完成，Cookie 转为正式状态）；已有验证器时（再加一台手机）还要当前密码 `password` 与任一个已有验证器的验证码
+  `current_code`（不对分别报 `password_invalid` / `totp_current_invalid`）。审计 `admin.totp_bind` / `admin.totp_add`。
+- `POST /admin/totp/{id}/remove` `{ "password": "...", "code": "123456" }` → `{ "ok": true }`：删掉本人的一个验证器，`code` 是任一个验证器的验证码；
+  管理员必须开两步验证，最后一个不能删（`409 totp_last`，先加新的再删）。审计 `admin.totp_remove`。
+- 添加 / 删除时核对验证码每个账号 5 分钟最多 10 次（`429 rate_limited`）。
 - `POST /admin/password` `{ "old_password": "...", "new_password": "..." }` → `{ "ok": true }`
 
 `AdminUser`：
 ```json
-{ "id": 1, "username": "admin", "totp_enabled": true, "created_at": 0, "last_login_at": 0 }
+{ "id": 1, "username": "admin", "totp_enabled": true, "totp_count": 2, "created_at": 0, "last_login_at": 0 }
 ```
 
 ### 3. 管理员管理
@@ -49,7 +57,8 @@
 - `GET /admin/admins` → `{ "items": [AdminUser] }`
 - `POST /admin/admins` `{ "username", "password" }` → `AdminUser`（新管理员首次登录时必须绑定两步验证）
 - `DELETE /admin/admins/{id}` → `{ "ok": true }`（不能删除自己，不能删除最后一个管理员）
-- `POST /admin/admins/{id}/reset-totp` → `{ "ok": true }`
+- `POST /admin/admins/{id}/reset-totp` → `{ "ok": true }`（删掉对方全部验证器并注销其会话，下次登录重新绑定；丢了全部手机时由别的管理员来做，
+  只有一个管理员时在服务器上运行 `lemon-galaxy-server admin reset-password <用户名> <新密码>`，同样会解除两步验证）
 
 ### 4. 概览
 
@@ -181,8 +190,8 @@
   "ip": "1.2.3.4", "detail": { }
 }
 ```
-action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.create`、`admin.delete`、`admin.password`、`admin.totp_bind`、
-`user.create`、`user.update`、`user.delete`、`user.reset_password`、`user.reset_totp`、`user.revoke_sessions`、`user.login`、`user.login_failed`、`user.locked`、`user.password_change`、
+action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.create`、`admin.delete`、`admin.password`、`admin.totp_bind`、`admin.totp_add`、`admin.totp_remove`、
+`user.create`、`user.update`、`user.delete`、`user.reset_password`、`user.reset_totp`、`user.totp_enable`、`user.totp_add`、`user.totp_remove`、`user.totp_disable`、`user.revoke_sessions`、`user.login`、`user.login_failed`、`user.locked`、`user.password_change`、
 `device.register`、`device.revoke`、`device.delete`、`connection.start`、`connection.end`、`ai.provider_create`、`ai.provider_update`、`ai.provider_delete`、`ai.grants_update`、`settings.update`、`update.upload`。
 
 - `GET /admin/audit?from=&to=&actor_type=&action=&q=&page=&page_size=` → `{ "items": [AuditEntry], "total": n }`
@@ -253,7 +262,14 @@ action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.c
 - `POST /api/v1/auth/password/start`（Bearer）`{ "registration_request": "b64" }` → `{ "registration_response": "b64" }`
 - `POST /api/v1/auth/password/finish`（Bearer）
   `{ "registration_upload": "b64", "account": { "epoch": 1, "pubkey": "b64", "wrapped_secrets": "b64", "nonce": "b64" } }` → `{ "ok": true }`
-- `POST /api/v1/auth/totp/setup`、`/auth/totp/verify`、`/auth/totp/disable`（Bearer，用户自己管理两步验证）
+- 用户自己管理两步验证（Bearer），同样可以有多个验证器，登录时任一个的验证码都认：
+  - `GET /api/v1/auth/totp` → `TotpListResp { authenticators: [{ id, name, created_at, last_used_at }] }`
+  - `POST /api/v1/auth/totp/setup` → `{ secret, otpauth_uri }`：生成一个新验证器（第一次开启或再加一台都用它）
+  - `POST /api/v1/auth/totp/verify` `TotpCodeReq { code, name?, current_code? }`：第一次开启只要 `code`；已有验证器时要 `current_code`（任一个已有验证器的验证码）。
+    审计 `user.totp_enable` / `user.totp_add`
+  - `POST /api/v1/auth/totp/remove` `TotpRemoveReq { id, code }`：删一个；删掉最后一个即关闭（管理员要求开启时 `409 totp_last`）。审计 `user.totp_remove`
+  - `POST /api/v1/auth/totp/disable` `{ code }`：删掉全部即关闭（管理员要求开启时 403）。审计 `user.totp_disable`
+  - 旧版服务器没有 `GET /auth/totp`（404）：客户端内核当作只有一个验证器（id 0），删除它等于关闭，添加第二个时提示先升级服务器
 - `POST /api/v1/auth/logout`（Bearer）
 
 ### 2.3 扫码登录

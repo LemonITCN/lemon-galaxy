@@ -2,7 +2,8 @@
 //! 管理后台接口 /api/v1/admin/*，见 docs/api.md 第一部分。
 
 use crate::audit::{self, Target};
-use crate::auth::{new_token, token_hash, Admin, AdminAny, Ctx, ADMIN_COOKIE};
+use crate::auth::{new_token, token_hash, Admin, AdminAny, AdminSession, Ctx, ADMIN_COOKIE};
+use crate::totp::{self, Owner};
 use crate::error::{AppError, AppResult};
 use crate::state::{AppState, St};
 use axum::extract::{Path, Query, State};
@@ -24,8 +25,10 @@ pub fn routes() -> Router<St> {
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/me", get(me))
+        .route("/totp", get(totp_list))
         .route("/totp/setup", post(totp_setup))
         .route("/totp/verify", post(totp_verify))
+        .route("/totp/{id}/remove", post(totp_remove))
         .route("/password", post(change_password))
         .route("/admins", get(list_admins).post(create_admin))
         .route("/admins/{id}", axum::routing::delete(delete_admin))
@@ -205,17 +208,9 @@ async fn login(State(st): State<St>, ctx: Ctx, Json(req): Json<LoginReq>) -> App
         .db
         .call(move |c| {
             c.query_row(
-                "SELECT id, username, password_hash, totp_secret, totp_enabled FROM admins WHERE username = ?1",
+                "SELECT id, username, password_hash, totp_enabled FROM admins WHERE username = ?1",
                 params![u],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, Option<Vec<u8>>>(3)?,
-                        r.get::<_, i64>(4)? != 0,
-                    ))
-                },
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)? != 0)),
             )
             .optional()
         })
@@ -225,7 +220,7 @@ async fn login(State(st): State<St>, ctx: Ctx, Json(req): Json<LoginReq>) -> App
         audit::log(&st, &actor, "admin.login_failed", Target::none(), json!({})).await;
         AppError::new(StatusCode::UNAUTHORIZED, "invalid_credentials").lang(ctx.lang)
     };
-    let Some((id, username, hash, totp_secret, totp_enabled)) = row else {
+    let Some((id, username, hash, totp_enabled)) = row else {
         // 仍做一次哈希，避免通过耗时判断用户是否存在
         let _ = verify_password(&req.password, "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$4H4xoEfYhR3bKtAkNOq8uNbPv7Rf3K0vV0nB3W8Tq4E");
         return Err(fail(st.clone(), ctx, req.username.clone()).await);
@@ -233,11 +228,11 @@ async fn login(State(st): State<St>, ctx: Ctx, Json(req): Json<LoginReq>) -> App
     if !verify_password(&req.password, &hash) {
         return Err(fail(st.clone(), ctx, req.username.clone()).await);
     }
+    // 任一个验证器的验证码都认
     let stage = if totp_enabled {
-        let secret = totp_secret.as_deref().and_then(|b| st.keys.open(b, "admin-totp")).unwrap_or_default();
         match req.totp_code.as_deref() {
             None | Some("") => return Err(AppError::new(StatusCode::UNAUTHORIZED, "need_totp").lang(ctx.lang)),
-            Some(code) if totp_ok(&secret, &username, code) => "done",
+            Some(code) if totp::check(&st, Owner::Admin(id), &username, code).await?.is_some() => "done",
             Some(_) => return Err(AppError::new(StatusCode::UNAUTHORIZED, "totp_invalid").lang(ctx.lang)),
         }
     } else {
@@ -279,7 +274,8 @@ async fn admin_json(st: &AppState, id: i64) -> anyhow::Result<Value> {
     st.db
         .call(move |c| {
             c.query_row(
-                "SELECT id, username, totp_enabled, created_at, last_login_at FROM admins WHERE id = ?1",
+                "SELECT id, username, totp_enabled, created_at, last_login_at, (SELECT COUNT(*) FROM admin_totp t WHERE t.admin_id = admins.id)
+                 FROM admins WHERE id = ?1",
                 params![id],
                 |r| {
                     Ok(json!({
@@ -288,6 +284,7 @@ async fn admin_json(st: &AppState, id: i64) -> anyhow::Result<Value> {
                         "totp_enabled": r.get::<_, i64>(2)? != 0,
                         "created_at": r.get::<_, i64>(3)?,
                         "last_login_at": r.get::<_, i64>(4)?,
+                        "totp_count": r.get::<_, i64>(5)?,
                     }))
                 },
             )
@@ -300,43 +297,97 @@ async fn me(State(st): State<St>, AdminAny(s): AdminAny) -> AppResult<Json<Value
     Ok(Json(json!({ "admin": admin, "csrf_token": s.csrf, "stage": s.stage })))
 }
 
+/// 本人的验证器列表
+async fn totp_list(State(st): State<St>, Admin(s): Admin) -> AppResult<Json<Value>> {
+    let list = totp::list(&st, Owner::Admin(s.admin_id)).await?;
+    Ok(Json(json!({ "authenticators": list })))
+}
+
+/// 生成一个新验证器的二维码（首次登录绑定，或已登录后再加一台手机）；验证码对了才生效
 async fn totp_setup(State(st): State<St>, AdminAny(s): AdminAny) -> AppResult<Json<Value>> {
-    let secret = totp_rs::Secret::generate_secret().to_bytes().map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let t = totp(&secret, &s.username)?;
-    let enc = st.keys.seal(&secret, "admin-totp-pending");
-    let id = s.admin_id;
-    // 未验证前存为待定：totp_enabled 保持 0
-    st.db.call(move |c| c.execute("UPDATE admins SET totp_secret = ?1 WHERE id = ?2", params![enc, id])).await?;
-    Ok(Json(json!({ "secret": t.get_secret_base32(), "otpauth_uri": t.get_url() })))
+    let o = Owner::Admin(s.admin_id);
+    // 已有验证器时只能在登录完成后添加（首次绑定的那一步只给没有验证器的账号）
+    if s.stage != "done" && totp::count(&st, o).await? > 0 {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "totp_required").lang(s.lang));
+    }
+    let (secret, uri) = totp::begin(&st, o, &s.username).await?;
+    Ok(Json(json!({ "secret": secret, "otpauth_uri": uri })))
 }
 
 #[derive(Deserialize)]
 struct CodeReq {
+    /// 新验证器上显示的验证码
     code: String,
+    /// 新验证器的名字（如「iPhone」）
+    #[serde(default)]
+    name: Option<String>,
+    /// 已有验证器时：当前密码与任一个已有验证器的验证码，证明是本人
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    current_code: Option<String>,
+}
+
+/// 管理两步验证前核对本人：当前密码 + 任一个已有验证器的验证码
+async fn confirm_self(st: &St, s: &AdminSession, password: Option<&str>, code: Option<&str>) -> AppResult<()> {
+    let o = Owner::Admin(s.admin_id);
+    if !totp::rate_ok(st, o) {
+        return Err(AppError::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited").lang(s.lang));
+    }
+    let id = s.admin_id;
+    let hash: String = st.db.call(move |c| c.query_row("SELECT password_hash FROM admins WHERE id = ?1", params![id], |r| r.get(0))).await?;
+    if !verify_password(password.unwrap_or(""), &hash) {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "password_invalid").lang(s.lang));
+    }
+    if totp::check(st, o, &s.username, code.unwrap_or("")).await?.is_none() {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "totp_current_invalid").lang(s.lang));
+    }
+    Ok(())
 }
 
 async fn totp_verify(State(st): State<St>, AdminAny(s): AdminAny, Json(req): Json<CodeReq>) -> AppResult<Json<Value>> {
     let id = s.admin_id;
-    let enc: Option<Vec<u8>> = st
-        .db
-        .call(move |c| c.query_row("SELECT totp_secret FROM admins WHERE id = ?1", params![id], |r| r.get(0)))
-        .await?;
-    let secret = enc
-        .as_deref()
-        .and_then(|b| st.keys.open(b, "admin-totp-pending").or_else(|| st.keys.open(b, "admin-totp")))
-        .ok_or_else(|| AppError::bad_request("").lang(s.lang))?;
-    if !totp_ok(&secret, &s.username, &req.code) {
-        return Err(AppError::new(StatusCode::BAD_REQUEST, "totp_invalid").lang(s.lang));
+    let o = Owner::Admin(id);
+    let first = totp::count(&st, o).await? == 0;
+    if !first {
+        if s.stage != "done" {
+            return Err(AppError::new(StatusCode::FORBIDDEN, "totp_required").lang(s.lang));
+        }
+        confirm_self(&st, &s, req.password.as_deref(), req.current_code.as_deref()).await?;
     }
-    let final_enc = st.keys.seal(&secret, "admin-totp");
-    let th = s.token_hash.clone();
-    st.db
-        .call(move |c| {
-            c.execute("UPDATE admins SET totp_secret = ?1, totp_enabled = 1 WHERE id = ?2", params![final_enc, id])?;
-            c.execute("UPDATE admin_sessions SET stage = 'done' WHERE token_hash = ?1", params![th])
-        })
-        .await?;
-    audit::log(&st, &s.actor(), "admin.totp_bind", Target::new("admin", id, &s.username), json!({})).await;
+    let name = totp::clean_name(req.name.as_deref());
+    let Some(new_id) = totp::finish(&st, o, &s.username, &req.code, name.clone()).await? else {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "totp_invalid").lang(s.lang));
+    };
+    if first {
+        let th = s.token_hash.clone();
+        st.db.call(move |c| c.execute("UPDATE admin_sessions SET stage = 'done' WHERE token_hash = ?1", params![th])).await?;
+        audit::log(&st, &s.actor(), "admin.totp_bind", Target::new("admin", id, &s.username), json!({ "name": name })).await;
+    } else {
+        audit::log(&st, &s.actor(), "admin.totp_add", Target::new("admin", id, &s.username), json!({ "authenticator": new_id, "name": name })).await;
+    }
+    Ok(Json(json!({ "ok": true, "id": new_id })))
+}
+
+#[derive(Deserialize)]
+struct TotpRemoveReq {
+    password: String,
+    code: String,
+}
+
+/// 删掉本人的一个验证器（比如丢了的那台手机）；最后一个不能删（管理员必须开两步验证）
+async fn totp_remove(State(st): State<St>, Admin(s): Admin, Path(tid): Path<i64>, Json(req): Json<TotpRemoveReq>) -> AppResult<Json<Value>> {
+    let o = Owner::Admin(s.admin_id);
+    confirm_self(&st, &s, Some(&req.password), Some(&req.code)).await?;
+    let list = totp::list(&st, o).await?;
+    let Some(item) = list.iter().find(|a| a.id == tid) else {
+        return Err(AppError::not_found().lang(s.lang));
+    };
+    if list.len() <= 1 {
+        return Err(AppError::new(StatusCode::CONFLICT, "totp_last").lang(s.lang));
+    }
+    totp::remove(&st, o, tid).await?;
+    audit::log(&st, &s.actor(), "admin.totp_remove", Target::new("admin", s.admin_id, &s.username), json!({ "authenticator": tid, "name": item.name })).await;
     Ok(ok())
 }
 
@@ -441,7 +492,7 @@ async fn delete_admin(State(st): State<St>, Admin(s): Admin, Path(id): Path<i64>
 async fn reset_admin_totp(State(st): State<St>, Admin(s): Admin, Path(id): Path<i64>) -> AppResult<Json<Value>> {
     st.db
         .call(move |c| {
-            c.execute("UPDATE admins SET totp_secret = NULL, totp_enabled = 0 WHERE id = ?1", params![id])?;
+            totp::clear_sync(c, Owner::Admin(id))?;
             c.execute("DELETE FROM admin_sessions WHERE admin_id = ?1", params![id])
         })
         .await?;
@@ -736,7 +787,7 @@ async fn reset_user_password(State(st): State<St>, Admin(s): Admin, Path(id): Pa
 
 async fn reset_user_totp(State(st): State<St>, Admin(s): Admin, Path(id): Path<i64>) -> AppResult<Json<Value>> {
     let name = username_of(&st, id).await.map_err(|e| e.lang(s.lang))?;
-    st.db.call(move |c| c.execute("UPDATE users SET totp_secret = NULL, totp_enabled = 0 WHERE id = ?1", params![id])).await?;
+    st.db.call(move |c| totp::clear_sync(c, Owner::User(id))).await?;
     audit::log(&st, &s.actor(), "user.reset_totp", Target::new("user", id, &name), json!({})).await;
     Ok(ok())
 }

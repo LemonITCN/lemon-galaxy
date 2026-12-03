@@ -9,6 +9,7 @@ namespace LemonGalaxy.Core.Mock;
 //   - 用户名含 totp：先要求两步验证码（任意 6 位数字通过）；
 //   - 用户名含 new：登录后必须改密码；
 //   - 其余任意用户名密码都能登录。
+// 两步验证：一开始就开着、有 2 个示例验证器；添加 / 删除 / 关闭只改内存里的列表，验证码 123456 算对、其他都算错。
 // 扫码登录：二维码是真的（内容为演示地址），约 3 秒后「已扫码」，再约 3 秒后手机上确认、登录为 alice（按 LatencyScale 缩放；
 // 每次 QrLoginPoll 最多前进一步，所以 LatencyScale 为 0 时也是 已扫码 → 已登录 两步）。
 
@@ -26,7 +27,13 @@ internal sealed class MockClient : ICoreClient
     private List<DeviceInfo> devices;
     private List<VaultEntry> vault;
     private (string server, string username)? pending;
-    private bool totpEnabled;
+    /// <summary>本人的验证器（一台手机一个）；非空即开着两步验证</summary>
+    private readonly List<TotpAuthenticator> totps;
+    private long nextTotpId = 3;
+    private int totpSetups;
+    private TotpSetup? pendingTotp;
+    /// <summary>selftest 用：读验证器列表时报网络错误</summary>
+    public bool TotpListFails;
     private readonly Dictionary<string, MockConversation> saved = new();
     private readonly SerialQueue queue = new();
     private Timer? liveTimer;
@@ -41,6 +48,12 @@ internal sealed class MockClient : ICoreClient
         Options = options;
         devices = MockData.Devices(Zh).ToList();
         vault = MockData.Vault(Zh);
+        var now = Clock.NowMs;
+        totps = new List<TotpAuthenticator>
+        {
+            new(1, "iPhone", now - 56L * 86_400_000 - 5_400_000, now - 3L * 3_600_000),
+            new(2, Z("工作手机", "Work phone"), now - 12L * 86_400_000 - 1_800_000, 0),
+        };
     }
 
     public bool IsMock => true;
@@ -87,7 +100,7 @@ internal sealed class MockClient : ICoreClient
         var display = username.Length == 0 ? "?" : char.ToUpperInvariant(username[0]) + username.Substring(1);
         lock (lk)
         {
-            user = new UserInfo(3, username, display, true, totpEnabled);
+            user = new UserInfo(3, username, display, true, totps.Count > 0);
             server = new ServerInfo(serverAddr, Z("LemonIT 总部", "LemonIT HQ"), "0.1.0");
             pending = null;
         }
@@ -204,22 +217,72 @@ internal sealed class MockClient : ICoreClient
     public async Task<TotpSetup> TotpSetup()
     {
         await Delay(200);
-        const string secret = "JBSWY3DPEHPK3PXPLGALAXY";
-        return new TotpSetup(secret, $"otpauth://totp/LemonGalaxy:{CurrentUser()?.Username ?? "user"}?secret={secret}&issuer=LemonGalaxy");
+        // 每次换一个密钥（固定种子，截图稳定）
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var rnd = new Random(20261203 + totpSetups++);
+        var secret = new string(Enumerable.Range(0, 32).Select(_ => alphabet[rnd.Next(alphabet.Length)]).ToArray());
+        var setup = new TotpSetup(secret, $"otpauth://totp/LemonGalaxy:{CurrentUser()?.Username ?? "user"}?secret={secret}&issuer=LemonGalaxy");
+        lock (lk) pendingTotp = setup;
+        return setup;
     }
 
-    public async Task TotpVerify(string code)
+    public Task TotpVerify(string code) => TotpAdd(code, null, null);
+
+    private const string MockTotpCode = "123456";
+
+    private GalaxyException TotpInvalid() => new GalaxyException.Auth("totp_invalid", Z("两步验证码不正确", "Invalid two-factor code"));
+
+    /// <summary>验证器有变化后同步到当前用户的「已开启」</summary>
+    private void SyncTotpUser()
     {
-        await Delay(200);
-        if (code.Length != 6 || !code.All(char.IsDigit)) throw new GalaxyException.Auth("totp_invalid", Z("验证码不正确", "Incorrect verification code"));
-        lock (lk) { totpEnabled = true; if (user != null) user = user with { TotpEnabled = true }; }
+        if (user != null) user = user with { TotpEnabled = totps.Count > 0 };
+    }
+
+    public async Task<TotpAuthenticator[]> TotpList()
+    {
+        await Delay(250);
+        if (TotpListFails) throw new GalaxyException.Network(Z("无法连接服务器：连接超时", "Cannot reach the server: connection timed out"));
+        lock (lk) return totps.ToArray();
+    }
+
+    public async Task TotpAdd(string code, string? name, string? currentCode)
+    {
+        await Delay(300);
+        lock (lk)
+        {
+            if (pendingTotp == null) throw new GalaxyException.Other(Z("请先生成二维码", "Generate a QR code first"));
+            if (totps.Count > 0 && currentCode != MockTotpCode)
+                throw new GalaxyException.Auth("totp_current_invalid", Z("已有验证器的验证码不正确", "The code from your existing authenticator is incorrect"));
+            if (code != MockTotpCode) throw TotpInvalid();
+            var n = (name ?? "").Trim();
+            if (n.Length > 40) n = n.Substring(0, 40);
+            totps.Add(new TotpAuthenticator(nextTotpId++, n, Clock.NowMs, 0));
+            pendingTotp = null;
+            SyncTotpUser();
+        }
+    }
+
+    public async Task TotpRemove(long id, string code)
+    {
+        await Delay(300);
+        lock (lk)
+        {
+            if (code != MockTotpCode) throw TotpInvalid();
+            if (id == 0) totps.Clear();
+            else if (totps.RemoveAll(a => a.Id == id) == 0) throw new GalaxyException.NotFound(Z("验证器不存在", "Authenticator not found"));
+            SyncTotpUser();
+        }
     }
 
     public async Task TotpDisable(string code)
     {
-        await Delay(200);
-        if (code.Length != 6) throw new GalaxyException.Auth("totp_invalid", Z("验证码不正确", "Incorrect verification code"));
-        lock (lk) { totpEnabled = false; if (user != null) user = user with { TotpEnabled = false }; }
+        await Delay(300);
+        lock (lk)
+        {
+            if (code != MockTotpCode) throw TotpInvalid();
+            totps.Clear();
+            SyncTotpUser();
+        }
     }
 
     // ---------- 设备与加密库 ----------

@@ -37,9 +37,11 @@ import cn.lemonit.galaxy.app.AppPermission
 import cn.lemonit.galaxy.app.PermissionState
 import cn.lemonit.galaxy.app.PermissionStatus
 import cn.lemonit.galaxy.app.SELECTABLE_MODES
+import cn.lemonit.galaxy.app.TotpListState
 import cn.lemonit.galaxy.app.UpdateState
 import cn.lemonit.galaxy.core.bridge.AiMode
 import cn.lemonit.galaxy.core.bridge.ServerInfo
+import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.UserInfo
 import cn.lemonit.galaxy.data.AppLanguage
 import cn.lemonit.galaxy.data.AppSettings
@@ -75,7 +77,6 @@ interface SettingsActions {
     fun onPrefs(block: (Prefs) -> Prefs)
     fun onLanguage(lang: AppLanguage)
     fun onChangePassword()
-    fun onTwoFactor()
     fun onLogout()
     fun onAppLock(enabled: Boolean)
     fun onLicenses()
@@ -92,6 +93,18 @@ interface SettingsActions {
 
     /** 关于 - 导出内核日志（交给系统分享）。 */
     fun onExportLog() = Unit
+
+    /** 两步验证：开启或再添加一个验证器（打开添加面板）。 */
+    fun onTotpAdd() = Unit
+
+    /** 两步验证：删除一个验证器（确认框里输验证码）。 */
+    fun onTotpRemove(auth: TotpAuthenticator) = Unit
+
+    /** 两步验证：关闭（删掉全部验证器）。 */
+    fun onTotpDisable() = Unit
+
+    /** 两步验证：验证器列表读失败后重试。 */
+    fun onTotpRetry() = Unit
 }
 
 data class AboutInfo(val appVersion: String, val coreVersion: String, val mockCore: Boolean)
@@ -110,6 +123,7 @@ fun SettingsScreen(
     update: UpdateState = UpdateState.Idle,
     permissions: List<PermissionState> = emptyList(),
     canExportLog: Boolean = false,
+    totpList: TotpListState = TotpListState.Loading,
 ) {
     val c = Galaxy.colors
     LargeTitlePage(stringResource(R.string.settings_title)) {
@@ -127,16 +141,9 @@ fun SettingsScreen(
                 )
                 ListRow(stringResource(R.string.settings_scan_login), icon = Lucide.ScanQrCode, iconBackground = c.blue, chevron = true, onClick = actions::onScanLogin)
                 ListRow(stringResource(R.string.settings_change_password), icon = Lucide.KeyRound, iconBackground = c.gray, chevron = true, onClick = actions::onChangePassword)
-                if (totpEnabled != null) {
-                    ListRow(
-                        stringResource(R.string.settings_two_factor),
-                        icon = Lucide.ShieldCheck, iconBackground = c.green,
-                        value = stringResource(if (totpEnabled) R.string.tf_on else R.string.tf_off),
-                        chevron = true, onClick = actions::onTwoFactor,
-                    )
-                }
                 ListRow(stringResource(R.string.settings_logout), icon = Lucide.LogOut, iconBackground = c.red, titleColor = c.red, onClick = actions::onLogout)
             }
+            if (totpEnabled != null) TwoFactorSection(totpEnabled, totpList, actions)
         }
         item("appearance") {
             GroupedSection(header = stringResource(R.string.settings_appearance)) {

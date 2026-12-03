@@ -50,9 +50,22 @@ interface GalaxyClientInterface {
     fun restore(): Boolean
     fun deviceId(): String
 
+    /** 生成一个新验证器的二维码（第一次开启或再加一台手机都用它；再调一次换一个）。 */
     suspend fun totpSetup(): TotpSetup
+    /** 第一次开启时确认（等同 totpAdd(code, null, null)）。 */
     suspend fun totpVerify(code: String)
+    /** 关闭两步验证（删掉全部验证器），[code] 是任一个验证器的验证码。 */
     suspend fun totpDisable(code: String)
+    /** 本人的验证器列表（一台手机一个）。 */
+    suspend fun totpList(): List<TotpAuthenticator>
+    /**
+     * 确认添加 [totpSetup] 生成的验证器：[code] 是新验证器上的验证码，[name] 是名字（如「iPhone」），
+     * 已经有验证器时 [currentCode] 是任一个已有验证器的验证码（第一次开启时为空）。
+     * 错误：Auth(totp_invalid) 新验证码不对，Auth(totp_current_invalid) 已有验证码不对。
+     */
+    suspend fun totpAdd(code: String, name: String?, currentCode: String?)
+    /** 删掉一个验证器，[code] 是任一个验证器的验证码；删掉最后一个就是关闭两步验证（管理员要求开启时报 totp_last）。 */
+    suspend fun totpRemove(id: Long, code: String)
 
     /*
      * 扫码登录，手机一侧（已登录时用）：扫到别的设备显示的二维码 → [qrScan] 看是哪台设备要登录（那台设备随即显示「已扫码」）

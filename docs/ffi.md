@@ -34,6 +34,9 @@ async complete_first_login(new_password)
 async change_password(old, new, totp?)
 async logout()
 async totp_setup() -> TotpSetup{secret, otpauth_uri} / totp_verify(code) / totp_disable(code)
+async totp_list() -> [TotpAuthenticator{id, name, created_at_ms, last_used_at_ms}]   一个账号多个验证器（每台手机一个）
+async totp_add(code, name?, current_code?)     确认 totp_setup 生成的验证器；已有验证器时 current_code = 任一个已有验证器的验证码
+async totp_remove(id, code)                    删一个；删最后一个即关闭（管理员要求开启时报 totp_last）
 
 devices() -> [DeviceInfo]                lan_seen 表示局域网内发现
 async refresh_devices() / remove_device(id)

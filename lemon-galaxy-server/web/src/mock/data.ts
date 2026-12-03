@@ -11,6 +11,7 @@ import type {
   Settings,
   UpdatePackage,
   User,
+  TotpAuthenticator,
 } from '@/api/types'
 import { AUDIT_ACTIONS } from '@/api/types'
 
@@ -31,6 +32,7 @@ export const hex = (n: number) => Array.from({ length: n }, () => '0123456789abc
 
 export interface MockAdmin extends AdminUser {
   password: string
+  totps?: TotpAuthenticator[]
 }
 
 export const db = {
@@ -57,7 +59,19 @@ export const MOCK_TOTP = '123456'
 
 // ---------- 管理员 ----------
 db.admins = [
-  { id: 1, username: 'admin', password: MOCK_ADMIN_PASSWORD, totp_enabled: true, created_at: NOW - 40 * DAY, last_login_at: NOW - 2 * HOUR },
+  {
+    id: 1,
+    username: 'admin',
+    password: MOCK_ADMIN_PASSWORD,
+    totp_enabled: true,
+    totp_count: 2,
+    totps: [
+      { id: 901, name: 'iPhone', created_at: NOW - 40 * DAY, last_used_at: NOW - 2 * HOUR },
+      { id: 902, name: '小米 14', created_at: NOW - 3 * DAY, last_used_at: 0 },
+    ],
+    created_at: NOW - 40 * DAY,
+    last_login_at: NOW - 2 * HOUR,
+  },
   { id: 2, username: 'ops', password: MOCK_ADMIN_PASSWORD, totp_enabled: true, created_at: NOW - 20 * DAY, last_login_at: NOW - 3 * DAY },
   { id: 3, username: 'newbie', password: MOCK_ADMIN_PASSWORD, totp_enabled: false, created_at: NOW - 1 * DAY, last_login_at: 0 },
 ]

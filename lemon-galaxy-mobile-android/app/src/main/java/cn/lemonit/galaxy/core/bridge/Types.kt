@@ -53,6 +53,18 @@ data class TotpSetup(
 )
 
 /**
+ * 两步验证的一个验证器（一台手机上的验证器 App）。一个账号可以有多个，登录时任一个的验证码都认。
+ * [name] 为空 = 没起名（界面显示「验证器」）；[lastUsedAtMs] 为 0 = 还没用来登录过；
+ * 服务器还不支持多个验证器时内核返回一个 [id] 为 0 的验证器。
+ */
+data class TotpAuthenticator(
+    val id: Long,
+    val name: String,
+    val createdAtMs: Long,
+    val lastUsedAtMs: Long,
+)
+
+/**
  * 扫码登录：手机扫到的登录请求（GalaxyClient.qr_scan 的结果，是哪台设备要登录）。
  * [deviceKind] 为 control / worker / mobile，[platform] 为 windows / macos / linux / android / ios（内核给的小写字符串）。
  */

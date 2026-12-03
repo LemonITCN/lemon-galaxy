@@ -25,6 +25,7 @@ import {
 import * as api from '@/api'
 import BrandLogo from '@/components/BrandLogo.vue'
 import ChangePasswordModal from '@/components/ChangePasswordModal.vue'
+import TwoFactorModal from '@/components/TwoFactorModal.vue'
 import { LOCALES, currentLocale, setLocale, t, tx } from '@/locales'
 import { prefs, setTheme, toggleTheme } from '@/stores/prefs'
 import { clearSession, session } from '@/stores/session'
@@ -97,10 +98,12 @@ onMounted(async () => {
   }
 })
 
-// 个人菜单：修改密码、语言、主题、退出
+// 个人菜单：修改密码、两步验证、语言、主题、退出
 const passwordOpen = ref(false)
+const twoFactorOpen = ref(false)
 const accountItems = computed(() => [
   { key: 'password', icon: icon(KeyOutlined), label: t('account.changePassword') },
+  { key: 'twoFactor', icon: icon(SafetyCertificateOutlined), label: t('account.twoFactor') },
   {
     key: 'lang',
     icon: icon(TranslationOutlined),
@@ -128,6 +131,7 @@ const accountItems = computed(() => [
 async function onAccount(info: { key: string | number }) {
   const key = String(info.key)
   if (key === 'password') passwordOpen.value = true
+  else if (key === 'twoFactor') twoFactorOpen.value = true
   else if (key.startsWith('lang:')) setLocale(key.slice(5))
   else if (key.startsWith('theme:')) setTheme(key.slice(6) as 'light' | 'dark')
   else if (key === 'logout') {
@@ -213,6 +217,7 @@ const adminName = computed(() => session.admin?.username ?? '')
     </a-layout>
 
     <ChangePasswordModal v-model:open="passwordOpen" />
+    <TwoFactorModal v-model:open="twoFactorOpen" />
   </a-layout>
 </template>
 

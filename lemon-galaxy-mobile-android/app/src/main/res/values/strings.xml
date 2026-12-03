@@ -715,4 +715,33 @@
     <string name="rd_vd_local_size">This screen: %1$d×%2$d</string>
     <string name="rd_keyboard_hide">Hide keyboard</string>
     <string name="rd_view_only">View only: you don\'t have control permission on this device</string>
+    <!-- 两步验证：一个账号多个验证器 -->
+    <plurals name="totp_status_on">
+        <item quantity="one">On · %d authenticator</item>
+        <item quantity="other">On · %d authenticators</item>
+    </plurals>
+    <string name="totp_section_info">Scan a separate QR code with the authenticator app on each phone. A code from any of them works when you sign in. If you lose a phone, remove just that one.</string>
+    <string name="totp_status">Status</string>
+    <string name="totp_auth_default_name">Authenticator</string>
+    <string name="totp_auth_added">Added %s</string>
+    <string name="totp_auth_last_used">Last used %s</string>
+    <string name="totp_auth_never_used">Not used to sign in yet</string>
+    <string name="totp_add">Add authenticator</string>
+    <string name="totp_add_done">Finish adding</string>
+    <string name="totp_name">Name</string>
+    <string name="totp_name_placeholder">e.g. iPhone, work phone</string>
+    <string name="totp_new_code">6-digit code from the new authenticator</string>
+    <string name="totp_current_code">Code from an existing authenticator</string>
+    <string name="totp_six_digits">6 digits</string>
+    <string name="totp_any_code">Code from any authenticator</string>
+    <string name="totp_added_toast">Authenticator added</string>
+    <string name="totp_removed_toast">Authenticator removed</string>
+    <string name="totp_remove_title">Remove authenticator “%s”?</string>
+    <string name="totp_remove_message">Codes from this phone will no longer work for signing in.</string>
+    <string name="totp_remove_last_message">Removing the last authenticator turns off two-step verification.</string>
+    <string name="totp_disable_message">This removes every authenticator, and signing in will no longer ask for a code. Enter a code from any authenticator.</string>
+    <string name="totp_qr_desc">QR code for the authenticator app</string>
+    <string name="totp_err_invalid">Incorrect verification code</string>
+    <string name="totp_err_current_invalid">Incorrect code from the existing authenticator</string>
+    <string name="totp_err_last">This account requires two-step verification, so the last authenticator can\'t be removed</string>
 </resources>

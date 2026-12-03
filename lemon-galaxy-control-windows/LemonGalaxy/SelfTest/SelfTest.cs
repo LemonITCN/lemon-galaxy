@@ -193,19 +193,22 @@ internal static class SelfTest
     }
 
     /// <summary>MCP 页滚到某一块（null 回到顶部）</summary>
-    private static void ScrollMcp(FrameworkElement root, string? section)
+    private static void ScrollMcp(FrameworkElement root, string? section) => ScrollPage(root, "McpPage", section, "MCP");
+
+    /// <summary>名为 page 的页面滚动区滚到名为 section 的一块（null 回到顶部）；what 是出问题时报告里的前缀</summary>
+    private static void ScrollPage(FrameworkElement root, string page, string? section, string what)
     {
         Settle(root, WindowSize);
-        if (FindNamed<ScrollViewer>(root, "McpPage") is not { } sv)
+        if (FindNamed<ScrollViewer>(root, page) is not { } sv)
         {
-            Problems.Add("MCP：找不到页面的滚动区");
+            Problems.Add(what + "：找不到页面的滚动区");
             return;
         }
         double y = 0;
         if (section != null && sv.Content is UIElement content)
         {
             if (FindNamed<FrameworkElement>(sv, section) is { } el) y = Math.Max(0, el.TranslatePoint(new Point(0, 0), content).Y - 16);
-            else Problems.Add("MCP：页面里找不到 " + section);
+            else Problems.Add(what + "：页面里找不到 " + section);
         }
         sv.ScrollToVerticalOffset(y);
         Settle(root, WindowSize);
@@ -1551,13 +1554,7 @@ internal static class SelfTest
             Capture($"{prefix}-8{i}-settings-{pages[i].ToString().ToLowerInvariant()}", root);
         }
         RenderUpdate(app, root, prefix, zh);
-        var qr = new Border
-        {
-            Background = Th.Content, Padding = new Thickness(24),
-            Child = K.Row(18, new Border { Background = Brushes.White, Padding = new Thickness(4), CornerRadius = new CornerRadius(8), Child = QrImage.Image("otpauth://totp/LemonGalaxy:alice?secret=JBSWY3DPEHPK3PXPLGALAXY&issuer=LemonGalaxy", 180) },
-                K.Col(8, K.Semi(L.T("account.totp"), 15), K.Text(L.T("account.totp.scan"), 13, Th.Secondary, wrap: true).Also(t => t.Width = 360), K.SelectableText("JBSWY3DPEHPK3PXPLGALAXY", 14, Th.Text, mono: true))),
-        };
-        Capture($"{prefix}-86-settings-totp-qr", qr, new Size(680, 260));
+        RenderTotp(app, root, prefix, zh);
 
         // 10. 文本编辑器、紧凑侧栏
         if (app.Tabs.OfType<SftpTab>().FirstOrDefault()?.RightPane.Source is { } src)
@@ -1733,6 +1730,150 @@ internal static class SelfTest
         ClearToast(app);
         app.Selection = null;
         app.Nav.Notify();
+    }
+
+    /// <summary>
+    /// 设置 → 账号 → 两步验证（一个账号多个验证器，模拟内核验证码 123456 算对）：已开启有 2 个验证器、添加面板（含已有验证器的验证码不对）、
+    /// 删除确认（普通 / 最后一个）、关闭确认、未开启、第一次开启的添加面板、读列表失败。
+    /// 核对：打开页面就读列表、状态文字与条数、验证码不对时只清空对应一栏、添加 / 删除 / 关闭 / 开启后的列表、提示与用户状态、改密码一节的验证码行跟着显示 / 隐藏。
+    /// </summary>
+    private static void RenderTotp(AppModel app, FrameworkElement root, string prefix, bool zh)
+    {
+        void Expect(bool ok, string what) { if (!ok) Problems.Add("两步验证：" + what); }
+        if (app.Client is not MockClient mock)
+        {
+            Problems.Add("两步验证：不是模拟内核");
+            return;
+        }
+        T? Find<T>(string name) where T : FrameworkElement
+        {
+            Settle(root, WindowSize);
+            return FindNamed<T>(root, name);
+        }
+        List<string> TextOf(string name) => Find<FrameworkElement>(name) is { } e ? AllText(e) : new List<string>();
+        List<string> Section() => TextOf("TotpSection");
+        void Click(string scope, string label)
+        {
+            Settle(root, WindowSize);
+            if (ButtonIn(root, scope, label) is { IsEnabled: true } b) b.PerformClick();
+            else Problems.Add($"两步验证：{scope} 里找不到可点的「{label}」");
+        }
+        void ClickNamed(string name)
+        {
+            if (Find<Btn>(name) is { IsEnabled: true } b) b.PerformClick();
+            else Problems.Add("两步验证：找不到可点的 " + name);
+        }
+        void Type(string name, string text)
+        {
+            if (Find<Field>(name) is { } f) f.Text = text;
+            else Problems.Add("两步验证：找不到输入框 " + name);
+        }
+        string FieldText(string name) => Find<Field>(name)?.Text ?? "(无)";
+        string Count(int n) => n == 1 ? L.T("account.totp.onCount.one") : L.T("account.totp.onCount", n);
+        bool CodeRowShown() => Find<FrameworkElement>("PasswordTotpRow") is { Visibility: Visibility.Visible };
+        void Scroll() => ScrollPage(root, "AccountPage", "TotpSection", "两步验证");
+        string? Toast() => app.CurrentToast?.Text;
+
+        // 1. 打开账号页即读列表：已开启、2 个示例验证器；改密码一节要两步验证码
+        app.SettingsPage = SettingsPage.Account;
+        app.SelectHome(NavSection.Settings);
+        Wait("两步验证：读列表", () => Section().Contains(Count(2)));
+        Expect(Section().Contains("iPhone") && Section().Contains(L.T("account.totp.neverUsed")), "列表里没有示例验证器：" + string.Join(" / ", Section()));
+        Expect(CodeRowShown(), "开着两步验证时改密码一节没有验证码一行");
+        Scroll();
+        Capture($"{prefix}-86a-settings-totp-list", root);
+
+        // 2. 添加面板：已有验证器的验证码不对 → 提示并只清空那一栏；新验证码不对 → 只清空新验证码；都对 → 已添加、3 个
+        Click("TotpSection", L.T("account.totp.add"));
+        Wait("两步验证：添加面板", () => Find<Field>("TotpCurrentCode") != null);
+        Expect(Find<FrameworkElement>("TotpSecret") != null, "添加面板没有密钥");
+        Type("TotpName", "iPad");
+        Type("TotpNewCode", "123456");
+        Type("TotpCurrentCode", "123456");
+        Scroll();
+        Capture($"{prefix}-86b-settings-totp-add", root);
+        Type("TotpCurrentCode", "000000");
+        Click("TotpSection", L.T("account.totp.finishAdd"));
+        Wait("两步验证：已有验证器的验证码不对", () => FieldText("TotpCurrentCode") == "");
+        Expect(FieldText("TotpNewCode") == "123456", "已有验证器的验证码不对时不该清空新验证码");
+        Expect(Section().Contains(L.T("account.totp.err.totp_current_invalid")), "没提示已有验证器的验证码不对");
+        Capture($"{prefix}-86c-settings-totp-add-error", root);
+        Type("TotpCurrentCode", "123456");
+        Type("TotpNewCode", "111111");
+        Click("TotpSection", L.T("account.totp.finishAdd"));
+        Wait("两步验证：新验证码不对", () => FieldText("TotpNewCode") == "");
+        Expect(FieldText("TotpCurrentCode") == "123456" && FieldText("TotpName") == "iPad", "新验证码不对时不该清空别的栏");
+        Expect(Section().Contains(L.T("account.totp.err.totp_invalid")), "没提示新验证码不对");
+        Type("TotpNewCode", "123456");
+        Click("TotpSection", L.T("account.totp.finishAdd"));
+        Wait("两步验证：添加后 3 个", () => Section().Contains(Count(3)));
+        Expect(Section().Contains("iPad") && Find<Field>("TotpNewCode") == null, "添加后列表里没有新验证器或面板没收起");
+        Expect(Toast() == L.T("account.totp.added"), "添加后没有提示「已添加验证器」：" + Toast());
+        ClearToast(app);
+
+        // 3. 删除确认：验证码对 → 删掉、回到 2 个
+        ClickNamed("TotpRemove3");
+        Wait("两步验证：删除确认", () => Find<FrameworkElement>("TotpRemoveCard") != null);
+        Expect(TextOf("TotpRemoveCard").Contains(L.T("account.totp.removeTitle", "iPad")) && TextOf("TotpRemoveCard").Contains(L.T("account.totp.removeMessage")), "删除确认的文案不对");
+        Type("TotpRemoveCardCode", "123456");
+        Capture($"{prefix}-86d-settings-totp-remove", root);
+        Click("TotpRemoveCard", L.T("common.delete"));
+        Wait("两步验证：删除后 2 个", () => app.Modal == null && Section().Contains(Count(2)));
+        Expect(Toast() == L.T("account.totp.removed"), "删除后没有提示「已删除验证器」：" + Toast());
+        ClearToast(app);
+
+        // 4. 关闭两步验证（次要位置）：验证码不对 → 提示并清空；对 → 未开启，改密码一节不再要验证码
+        Click("TotpSection", L.T("account.totp.turnOff"));
+        Wait("两步验证：关闭确认", () => Find<FrameworkElement>("TotpDisableCard") != null);
+        Type("TotpDisableCardCode", "654321");
+        Click("TotpDisableCard", L.T("account.totp.turnOff"));
+        Wait("两步验证：关闭时验证码不对", () => FieldText("TotpDisableCardCode") == "");
+        Expect(TextOf("TotpDisableCard").Contains(L.T("account.totp.err.totp_invalid")) && app.Modal != null, "关闭时验证码不对没有提示");
+        Capture($"{prefix}-86e-settings-totp-disable", root);
+        Type("TotpDisableCardCode", "123456");
+        Click("TotpDisableCard", L.T("account.totp.turnOff"));
+        Wait("两步验证：已关闭", () => app.Modal == null && Section().Contains(L.T("account.totp.off")));
+        Expect(app.Client.CurrentUser()?.TotpEnabled == false && app.User?.TotpEnabled == false, "关闭后用户仍显示开启");
+        Expect(!CodeRowShown(), "关闭后改密码一节还要验证码");
+        ClearToast(app);
+        Scroll();
+        Capture($"{prefix}-86f-settings-totp-off", root);
+
+        // 5. 第一次开启：没有「已有验证器的验证码」；完成后已开启、1 个验证器
+        Click("TotpSection", L.T("account.totp.turnOn"));
+        Wait("两步验证：开启面板", () => Find<Field>("TotpNewCode") != null);
+        Expect(Find<Field>("TotpCurrentCode") == null, "第一次开启不该要已有验证器的验证码");
+        Type("TotpName", zh ? "我的手机" : "My phone");
+        Type("TotpNewCode", "123456");
+        Scroll();
+        Capture($"{prefix}-86g-settings-totp-enable", root);
+        Click("TotpSection", L.T("account.totp.finishAdd"));
+        Wait("两步验证：开启后 1 个", () => Section().Contains(Count(1)));
+        Expect(Toast() == L.T("account.totp.enabled") && app.User?.TotpEnabled == true, "开启后提示或用户状态不对：" + Toast());
+        ClearToast(app);
+
+        // 6. 删除最后一个：提示会关闭两步验证（这里只看文案，取消）
+        ClickNamed("TotpRemove4");
+        Wait("两步验证：删除最后一个", () => Find<FrameworkElement>("TotpRemoveCard") != null);
+        Expect(TextOf("TotpRemoveCard").Contains(L.T("account.totp.removeLastMessage")), "删除最后一个时没有说明会关闭两步验证");
+        Capture($"{prefix}-86h-settings-totp-remove-last", root);
+        app.CloseModal(true);
+
+        // 7. 读列表失败：本节显示错误 + 重试（不整页报错）；重试成功后恢复
+        mock.TotpListFails = true;
+        app.SettingsPage = SettingsPage.Appearance;
+        app.Nav.Notify();
+        Settle(root, WindowSize);
+        app.SettingsPage = SettingsPage.Account;
+        app.Nav.Notify();
+        var failed = L.T("account.totp.loadFailed", "");
+        Wait("两步验证：读列表失败", () => Section().Any(t => t.StartsWith(failed, StringComparison.Ordinal)));
+        Expect(AllText(root).Contains(L.T("account.changePassword")), "读列表失败时整页没了");
+        Scroll();
+        Capture($"{prefix}-86i-settings-totp-load-failed", root);
+        mock.TotpListFails = false;
+        Click("TotpSection", L.T("common.retry"));
+        Wait("两步验证：重试后恢复", () => Section().Contains(Count(1)) && !Section().Any(t => t.StartsWith(failed, StringComparison.Ordinal)));
     }
 
     /// <summary>按名字找到一块界面，再在里面找文字为 label 的按钮</summary>

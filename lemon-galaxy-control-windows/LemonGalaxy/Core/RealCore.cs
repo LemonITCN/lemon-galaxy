@@ -25,6 +25,9 @@ internal sealed class RealClient : ICoreClient
     public Task<TotpSetup> TotpSetup() => c.TotpSetup();
     public Task TotpVerify(string code) => c.TotpVerify(code);
     public Task TotpDisable(string code) => c.TotpDisable(code);
+    public Task<TotpAuthenticator[]> TotpList() => c.TotpList();
+    public Task TotpAdd(string code, string? name, string? currentCode) => c.TotpAdd(code, name, currentCode);
+    public Task TotpRemove(long id, string code) => c.TotpRemove(id, code);
     public DeviceInfo[] Devices() => c.Devices();
     public Task RefreshDevices() => c.RefreshDevices();
     public Task RemoveDevice(string deviceId) => c.RemoveDevice(deviceId);

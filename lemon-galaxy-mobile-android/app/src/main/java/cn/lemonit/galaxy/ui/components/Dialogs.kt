@@ -80,7 +80,8 @@ import kotlinx.coroutines.flow.Flow
 
 enum class AlertRole { Default, Preferred, Cancel, Destructive }
 
-class AlertAction(val text: String, val role: AlertRole = AlertRole.Default, val enabled: Boolean = true, val onClick: () -> Unit)
+/** [loading] 时按钮显示转圈（如提交中）。 */
+class AlertAction(val text: String, val role: AlertRole = AlertRole.Default, val enabled: Boolean = true, val loading: Boolean = false, val onClick: () -> Unit)
 
 /** 浮层（提示框、面板）里用的抬高一层的配色：深色模式下底色与卡片都更亮一级。 */
 fun GalaxyColors.elevatedVariant(): GalaxyColors = if (isDark) {
@@ -160,6 +161,7 @@ private fun AlertButton(a: AlertAction, modifier: Modifier) {
         onClick = a.onClick,
         modifier = modifier,
         enabled = a.enabled,
+        loading = a.loading,
         size = ButtonSize.Large,
         style = when (a.role) {
             AlertRole.Preferred -> ButtonStyle.Filled
@@ -227,7 +229,7 @@ fun TextInputDialog(
 
 /**
  * iOS 26 面板：从底部升起、四边留空的大圆角卡片，顶部有小把手；
- * 有 [title] 时显示居中标题与右侧关闭按钮。里面的颜色自动用抬高一层的配色。
+ * 有 [title] 时显示居中标题与左上关闭按钮。里面的颜色自动用抬高一层的配色。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
