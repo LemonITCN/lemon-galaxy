@@ -18,6 +18,7 @@ struct AIView: View {
     @State private var deleting: ConversationListItem?
     @State private var opening: String?
     @State private var search = ""
+    @Environment(\.splitLayout) private var split
 
     private var availability: AiAvailability {
         AiAvailability.of(models: ai.models, error: ai.modelsError, loading: ai.loadingModels, userAiEnabled: account.user?.aiEnabled)
@@ -36,7 +37,7 @@ struct AIView: View {
                     Section(loc(group.titleKey)) {
                         ForEach(rows) { c in
                             Button { open(c.id) } label: { ConversationRow(item: c, opening: opening == c.id) }
-                                .galaxyRow()
+                                .listRowBackground(split && app.aiSelection == .open(c.id) ? p.accent.opacity(p.isDark ? 0.28 : 0.14) : p.card)
                                 .contextMenu {
                                     Button(role: .destructive) { deleting = c } label: { Label(loc("common.delete"), systemImage: "trash") }
                                 }
@@ -56,7 +57,7 @@ struct AIView: View {
             .navigationTitle(loc("nav.ai"))
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { path = [.new(UUID(), [])] } label: { Image(systemName: "square.and.pencil") }
+                    Button { showNew([]) } label: { Image(systemName: "square.and.pencil") }
                         .accessibilityLabel(loc("ai.new"))
                 }
                 ToolbarItem(placement: .navigationBarLeading) { InfoButton(text: loc("ai.backgroundInfo")) }
@@ -85,13 +86,13 @@ struct AIView: View {
         }
         .onChange(of: app.newChatRefs) { refs in
             if let refs {
-                path = [.new(UUID(), refs)]
+                showNew(refs)
                 app.newChatRefs = nil
             }
         }
         .onAppear {
             if let refs = app.newChatRefs {
-                path = [.new(UUID(), refs)]
+                showNew(refs)
                 app.newChatRefs = nil
             }
         }
@@ -99,15 +100,45 @@ struct AIView: View {
 
     private func title(_ c: ConversationListItem) -> String { c.title.isEmpty ? loc("ai.untitled") : c.title }
 
+    /// 新对话：手机上压栈，iPad 三栏时放到右侧
+    private func showNew(_ refs: [ContextRef]) {
+        if split { app.aiSelection = .new(UUID(), refs) } else { path = [.new(UUID(), refs)] }
+    }
+
+    private func show(_ id: String) {
+        if split { app.aiSelection = .open(id) } else { path = [.open(id)] }
+    }
+
     private func open(_ id: String) {
-        if ai.opened(id) != nil { path = [.open(id)]; return }
+        if ai.opened(id) != nil { show(id); return }
         opening = id
         Task {
             do {
                 _ = try await ai.open(id)
-                path = [.open(id)]
+                show(id)
             } catch { app.showError(error) }
             opening = nil
+        }
+    }
+}
+
+/// iPad 三栏右侧：选中的对话；没选时就是一个新对话（与安卓平板一致）。
+struct AIDetailView: View {
+    @EnvironmentObject var app: AppModel
+    @EnvironmentObject var ai: AgentHub
+
+    var body: some View {
+        switch app.aiSelection {
+        case .none:
+            ChatView(controller: nil).id("new-default")
+        case .new(let id, let refs)?:
+            ChatView(controller: nil, refs: refs).id(id)
+        case .open(let id)?:
+            if let c = ai.opened(id) {
+                ChatView(controller: c).id(id)
+            } else {
+                ProgressView()
+            }
         }
     }
 }

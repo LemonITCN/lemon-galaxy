@@ -60,10 +60,16 @@ data class Prefs(
     /** 远程桌面播放被控端声音（默认开，记住用户的选择） */
     val remoteAudio: Boolean = true,
     val terminalInputBox: Boolean = false,
+    /** 文件浏览器的排序（name / size / modified）、倒序与显示隐藏文件，记住上次的选择 */
+    val fileSort: String = "name",
+    val fileSortDescending: Boolean = false,
+    val showHiddenFiles: Boolean = false,
     val lastServer: String = "",
     val lastUsername: String = "",
     /** 申请过相机权限（之后仍没授权、系统也不再给理由，就只能引导去系统设置开） */
     val cameraAsked: Boolean = false,
+    /** 打开设备终端时，那台设备上有保留的终端会话就先问要不要接续（与 iOS 端同名设置） */
+    val askResumeTerminal: Boolean = true,
 )
 
 /**
@@ -101,9 +107,13 @@ class AppSettings(private val sp: SharedPreferences?) {
             mouseKeysY = p.getFloat("mouse_keys_y", d.mouseKeysY),
             remoteAudio = p.getBoolean("remote_audio", d.remoteAudio),
             terminalInputBox = p.getBoolean("terminal_input_box", d.terminalInputBox),
+            fileSort = p.getString("file_sort", null) ?: d.fileSort,
+            fileSortDescending = p.getBoolean("file_sort_desc", d.fileSortDescending),
+            showHiddenFiles = p.getBoolean("show_hidden_files", d.showHiddenFiles),
             lastServer = p.getString("last_server", null) ?: "",
             lastUsername = p.getString("last_username", null) ?: "",
             cameraAsked = p.getBoolean("camera_asked", d.cameraAsked),
+            askResumeTerminal = p.getBoolean("ask_resume_terminal", d.askResumeTerminal),
         )
     }
 
@@ -130,9 +140,13 @@ class AppSettings(private val sp: SharedPreferences?) {
             putFloat("mouse_keys_y", n.mouseKeysY)
             putBoolean("remote_audio", n.remoteAudio)
             putBoolean("terminal_input_box", n.terminalInputBox)
+            putString("file_sort", n.fileSort)
+            putBoolean("file_sort_desc", n.fileSortDescending)
+            putBoolean("show_hidden_files", n.showHiddenFiles)
             putString("last_server", n.lastServer)
             putString("last_username", n.lastUsername)
             putBoolean("camera_asked", n.cameraAsked)
+            putBoolean("ask_resume_terminal", n.askResumeTerminal)
             apply()
         }
     }

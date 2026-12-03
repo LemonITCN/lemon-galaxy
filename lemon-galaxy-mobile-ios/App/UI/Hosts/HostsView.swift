@@ -41,8 +41,13 @@ struct HostsView: View {
     @State private var favoritesOnly = false
     @State private var tag: String?
     @State private var editor: EditorTarget?
-    @State private var chooser: HostItem?
+    @State private var detail: DetailTarget?
     @State private var confirm: ConfirmAction?
+
+    struct DetailTarget: Identifiable {
+        let item: HostItem
+        var id: String { item.key }
+    }
 
     struct ConfirmAction: Identifiable {
         let id = UUID()
@@ -79,7 +84,6 @@ struct HostsView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { app.startQrScan() } label: { Image(systemName: "qrcode.viewfinder") }
                     .accessibilityLabel(loc("qr.scan"))
-                if page == .hosts { filterMenu }
                 addMenu
             }
         }
@@ -90,10 +94,18 @@ struct HostsView: View {
                 .environmentObject(app)
                 .environmentObject(account)
         }
-        .confirmationDialog(chooser?.title ?? "", isPresented: Binding(get: { chooser != nil }, set: { if !$0 { chooser = nil } }), titleVisibility: .visible, presenting: chooser) { item in
-            ConnectButtons(item: item)
-        } message: { item in
-            if Self.isOffline(item) { Text(loc("device.offline")) }
+        .sheet(item: $detail) { t in
+            // 点设备：安卓式详情面板（信息、动作、远程开机、升级、编辑 / 收藏 / 移动 / 移除）
+            if case .device(let d, _) = t.item {
+                DeviceDetailSheet(
+                    deviceId: d.id,
+                    onEdit: { later { editor = .device(d.id) } },
+                    onMove: { later { editor = .moveItem(t.item) } },
+                    onRemove: { later { confirmRemove(t.item) } }
+                )
+                .environmentObject(app)
+                .environmentObject(account)
+            }
         }
         .alert(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { c in
             Button(c.button, role: .destructive) { c.action() }
@@ -124,27 +136,6 @@ struct HostsView: View {
         }
     }
 
-    private var filterMenu: some View {
-        Menu {
-            Picker(loc("hosts.filter"), selection: $favoritesOnly) {
-                Text(loc("hosts.filter.all")).tag(false)
-                Label(loc("hosts.filter.favorites"), systemImage: "star").tag(true)
-            }
-            let tags = HostTree.allTags(account.hosts)
-            if !tags.isEmpty {
-                Section(loc("hosts.tags")) {
-                    Button { tag = nil } label: { Label(loc("hosts.filter.allTags"), systemImage: tag == nil ? "checkmark" : "tag") }
-                    ForEach(tags, id: \.self) { t in
-                        Button { tag = t } label: { Label(t, systemImage: tag == t ? "checkmark" : "tag") }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: favoritesOnly || tag != nil ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-        }
-        .accessibilityLabel(loc("hosts.filter"))
-    }
-
     private var addMenu: some View {
         Menu {
             Button { editor = .ssh(nil, folder: nil) } label: { Label(loc("add.ssh"), systemImage: "terminal") }
@@ -169,20 +160,33 @@ struct HostsView: View {
                     RdpForwardRow(forward: f).galaxyRow()
                 }
             } header: {
-                Text(loc("rdp.forwards"))
+                HStack {
+                    Text(loc("rdp.forwards"))
+                    Spacer()
+                    if account.rdpForwards.count > 1 {
+                        Button(loc("rdp.stopAll")) { account.closeAllRdp() }
+                            .font(.footnote.weight(.semibold)).foregroundStyle(p.danger).textCase(nil)
+                    }
+                }
             } footer: {
                 HStack { Spacer(); InfoButton(text: loc("rdp.suspendInfo"), size: 13) }
             }
         }
-        if let tag {
-            Section {
-                HStack {
-                    TagChip(text: tag, selected: true)
-                    Spacer()
-                    Button(loc("common.clear")) { self.tag = nil }.font(.caption)
+        // 筛选芯片（与安卓一致）：全部、收藏、#标签
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Button { favoritesOnly = false; tag = nil } label: { TagChip(text: loc("hosts.filter.all"), selected: !favoritesOnly && tag == nil) }
+                    Button { favoritesOnly.toggle() } label: { TagChip(text: loc("hosts.filter.favorites"), selected: favoritesOnly, icon: "star.fill") }
+                    ForEach(HostTree.allTags(account.hosts), id: \.self) { t in
+                        Button { tag = tag == t ? nil : t } label: { TagChip(text: "#" + t, selected: tag == t) }
+                    }
                 }
-                .listRowBackground(Color.clear)
+                .buttonStyle(.plain)
+                .padding(.horizontal, 2)
             }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
         }
         if rows.isEmpty {
             EmptyState(icon: query.isEmpty ? "server.rack" : "magnifyingglass",
@@ -225,17 +229,25 @@ struct HostsView: View {
 
     private func activate(_ item: HostItem) {
         switch item {
-        case .device(let d, _):
-            // 离线设备：能远程开机时弹出「远程开机」，否则只提示离线
-            guard d.online || d.lanSeen || account.canWake(d.id) else {
-                app.showToast(loc("device.offline"), error: true)
-                return
-            }
-            chooser = item
+        case .device:
+            // 设备：详情面板（离线时面板里有远程开机）
+            detail = DetailTarget(item: item)
         case .ssh(let e):
             app.openTerminal(.ssh(e.id))
         case .rdp(let e):
             app.openRdp(e.id)
+        }
+    }
+
+    /// 面板收起后再弹下一个
+    private func later(_ action: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: action)
+    }
+
+    private func confirmRemove(_ item: HostItem) {
+        guard case .device(let d, _) = item else { return }
+        confirm = ConfirmAction(title: loc("action.removeDevice"), message: loc("device.removeMessage", item.title), button: loc("common.remove")) {
+            Task { do { try await account.removeDevice(d.id) } catch { app.showError(error) } }
         }
     }
 
@@ -364,6 +376,9 @@ struct HostRow: View {
                 HStack(spacing: 6) {
                     if case .device = item { StatusDot(color: statusColor, size: 6) }
                     Text(subtitle).font(.caption).foregroundStyle(p.secondaryText).lineLimit(1)
+                }
+                if case .ssh(let e) = item, let via = SshVia.text(e.data, hosts: account.hosts, loc: loc) {
+                    Label(via, systemImage: "point.topleft.down.to.point.bottomright.curvepath").font(.caption2).foregroundStyle(p.tertiaryText).lineLimit(1)
                 }
                 if let path {
                     Label(path, systemImage: "folder").font(.caption2).foregroundStyle(p.tertiaryText).lineLimit(1)

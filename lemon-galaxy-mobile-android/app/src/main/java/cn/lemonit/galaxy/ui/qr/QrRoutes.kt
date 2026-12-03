@@ -170,3 +170,62 @@ fun QrConfirmRoute(container: AppContainer, nav: Navigator) {
         },
     )
 }
+
+/**
+ * 登录页扫服务器地址码（管理后台显示的二维码）：应用内全屏扫码，与扫一扫同一个界面（与 iOS 端一致）。
+ * 扫到合法地址回调 [onScanned]，扫到别的码在取景框下提示、接着扫。
+ */
+@Composable
+fun ServerScanDialog(onScanned: (String) -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var access by remember { mutableStateOf(if (AppPermissions.cameraGranted(context)) CameraAccess.GRANTED else CameraAccess.PENDING) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        access = if (ok) CameraAccess.GRANTED else CameraAccess.DENIED
+    }
+    LaunchedEffect(Unit) {
+        if (access != CameraAccess.GRANTED) launcher.launch(Manifest.permission.CAMERA)
+    }
+    LifecycleResumeEffect(Unit) {
+        val granted = AppPermissions.cameraGranted(context)
+        if (granted) access = CameraAccess.GRANTED else if (access == CameraAccess.GRANTED) access = CameraAccess.DENIED
+        onPauseOrDispose { }
+    }
+    val invalid = stringResource(R.string.login_scan_invalid)
+    val cameraFailed = stringResource(R.string.qr_camera_failed)
+    var message by remember { mutableStateOf<String?>(null) }
+    var done by remember { mutableStateOf(false) }
+    LaunchedEffect(message) {
+        if (message != null) {
+            delay(2500)
+            message = null
+        }
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        QrScanScreen(
+            access = access,
+            message = message,
+            onBack = onDismiss,
+            onOpenSettings = { AppPermissions.openAppSettings(context) },
+            title = stringResource(R.string.login_scan),
+            hint = stringResource(R.string.login_scan_prompt),
+            preview = {
+                CameraPreview(
+                    onDecoded = { text ->
+                        if (done) return@CameraPreview
+                        val server = cn.lemonit.galaxy.app.AccountController.parseScanned(text)
+                        if (server != null) {
+                            done = true
+                            onScanned(server)
+                        } else if (message == null) {
+                            message = invalid
+                        }
+                    },
+                    onError = { message = cameraFailed },
+                )
+            },
+        )
+    }
+}

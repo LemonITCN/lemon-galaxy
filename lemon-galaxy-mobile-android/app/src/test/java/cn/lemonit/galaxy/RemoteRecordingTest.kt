@@ -114,12 +114,12 @@ class RemoteRecordingTest {
         assertEquals(dir, f.parentFile)
         assertTrue(f.length() > 0)
 
-        // 切后台：自动停
+        // 切后台：自动停，界面还在，回到前台时能看到保存提示（与 iOS 一致，不算「离开时自动停」）
         record(c)
         onMain { c.setForeground(false) }
         assertFalse(c.ui.value.recording)
         assertEquals(2, saved.size)
-        assertTrue(saved[1].second)
+        assertFalse(saved[1].second)
         onMain { c.setForeground(true) }
 
         // 换屏幕：先停录像再重开画面（弹保存提示）

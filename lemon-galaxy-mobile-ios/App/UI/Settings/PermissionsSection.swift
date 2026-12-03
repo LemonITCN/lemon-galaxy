@@ -11,12 +11,8 @@ struct PermissionsSection: View {
     @State private var statuses: [SystemPermission: SystemPermission.Status] = [:]
 
     var body: some View {
-        Section {
+        Section(loc("perm.title")) {
             ForEach(listed) { perm in row(perm) }
-        } header: {
-            Text(loc("perm.title"))
-        } footer: {
-            HStack { Spacer(); InfoButton(text: infoText, size: 13) }
         }
         .galaxyRow()
         .onAppear(perform: refresh)
@@ -30,25 +26,27 @@ struct PermissionsSection: View {
         statuses = s
     }
 
-    private var infoText: String {
-        (listed.map { loc("perm.useLine", loc($0.titleKey), loc($0.useKey)) } + [loc("perm.info")]).joined(separator: "\n")
+    private func tileColor(_ perm: SystemPermission) -> Color {
+        switch perm {
+        case .camera: return Color(uiColor: .systemGray)
+        case .photosAdd: return Color(uiColor: .systemOrange)
+        case .faceID: return Color(uiColor: .systemGreen)
+        case .localNetwork: return Color(uiColor: .systemBlue)
+        }
     }
 
+    /// 一行：图标块、名称、i（用途），右侧是状态或按钮（与安卓 PermissionRow 一致）
     private func row(_ perm: SystemPermission) -> some View {
         let status = statuses[perm] ?? perm.status
-        return HStack(spacing: 10) {
-            Label {
+        let action = perm.action(for: status)
+        return HStack(spacing: 8) {
+            HStack(spacing: 14) {
+                IconTile(symbol: perm.icon + (perm == .camera ? ".fill" : ""), color: tileColor(perm))
                 Text(loc(perm.titleKey)).foregroundStyle(p.text).lineLimit(1)
-            } icon: {
-                Image(systemName: perm.icon).foregroundStyle(p.accent)
             }
+            InfoButton(text: loc(perm.useKey) + (perm == .localNetwork ? "\n" + loc("perm.info") : ""), size: 15)
             Spacer(minLength: 8)
-            Text(loc("perm.status." + statusKey(status)))
-                .font(.subheadline)
-                .foregroundStyle(statusColor(status))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            if let action = perm.action(for: status) {
+            if let action {
                 Button(loc(action == .request ? "perm.allow" : "perm.openSettings")) {
                     switch action {
                     case .request:
@@ -60,8 +58,17 @@ struct PermissionsSection: View {
                         SystemPermission.openSettings()
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(action == .request ? AnyButtonStyle(CompactProminentButtonStyle()) : AnyButtonStyle(SecondaryButtonStyle(compact: true)))
+            } else if status == .authorized || status == .available || status == .limited {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(p.success)
+                    Text(loc("perm.status." + statusKey(status))).foregroundStyle(p.secondaryText).lineLimit(1)
+                }
+            } else {
+                Text(loc("perm.status." + statusKey(status)))
+                    .foregroundStyle(statusColor(status))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
         }
     }
@@ -88,4 +95,11 @@ struct PermissionsSection: View {
         case .restricted, .notEnrolled, .unavailable: return p.tertiaryText
         }
     }
+}
+
+/// 按条件换按钮样式用的类型擦除
+struct AnyButtonStyle: ButtonStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: ButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }

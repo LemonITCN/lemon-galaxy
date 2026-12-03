@@ -72,10 +72,17 @@ struct RemoteScreen: View {
             RemoteDock(session: session, actions: dockActions, expanded: $expanded, panel: $panel)
         }
         .background(Color.black.ignoresSafeArea())
-        .environment(\.palette, Palettes.make("galaxy", dark: true))
+        .environment(\.palette, Palettes.make(app.settings.palette, dark: true))
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
-        .onAppear { session.canvas.onHideKeyboard = { setKeyboard(false) } }
+        .onAppear {
+            session.canvas.onHideKeyboard = { setKeyboard(false) }
+            OrientationLock.enterRemote()
+            // 浮层的选中色跟用户配色走（取深色值）
+            let a = Palettes.accentOnDark(app.settings.palette)
+            DockColors.accent = a.accent
+            DockColors.onAccent = a.text
+        }
         .onDisappear {
             // 离开画面（收起、切到别的会话）就停止录像，并解除方向锁定
             session.stopRecording(.left)

@@ -118,6 +118,10 @@ data class RemoteUi(
     val virtualAdded: DisplayInfo? = null,
     /** 每删掉一块加一：界面提示已删掉 */
     val virtualRemovedSeq: Int = 0,
+    /** 最近一秒显示出的帧数（显示器面板的路径行里显示） */
+    val fps: Int = 0,
+    /** 没有控制权限：只看不控（画面照常，输入一律不发） */
+    val viewOnly: Boolean = false,
 ) {
     val recording: Boolean get() = recordingSince != null
 
@@ -266,6 +270,7 @@ class RemoteDesktopController(
                 path = peer.path.value,
                 privacySupported = "privacy" in peer.info.capabilities,
                 privacyAllowed = peer.info.permissions.control,
+                viewOnly = !peer.info.permissions.control,
                 audioSupported = "audio" in peer.info.capabilities,
                 clientCursor = "client_cursor" in peer.info.capabilities,
                 cursorShapes = "client_cursor" in peer.info.capabilities && "cursor_shape" in peer.info.capabilities,
@@ -483,7 +488,19 @@ class RemoteDesktopController(
         }
     }
 
+    /** 每秒统计一次显示出的帧数 */
+    private var statsJob: Job? = null
+
     fun start() {
+        if (statsJob == null) {
+            statsJob = scope.launch {
+                while (true) {
+                    delay(1000)
+                    val n = decoder.takeShownFrames()
+                    if (_ui.value.fps != n) _ui.update { it.copy(fps = n) }
+                }
+            }
+        }
         scope.launch {
             try {
                 val peer = peer()
@@ -522,7 +539,7 @@ class RemoteDesktopController(
         val sink = StreamSink()
         activeSink = sink
         val ch = peer.session.openDisplay(
-            DisplayOptions(displayId, q.maxFps, q.bitrateKbps, VideoDecoder.supportedCodecs(), viewOnly = false),
+            DisplayOptions(displayId, q.maxFps, q.bitrateKbps, VideoDecoder.supportedCodecs(), viewOnly = _ui.value.viewOnly),
             sink,
         )
         if (activeSink !== sink) {
@@ -635,9 +652,37 @@ class RemoteDesktopController(
         }
     }
 
+    /**
+     * 改画质：自动档进出、帧率变了要重开画面（帧率在打开画面时定）；只改码率的直接调（与 iOS 一致）。
+     */
     fun setQuality(q: VideoQuality) {
+        val old = _ui.value.quality
+        if (q == old) return
         _ui.update { it.copy(quality = q) }
-        channel?.setBitrate(q.bitrateKbps)
+        val id = _ui.value.displayId
+        if ((q == VideoQuality.AUTO || old == VideoQuality.AUTO || q.maxFps != old.maxFps) && id != null &&
+            _ui.value.status == RemoteStatus.STREAMING && channel != null
+        ) {
+            scope.launch { switchToCurrent(id) }
+        } else {
+            channel?.setBitrate(q.bitrateKbps)
+        }
+    }
+
+    /** 按新画质重开当前这块屏（失败时与换屏一样处理）。 */
+    private suspend fun switchToCurrent(id: UInt) {
+        if (_ui.value.status == RemoteStatus.RECONNECTING) return
+        try {
+            open(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            when {
+                _ui.value.status == RemoteStatus.RECONNECTING -> Unit
+                !peerAlive(boundPeer) && reconnectable() -> connectionLost(e.userMessage(), sessionDead = true)
+                else -> _ui.update { it.copy(status = RemoteStatus.FAILED, error = e.userMessage()) }
+            }
+        }
     }
 
     fun setMouseKeys(on: Boolean) = _ui.update { it.copy(mouseKeys = on) }
@@ -695,7 +740,8 @@ class RemoteDesktopController(
         foreground = fg
         if (!fg) {
             stopAudio()
-            stopRecording(auto = true)
+            // 切后台停的录像：界面还在，回到前台时能看到保存提示（与 iOS 一致）
+            stopRecording(auto = false)
             if (reconnectJob?.isActive == true) {
                 reconnectJob?.cancel()
                 reconnectJob = null
@@ -806,6 +852,7 @@ class RemoteDesktopController(
 
     /** 光标位置由界面本机记（[LocalPointer]），这里只管发出去。 */
     fun send(e: InputEvent) {
+        if (_ui.value.viewOnly) return
         channel?.sendInput(e)
     }
 
@@ -815,11 +862,38 @@ class RemoteDesktopController(
         conn.peer(deviceId).session.clipboardSet(ClipboardData.Text(text))
     }
 
-    suspend fun clipboardGet(): String? = withContext(Dispatchers.Default) {
-        (conn.peer(deviceId).session.clipboardGet() as? ClipboardData.Text)?.text
+    /** 取被控端剪贴板：文字或图片（其他类型返回 null）。 */
+    suspend fun clipboardGet(): ClipboardData? = withContext(Dispatchers.Default) {
+        when (val d = conn.peer(deviceId).session.clipboardGet()) {
+            is ClipboardData.Text -> d.takeIf { it.text.isNotEmpty() }
+            is ClipboardData.Image -> d.takeIf { it.image.data.isNotEmpty() }
+            else -> null
+        }
+    }
+
+    /**
+     * 真正结束这个远程桌面（点「断开」、关掉会话）：除了 [stop]，还删掉本界面加的虚拟屏
+     * （同一会话可能还被终端、文件用着，被控端不会自动删；与 iOS 关闭会话时一致）。
+     * 只是暂时离开（去文件管理再回来）用 [stop]，自己加的屏留着，回来还能看、能删。
+     */
+    fun close() {
+        val mine = _ui.value.myVirtualIds
+        val peer = boundPeer
+        if (!stopped && mine.isNotEmpty() && peer != null && peerAlive(peer)) {
+            scope.launch {
+                mine.forEach { id ->
+                    runCatching {
+                        peer.session.removeVirtualDisplay(id)
+                        peer.virtualDisplayRemoved(id)
+                    }
+                }
+            }
+        }
+        stop()
     }
 
     fun stop() {
+        if (stopped) return
         // 离开远程桌面：先停录像拿到结果
         stopRecording(auto = true)
         stopped = true
@@ -832,6 +906,8 @@ class RemoteDesktopController(
         reconnectJob?.cancel()
         reconnectJob = null
         reconnectPending = false
+        statsJob?.cancel()
+        statsJob = null
         dropChannel()
         decoder.release()
         peerJob?.cancel()

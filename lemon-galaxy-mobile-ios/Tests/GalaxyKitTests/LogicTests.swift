@@ -108,6 +108,7 @@ final class KeysTests: XCTestCase {
         let mac = RemoteShortcuts.list(for: .macos)
         XCTAssertEqual(mac.first { $0.id == "copy" }?.events, Hid.combo(Hid.gui, Hid.letter("c")))
         XCTAssertNil(mac.first { $0.id == "ctrlAltDel" })
+        XCTAssertEqual(mac.first { $0.id == "cmd" }?.events, Hid.tap(Hid.gui))
         let win = RemoteShortcuts.list(for: .windows)
         XCTAssertEqual(win.first { $0.id == "copy" }?.events, Hid.combo(Hid.ctrl, Hid.letter("c")))
         XCTAssertEqual(win.first { $0.id == "ctrlAltDel" }?.events, [.specialCombo(combo: .ctrlAltDel)])

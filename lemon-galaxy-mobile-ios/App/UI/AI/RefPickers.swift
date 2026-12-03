@@ -3,6 +3,8 @@ import GalaxyKit
 
 /// 「+」→ 设备或主机：同 @ 候选，可多选
 struct DeviceRefPicker: View {
+    /// 输入框里已有的引用：打开时预先勾上（与安卓一致）
+    var existing: [ContextRef] = []
     let add: ([ContextRef]) -> Void
     @EnvironmentObject var account: GalaxyAccount
     @Environment(\.dismiss) private var dismiss
@@ -43,6 +45,11 @@ struct DeviceRefPicker: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .onAppear {
+            guard selected.isEmpty else { return }
+            let keys = Set(existing.map(\.refKey))
+            for c in TargetCandidate.all(account: account, query: "") where keys.contains(c.ref.refKey) { selected[c.id] = c.ref }
+        }
     }
 }
 

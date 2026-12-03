@@ -36,6 +36,8 @@ final class AppModel: ObservableObject {
     @Published var newChatRefs: [ContextRef]?
     /// AI 页要打开的对话
     @Published var openConversationId: String?
+    /// iPad 三栏：右侧显示的对话（nil 时是新对话）
+    @Published var aiSelection: AIRoute?
     /// 文件页要打开的目标
     @Published var filesTarget: RemoteTarget?
     @Published var locked = false {
@@ -125,13 +127,28 @@ final class AppModel: ObservableObject {
 
     // MARK: 提示
 
+    /// 排队等着显示的提示（一条显示完再显示下一条，不互相顶掉；与安卓一致）
+    private var toastQueue: [Toast] = []
+
     func showToast(_ text: String, error: Bool = false) {
         let t = Toast(text: text, isError: error)
+        if toast == nil { presentToast(t) } else { toastQueue.append(t) }
+    }
+
+    private func presentToast(_ t: Toast) {
         withAnimation(.spring(response: 0.3)) { toast = t }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (error ? 4.5 : 2.5)) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (t.isError ? 4.5 : 2.6)) { [weak self] in
             guard let self, self.toast == t else { return }
-            withAnimation(.easeOut(duration: 0.2)) { self.toast = nil }
+            self.dismissToast()
         }
+    }
+
+    /// 收起当前提示（到时或点一下），有排队的接着显示
+    func dismissToast() {
+        withAnimation(.easeOut(duration: 0.2)) { toast = nil }
+        guard !toastQueue.isEmpty else { return }
+        let next = toastQueue.removeFirst()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.presentToast(next) }
     }
 
     func showError(_ error: Error) {
@@ -229,6 +246,10 @@ final class AppModel: ObservableObject {
     }
 
     func openRemoteDesktop(_ deviceId: String) {
+        // 远程浮层的选中色跟用户配色走（深色值）；在画面出来之前设好
+        let a = Palettes.accentOnDark(settings.palette)
+        DockColors.accent = a.accent
+        DockColors.onAccent = a.text
         if let existing = sessions.remote(for: deviceId) {
             sessions.activeId = existing.id
             sessionsShown = true

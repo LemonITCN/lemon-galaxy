@@ -1,5 +1,7 @@
 package cn.lemonit.galaxy.app
 
+import cn.lemonit.galaxy.core.bridge.DeviceInfo
+import cn.lemonit.galaxy.core.bridge.DeviceKind
 import cn.lemonit.galaxy.core.bridge.FileClientInterface
 import cn.lemonit.galaxy.core.bridge.GalaxyClientInterface
 import cn.lemonit.galaxy.core.bridge.PathInfo
@@ -94,6 +96,26 @@ class ConnectionManager(
 
     fun existingPeer(deviceId: String): PeerHandle? = peers[deviceId]?.takeIf { !it.closed }
 
+    /**
+     * 临时协助连上的设备不在本账号设备列表里：用合成 id（assist:<设备 id>）放进连接池，
+     * 远程桌面、终端、文件照常按 id 取会话（与 iOS 端同一做法）。返回合成 id。
+     */
+    suspend fun registerAssist(session: PeerSessionInterface): String = mutex.withLock {
+        val info = session.info()
+        val id = AssistPeers.ID_PREFIX + info.deviceId
+        val h = PeerHandle(id, session, ::updatePath)
+        peers[id] = h
+        AssistPeers.put(
+            DeviceInfo(
+                id = id, kind = DeviceKind.WORKER, platform = info.platform, hostname = info.hostname,
+                osVersion = info.osVersion, arch = info.arch, appVersion = "", online = true, lanSeen = false,
+                lastSeenAt = System.currentTimeMillis(), isSelf = false,
+            ),
+        )
+        updatePath(id, h.path.value)
+        id
+    }
+
     private val _sshVia = MutableStateFlow<Map<String, String>>(emptyMap())
     /** 已连上的 SSH 主机 → 内核报告的路径（direct / device:<名> / ssh:<名>），主机详情显示用。 */
     val sshVia: StateFlow<Map<String, String>> = _sshVia.asStateFlow()
@@ -122,6 +144,7 @@ class ConnectionManager(
     }
 
     fun disconnectAll() {
+        AssistPeers.clear()
         peers.values.forEach { runCatching { it.session.disconnect() } }
         peers.clear()
         _paths.value = emptyMap()

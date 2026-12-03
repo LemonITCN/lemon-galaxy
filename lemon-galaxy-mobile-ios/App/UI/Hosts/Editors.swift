@@ -27,18 +27,40 @@ struct EditorForm<Content: View>: View {
     let title: String
     let canSave: Bool
     let save: () async throws -> Void
+    /// 已有条目的 ID：表单最下面显示「删除」（与安卓一致，删除入口在编辑页里）
+    var deleteId: String? = nil
     @ViewBuilder let content: () -> Content
     @EnvironmentObject var app: AppModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.loc) private var loc
     @State private var saving = false
     @State private var error: String?
+    @State private var confirmDelete = false
 
     var body: some View {
         Form {
             content()
             if let error {
                 Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.callout) }
+            }
+            if deleteId != nil {
+                Section {
+                    Button(role: .destructive) { confirmDelete = true } label: {
+                        Text(loc("common.delete")).frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .alert(loc("common.delete"), isPresented: $confirmDelete) {
+            Button(loc("common.cancel"), role: .cancel) {}
+            Button(loc("common.delete"), role: .destructive) {
+                guard let id = deleteId else { return }
+                Task {
+                    do {
+                        try await app.account.delete(id)
+                        dismiss()
+                    } catch { self.error = describeError(error) }
+                }
             }
         }
         .galaxyList()
@@ -146,7 +168,7 @@ struct SshEditor: View {
     @State private var favorite = false
 
     var body: some View {
-        EditorForm(title: loc(entry == nil ? "editor.newSsh" : "editor.editSsh"), canSave: valid, save: save) {
+        EditorForm(title: loc(entry == nil ? "editor.newSsh" : "editor.editSsh"), canSave: valid, save: save, deleteId: entry?.id) {
             Section {
                 TextField(loc("field.label"), text: $label)
                 TextField(loc("field.host"), text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -257,7 +279,7 @@ struct RdpEditor: View {
     @State private var favorite = false
 
     var body: some View {
-        EditorForm(title: loc(entry == nil ? "editor.newRdp" : "editor.editRdp"), canSave: !host.isEmpty && (UInt16(port) ?? 0) > 0, save: save) {
+        EditorForm(title: loc(entry == nil ? "editor.newRdp" : "editor.editRdp"), canSave: !host.isEmpty && (UInt16(port) ?? 0) > 0, save: save, deleteId: entry?.id) {
             Section {
                 TextField(loc("field.label"), text: $label)
                 TextField(loc("field.host"), text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -311,7 +333,7 @@ struct CredentialEditor: View {
     @State private var importing = false
 
     var body: some View {
-        EditorForm(title: loc(entry == nil ? "editor.newCredential" : "editor.editCredential"), canSave: !label.trimmingCharacters(in: .whitespaces).isEmpty, save: save) {
+        EditorForm(title: loc(entry == nil ? "editor.newCredential" : "editor.editCredential"), canSave: !label.trimmingCharacters(in: .whitespaces).isEmpty, save: save, deleteId: entry?.id) {
             Section {
                 TextField(loc("field.label"), text: $label)
                 TextField(loc("field.username"), text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -361,7 +383,7 @@ struct SnippetEditor: View {
 
     var body: some View {
         EditorForm(title: loc(entry == nil ? "editor.newSnippet" : "editor.editSnippet"),
-                   canSave: !label.trimmingCharacters(in: .whitespaces).isEmpty && !command.isEmpty, save: save) {
+                   canSave: !label.trimmingCharacters(in: .whitespaces).isEmpty && !command.isEmpty, save: save, deleteId: entry?.id) {
             Section {
                 TextField(loc("field.label"), text: $label)
                 TextField(loc("field.tags"), text: $tags).textInputAutocapitalization(.never)

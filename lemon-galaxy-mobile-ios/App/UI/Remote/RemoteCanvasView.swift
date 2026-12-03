@@ -623,6 +623,9 @@ final class RemoteCanvasView: UIView, UIKeyInput {
             .key(id: "down", title: nil, symbol: "arrow.down"),
             .key(id: "right", title: nil, symbol: "arrow.right"),
             .key(id: "delete", title: "del", symbol: nil),
+            // 退格、回车（与安卓键盘条一致：配合修饰键时也能发）
+            .key(id: "backspace", title: nil, symbol: "delete.left"),
+            .key(id: "enter", title: nil, symbol: "return"),
             .separator,
             .key(id: "home", title: "home", symbol: nil), .key(id: "end", title: "end", symbol: nil),
             .key(id: "pageUp", title: "pgup", symbol: nil), .key(id: "pageDown", title: "pgdn", symbol: nil),
@@ -647,6 +650,8 @@ final class RemoteCanvasView: UIView, UIKeyInput {
         case "up": usage = Hid.up
         case "down": usage = Hid.down
         case "delete": usage = Hid.delete
+        case "backspace": usage = Hid.backspace
+        case "enter": usage = Hid.enter
         case "home": usage = Hid.home
         case "end": usage = Hid.end
         case "pageUp": usage = Hid.pageUp

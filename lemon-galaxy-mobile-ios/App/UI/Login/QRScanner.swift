@@ -28,7 +28,7 @@ struct QRScannerSheet: View {
                         Spacer()
                         Text(loc("login.scanPrompt")).font(.callout).foregroundStyle(.white)
                             .padding(.horizontal, 16).padding(.vertical, 10)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .galaxyGlass(in: Capsule(), dark: true)
                             .padding(.bottom, 40)
                     }
                 }

@@ -3,11 +3,13 @@ package cn.lemonit.galaxy.ui.ai
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -21,22 +23,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -47,10 +36,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,8 +59,15 @@ import cn.lemonit.galaxy.core.bridge.AiMode
 import cn.lemonit.galaxy.core.bridge.AiModel
 import cn.lemonit.galaxy.core.bridge.ContextRef
 import cn.lemonit.galaxy.core.bridge.ContextRefKind
+import cn.lemonit.galaxy.ui.components.ActivityIndicator
+import cn.lemonit.galaxy.ui.components.GlassWeight
+import cn.lemonit.galaxy.ui.components.IosSheet
+import cn.lemonit.galaxy.ui.components.IosTextField
 import cn.lemonit.galaxy.ui.components.StatusDot
+import cn.lemonit.galaxy.ui.components.glass
 import cn.lemonit.galaxy.ui.files.FileBrowserController
+import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
 
 /** 输入框的内容：文字（含光标）、引用、错误。由页面持有，发送成功后清空。 */
@@ -142,10 +140,14 @@ class RefSources(
     }
 }
 
+/** 输入框的面板；TRUST 是档位面板里展开了「完全信任时限」。 */
 enum class ComposerSheet { NONE, PLUS, MODEL, MODE, TRUST, TARGETS, FILES, SNIPPETS, FORWARDS }
 
-/** 输入框（docs/ai-chat-ui.md 第 2 节）。[enabled] 为假时（模型不可用）整体置灰。 */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+/**
+ * 输入框（docs/ai-chat-ui.md 第 2 节）：浮在消息流上方的玻璃输入条。
+ * 引用标签一行、多行文本框，底栏「+」、模型、档位与发送 / 停止。[enabled] 为假时（模型不可用）整体置灰。
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Composer(
     state: ComposerState,
@@ -167,34 +169,34 @@ fun Composer(
     modifier: Modifier = Modifier,
     initialSheet: ComposerSheet = ComposerSheet.NONE,
 ) {
+    val c = Galaxy.colors
     var sheet by remember { mutableStateOf(initialSheet) }
     val activityLabel = stringResource(R.string.ai_ref_activity)
     val mention = if (enabled) state.mention else null
     val candidates = mention?.let { filterCandidates(sources.targets, it.query) }.orEmpty()
+    val shape = RoundedCornerShape(26.dp)
     Column(modifier.fillMaxWidth()) {
         state.error?.let { err ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.Top) {
-                Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 1.dp).size(16.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.Top) {
+                Icon(Lucide.CircleAlert, null, tint = c.red, modifier = Modifier.padding(top = 1.dp).size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Text(err, color = c.red, style = Galaxy.type.footnote)
             }
         }
         if (mention != null && candidates.isNotEmpty()) {
             MentionList(candidates) { state.pickMention(mention, it.ref) }
-            Spacer(Modifier.size(6.dp))
+            Spacer(Modifier.size(8.dp))
         }
         Column(
             Modifier
                 .fillMaxWidth()
+                .glass(shape, GlassWeight.Regular, elevation = 12.dp)
                 .alpha(if (enabled) 1f else 0.5f)
-                .clip(RoundedCornerShape(24.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         ) {
             if (state.refs.isNotEmpty()) {
                 FlowRow(
-                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -202,54 +204,59 @@ fun Composer(
                 }
                 Spacer(Modifier.size(4.dp))
             }
-            val textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
-            BasicTextField(
+            IosTextField(
                 value = state.value,
                 onValueChange = { state.value = it },
                 enabled = enabled,
-                textStyle = textStyle,
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                placeholder = stringResource(R.string.ai_input_hint),
+                filled = false,
                 // 手机端回车换行、点发送按钮发送；最多长到约 8 行后内部滚动
                 maxLines = 8,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                decorationBox = { inner ->
-                    Box {
-                        if (state.value.text.isEmpty()) {
-                            Text(stringResource(R.string.ai_input_hint), style = textStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        inner()
-                    }
-                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
             )
+            Spacer(Modifier.size(4.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-              Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                ToolbarButton(enabled, onClick = { sheet = ComposerSheet.PLUS }) {
-                    Icon(Icons.Rounded.Add, stringResource(R.string.ai_add_context), modifier = Modifier.size(22.dp))
-                }
-                ToolbarButton(enabled, onClick = { sheet = ComposerSheet.MODEL }, modifier = Modifier.weight(1f, fill = false)) {
-                    Text(
-                        model?.name ?: stringResource(R.string.ai_model),
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Icon(Icons.Rounded.ExpandMore, null, modifier = Modifier.size(18.dp))
-                }
-                ToolbarButton(enabled, onClick = { sheet = ComposerSheet.MODE }, modifier = Modifier.weight(1f, fill = false)) {
-                    Icon(modeIcon(mode), null, modifier = Modifier.size(16.dp))
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, c.separator, CircleShape)
+                            .clickable(enabled = enabled, role = Role.Button) { sheet = ComposerSheet.PLUS },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Glyphs.Plus, stringResource(R.string.ai_add_context), tint = c.secondaryLabel, modifier = Modifier.size(15.dp))
+                    }
                     Spacer(Modifier.width(4.dp))
-                    Text(
-                        stringResource(modeLabel(mode)),
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Icon(Icons.Rounded.ExpandMore, null, modifier = Modifier.size(18.dp))
+                    ToolbarButton(enabled, onClick = { sheet = ComposerSheet.MODEL }, modifier = Modifier.weight(1f, fill = false)) {
+                        Text(
+                            model?.name ?: stringResource(R.string.ai_model),
+                            style = Galaxy.type.footnote.copy(fontWeight = FontWeight.Medium),
+                            color = c.secondaryLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Icon(Glyphs.ChevronDown, null, tint = c.secondaryLabel, modifier = Modifier.size(10.dp))
+                    }
+                    // 完全信任用警示色，提醒当前操作不再逐个确认
+                    val modeColor = if (mode == AiMode.FULL_TRUST) c.orange else c.secondaryLabel
+                    ToolbarButton(enabled, onClick = { sheet = ComposerSheet.MODE }, modifier = Modifier.weight(1f, fill = false)) {
+                        Icon(modeIcon(mode), null, tint = modeColor, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            stringResource(modeLabel(mode)),
+                            style = Galaxy.type.footnote.copy(fontWeight = FontWeight.Medium),
+                            color = modeColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
                 }
-              }
                 Spacer(Modifier.width(4.dp))
                 SendButton(
                     running = running,
@@ -262,9 +269,18 @@ fun Composer(
         }
     }
     if (sheet != ComposerSheet.NONE) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = sheet == ComposerSheet.FILES)
-        ModalBottomSheet(onDismissRequest = { sheet = ComposerSheet.NONE }, sheetState = sheetState) {
-            val close = { sheet = ComposerSheet.NONE }
+        val close = { sheet = ComposerSheet.NONE }
+        val title = when (sheet) {
+            ComposerSheet.PLUS -> stringResource(R.string.ai_add_context)
+            ComposerSheet.MODEL -> stringResource(R.string.ai_model)
+            ComposerSheet.MODE, ComposerSheet.TRUST -> stringResource(R.string.ai_mode)
+            ComposerSheet.TARGETS -> stringResource(R.string.ai_ctx_targets)
+            ComposerSheet.SNIPPETS -> stringResource(R.string.ai_ctx_snippets)
+            ComposerSheet.FORWARDS -> stringResource(R.string.ai_ctx_forwards)
+            ComposerSheet.FILES -> stringResource(R.string.ai_ctx_files)
+            ComposerSheet.NONE -> null
+        }
+        IosSheet(onDismissRequest = close, title = title) {
             when (sheet) {
                 ComposerSheet.PLUS -> PlusMenu(
                     onTargets = { sheet = ComposerSheet.TARGETS },
@@ -280,31 +296,33 @@ fun Composer(
                     onModel(it)
                     close()
                 }
-                ComposerSheet.MODE -> ModeMenu(
+                ComposerSheet.MODE, ComposerSheet.TRUST -> ModeMenu(
                     mode, maxMode, planFirst, planFirstEditable,
+                    choosingTrust = sheet == ComposerSheet.TRUST,
                     onMode = { m ->
                         if (m == AiMode.FULL_TRUST) {
+                            // 时限在同一个面板里展开
                             sheet = ComposerSheet.TRUST
                         } else {
                             onMode(m, null)
                             close()
                         }
                     },
+                    onTrust = { minutes ->
+                        onMode(AiMode.FULL_TRUST, minutes)
+                        close()
+                    },
                     onPlanFirst = onPlanFirst,
                 )
-                ComposerSheet.TRUST -> TrustMenu { minutes ->
-                    onMode(AiMode.FULL_TRUST, minutes)
-                    close()
-                }
-                ComposerSheet.TARGETS -> MultiPickSheet(stringResource(R.string.ai_ctx_targets), sources.targets, state.refs, showStatus = true) {
+                ComposerSheet.TARGETS -> MultiPickSheet(sources.targets, state.refs, showStatus = true) {
                     state.addRefs(it)
                     close()
                 }
-                ComposerSheet.SNIPPETS -> MultiPickSheet(stringResource(R.string.ai_ctx_snippets), sources.snippets, state.refs) {
+                ComposerSheet.SNIPPETS -> MultiPickSheet(sources.snippets, state.refs) {
                     state.addRefs(it)
                     close()
                 }
-                ComposerSheet.FORWARDS -> MultiPickSheet(stringResource(R.string.ai_ctx_forwards), sources.forwards, state.refs) {
+                ComposerSheet.FORWARDS -> MultiPickSheet(sources.forwards, state.refs) {
                     state.addRefs(it)
                     close()
                 }
@@ -322,86 +340,91 @@ fun Composer(
 private fun ToolbarButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
         modifier
-            .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .heightIn(min = 32.dp)
+            .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-    ) {
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
-            content()
-        }
-    }
+        content = content,
+    )
 }
 
-/** 右侧圆形按钮：发送（箭头）/ 停止（方块）。 */
+/** 右侧圆形按钮：发送（强调色 + 上箭头）/ 停止（深色 + 方块）/ 创建中（转圈）。 */
 @Composable
 private fun SendButton(running: Boolean, busy: Boolean, enabled: Boolean, onSend: () -> Unit, onStop: () -> Unit) {
-    val primary = MaterialTheme.colorScheme.primary
+    val c = Galaxy.colors
+    val size = 34.dp
     when {
         running -> Box(
-            Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface).clickable(onClick = onStop),
+            Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(c.label)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onStop),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.Stop, stringResource(R.string.ai_stop), tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(20.dp)) }
-        busy -> Box(Modifier.size(36.dp).clip(CircleShape).background(primary), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+        ) { Icon(Glyphs.StopSquare, stringResource(R.string.ai_stop), tint = if (c.isDark) Color.Black else Color.White, modifier = Modifier.size(15.dp)) }
+        busy -> Box(Modifier.size(size).clip(CircleShape).background(c.accent), contentAlignment = Alignment.Center) {
+            ActivityIndicator(size = 16.dp, color = c.onAccent)
         }
         else -> Box(
             Modifier
-                .size(36.dp)
+                .size(size)
                 .clip(CircleShape)
-                .background(if (enabled) primary else MaterialTheme.colorScheme.surfaceContainerHighest)
-                .clickable(enabled = enabled, onClick = onSend),
+                .background(if (enabled) c.accent else c.fill)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onSend),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Rounded.ArrowUpward, stringResource(R.string.ai_send),
-                tint = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(20.dp),
+                Glyphs.ArrowUp, stringResource(R.string.ai_send),
+                tint = if (enabled) c.onAccent else c.tertiaryLabel,
+                modifier = Modifier.size(17.dp),
             )
         }
     }
 }
 
-/** @ 候选：显示在输入框上方。 */
+/** @ 候选：输入框上方的玻璃卡片。 */
 @Composable
 private fun MentionList(items: List<MentionCandidate>, onPick: (MentionCandidate) -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 4.dp,
-        modifier = Modifier.fillMaxWidth(),
+    LazyColumn(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 240.dp)
+            .glass(RoundedCornerShape(22.dp), GlassWeight.Thick, elevation = 10.dp)
+            .padding(vertical = 6.dp),
     ) {
-        LazyColumn(Modifier.heightIn(max = 232.dp).padding(vertical = 4.dp)) {
-            items(items, key = { it.ref.kind.name + it.ref.id }) { c ->
-                CandidateRow(c, onClick = { onPick(c) })
-            }
+        items(items, key = { it.ref.kind.name + it.ref.id }) { c ->
+            CandidateRow(c, onClick = { onPick(c) })
         }
     }
 }
 
+/** 候选 / 选择列表的一行：图标、名称、副标题、设备在线状态。 */
 @Composable
 fun CandidateRow(c: MentionCandidate, onClick: () -> Unit, showStatus: Boolean = true, trailing: @Composable () -> Unit = {}) {
+    val g = Galaxy.colors
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(refIcon(c.ref, c.platform), null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(g.accent.copy(alpha = if (g.isDark) 0.22f else 0.12f)), contentAlignment = Alignment.Center) {
+            Icon(refIcon(c.ref, c.platform), null, tint = g.accent, modifier = Modifier.size(16.dp))
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(c.ref.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(c.ref.label, style = Galaxy.type.body, color = g.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (c.subtitle.isNotBlank()) {
-                Text(c.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(c.subtitle, style = Galaxy.type.footnote, color = g.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (showStatus && c.ref.kind == ContextRefKind.DEVICE) {
             Spacer(Modifier.width(8.dp))
-            StatusDot(if (c.online) Galaxy.colors.online else Galaxy.colors.offline)
-            Spacer(Modifier.width(4.dp))
+            StatusDot(if (c.online) g.online else g.offline, size = 7.dp)
+            Spacer(Modifier.width(5.dp))
             Text(
                 stringResource(if (c.online) R.string.status_online else R.string.status_offline),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = Galaxy.type.caption1,
+                color = g.secondaryLabel,
                 modifier = Modifier.widthIn(min = 32.dp),
             )
         }

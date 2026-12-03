@@ -86,7 +86,7 @@ struct QrLoginFlow: View {
                                 Text(loc("qr.checking")).font(.subheadline).foregroundStyle(.white)
                             }
                             .frame(width: rect.width, height: rect.height)
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.black.opacity(0.45)))
+                            .galaxyGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), dark: true)
                             .position(x: rect.midX, y: rect.midY)
                         }
                         VStack(spacing: 14) {
@@ -94,6 +94,9 @@ struct QrLoginFlow: View {
                                 .font(.callout)
                                 .foregroundStyle(.white)
                                 .multilineTextAlignment(.center)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .galaxyGlass(in: Capsule(), dark: true)
                             if let banner {
                                 Label(banner, systemImage: "exclamationmark.triangle.fill")
                                     .font(.subheadline.weight(.medium))
@@ -101,7 +104,7 @@ struct QrLoginFlow: View {
                                     .multilineTextAlignment(.leading)
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 10)
-                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.danger.opacity(0.92)))
+                                    .galaxyGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), tint: p.danger.opacity(0.85), dark: true)
                                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                             }
                         }
@@ -117,8 +120,8 @@ struct QrLoginFlow: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(Color.black.opacity(0.45)))
+                    .frame(width: 44, height: 44)
+                    .galaxyGlass(in: Circle(), interactive: true, dark: true)
             }
             .padding(.leading, 16)
             .padding(.top, 8)

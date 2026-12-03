@@ -29,8 +29,7 @@ struct DockRail: View {
         .padding(.vertical, 6)
         .frame(width: DockLayout.railWidth)
         .padding(.trailing, rightInset)
-        .background(LeadingRoundedRect(radius: 16).fill(DockColors.bg))
-        .overlay(LeadingRoundedRect(radius: 16).stroke(DockColors.line, lineWidth: 1))
+        .galaxyGlass(in: LeadingRoundedRect(radius: 24), dark: true)
         .contentShape(Rectangle())
         .simultaneousGesture(swipeGesture)
     }

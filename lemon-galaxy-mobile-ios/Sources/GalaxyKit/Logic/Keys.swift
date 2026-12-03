@@ -97,6 +97,8 @@ public enum RemoteShortcuts {
         ]
         if mac {
             return [
+                // 单独的 Cmd 键（与安卓一致）
+                RemoteShortcut(id: "cmd", events: Hid.tap(Hid.gui), group: 0),
                 RemoteShortcut(id: "cmdTab", events: Hid.combo(Hid.gui, Hid.tab), group: 0),
                 RemoteShortcut(id: "spotlight", events: Hid.combo(Hid.gui, Hid.space), group: 0),
                 RemoteShortcut(id: "missionControl", events: Hid.combo(Hid.ctrl, Hid.up), group: 0),

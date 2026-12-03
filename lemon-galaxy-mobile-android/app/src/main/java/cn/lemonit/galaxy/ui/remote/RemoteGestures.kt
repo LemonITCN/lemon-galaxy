@@ -3,6 +3,8 @@ package cn.lemonit.galaxy.ui.remote
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.positionChange
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -30,6 +32,12 @@ interface RemoteGestureSink {
 private fun centroid(ps: List<Offset>) = Offset(ps.sumOf { it.x.toDouble() }.toFloat() / ps.size, ps.sumOf { it.y.toDouble() }.toFloat() / ps.size)
 private fun span(ps: List<Offset>, c: Offset) = ps.sumOf { hypot((it.x - c.x).toDouble(), (it.y - c.y).toDouble()) }.toFloat() / ps.size
 
+/** 长按判定（与 iOS 一致，0.5 秒）。 */
+const val REMOTE_LONG_PRESS_MS = 500L
+
+/** 双指双击：两次之间最多 0.3 秒、位置相差不超过 60dp（与 iOS 一致）。 */
+const val REMOTE_DOUBLE_TAP_MS = 300L
+
 /**
  * 远程桌面手势：单指点按 / 长按 / 拖动，双指轻点 / 拖动（滚轮或平移）/ 捏合缩放。
  * 双指手势在越过阈值时判定一次：间距变化为主 → 缩放（同时随质心平移），否则 → 滚动或平移。
@@ -38,8 +46,9 @@ private fun span(ps: List<Offset>, c: Offset) = ps.sumOf { hypot((it.x - c.x).to
  */
 suspend fun PointerInputScope.detectRemoteGestures(sink: RemoteGestureSink, scrollPansWhenZoomed: () -> Boolean) {
     val slop = viewConfiguration.touchSlop
-    val longPressMs = viewConfiguration.longPressTimeoutMillis
-    val doubleTapMs = viewConfiguration.doubleTapTimeoutMillis
+    val longPressMs = REMOTE_LONG_PRESS_MS
+    val doubleTapMs = REMOTE_DOUBLE_TAP_MS
+    val doubleTapDistance = 60.dp.toPx()
     awaitPointerEventScope {
         // 等待第二次的双指轻点：抬起时刻与位置
         var pendingTwoTapAt = 0L
@@ -63,7 +72,8 @@ suspend fun PointerInputScope.detectRemoteGestures(sink: RemoteGestureSink, scro
                 continue
             }
             var event: PointerEvent = waited
-            val first = event.changes.firstOrNull { it.pressed } ?: continue
+            // 外接鼠标由画面上另一层处理，这里只管手指
+            val first = event.changes.firstOrNull { it.pressed && it.type != PointerType.Mouse } ?: continue
             if (pendingTwoTapPos != null && first.uptimeMillis - pendingTwoTapAt > doubleTapMs) flushTwoTap()
             val downAt = first.position
             val downTime = first.uptimeMillis
@@ -93,7 +103,7 @@ suspend fun PointerInputScope.detectRemoteGestures(sink: RemoteGestureSink, scro
                     continue
                 }
                 event = next
-                val pressed = event.changes.filter { it.pressed }
+                val pressed = event.changes.filter { it.pressed && it.type != PointerType.Mouse }
                 if (pressed.isEmpty()) break
                 maxPointers = maxOf(maxPointers, pressed.size)
                 if (pressed.size >= 2) {
@@ -154,7 +164,7 @@ suspend fun PointerInputScope.detectRemoteGestures(sink: RemoteGestureSink, scro
                 maxPointers >= 2 && twoMode == 0 -> {
                     val at = downCentroid ?: downAt
                     val prev = pendingTwoTapPos
-                    if (prev != null && (prev - at).getDistance() < slop * 6) {
+                    if (prev != null && (prev - at).getDistance() < doubleTapDistance) {
                         pendingTwoTapPos = null
                         sink.twoFingerDoubleTap(at)
                     } else {
@@ -164,7 +174,8 @@ suspend fun PointerInputScope.detectRemoteGestures(sink: RemoteGestureSink, scro
                     }
                 }
                 maxPointers >= 2 && twoMode == 1 -> sink.pinchEnd()
-                maxPointers == 1 && !moved && !longPressed -> {
+                // 被系统手势打断的触摸（抬起事件已被别人吃掉）不发点击（与 iOS 一致）
+                maxPointers == 1 && !moved && !longPressed && event.changes.none { it.isConsumed } -> {
                     flushTwoTap()
                     sink.tap(downAt)
                 }

@@ -1,7 +1,6 @@
 package cn.lemonit.galaxy.ui.remote
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -14,9 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DragIndicator
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,10 +36,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cn.lemonit.galaxy.R
 import cn.lemonit.galaxy.core.bridge.PointerButton
 import cn.lemonit.galaxy.ui.components.Clock
+import cn.lemonit.galaxy.ui.icons.Lucide
+import cn.lemonit.galaxy.ui.theme.Galaxy
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -233,9 +230,7 @@ fun MouseKeysBar(
             .offset { IntOffset(x, y) }
             .width(BAR_W)
             .height(BAR_H)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xCC1B1E2B))
-            .border(1.dp, DockColors.Line, RoundedCornerShape(14.dp))
+            .dockGlass(RoundedCornerShape(20.dp))
             .testTag("mouse-keys"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -259,7 +254,7 @@ fun MouseKeysBar(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.DragIndicator, null, tint = DockColors.Dim, modifier = Modifier.size(18.dp))
+            Icon(Lucide.GripHorizontal, null, tint = DockColors.Dim, modifier = Modifier.size(18.dp))
         }
         KeyButton(PointerButton.LEFT, stringResource(R.string.rd_mouse_left), keys, v, currentOnPress)
         Box(Modifier.padding(horizontal = 8.dp).fillMaxWidth().height(1.dp).background(DockColors.Line))
@@ -283,7 +278,7 @@ private fun KeyButton(
             .padding(4.dp)
             .fillMaxWidth()
             .height(KEY_H)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(15.dp))
             .background(if (active) DockColors.Accent else Color.Transparent)
             .semantics { contentDescription = label }
             .testTag(if (button == PointerButton.LEFT) "mouse-key-left" else "mouse-key-right")
@@ -305,10 +300,10 @@ private fun KeyButton(
         contentAlignment = Alignment.Center,
     ) {
         val fg = if (active) DockColors.OnAccent else Color.White
-        Text(label, color = fg, fontSize = 13.sp)
+        Text(label, color = fg, style = Galaxy.type.footnoteEmphasized)
         if (locked) {
             Icon(
-                Icons.Rounded.Lock, null, tint = fg,
+                Lucide.LockFill, null, tint = fg,
                 modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(11.dp),
             )
         }

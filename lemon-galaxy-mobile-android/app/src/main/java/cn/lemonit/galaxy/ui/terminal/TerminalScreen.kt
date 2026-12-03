@@ -2,12 +2,14 @@ package cn.lemonit.galaxy.ui.terminal
 
 import android.view.KeyEvent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,41 +20,21 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.automirrored.rounded.ShortText
-import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -73,12 +56,37 @@ import cn.lemonit.galaxy.R
 import cn.lemonit.galaxy.app.TabStatus
 import cn.lemonit.galaxy.core.bridge.PathInfo
 import cn.lemonit.galaxy.core.bridge.PathKind
+import cn.lemonit.galaxy.core.bridge.TerminalSessionInfo
 import cn.lemonit.galaxy.core.bridge.VaultData
-import cn.lemonit.galaxy.ui.components.GalaxyTopBar
+import cn.lemonit.galaxy.ui.components.ActivityIndicator
+import cn.lemonit.galaxy.ui.components.BackButton
+import cn.lemonit.galaxy.ui.components.BarIcon
+import cn.lemonit.galaxy.ui.components.ButtonSize
+import cn.lemonit.galaxy.ui.components.ButtonStyle
+import cn.lemonit.galaxy.ui.components.CircleIconButton
+import cn.lemonit.galaxy.ui.components.ConfirmDialog
+import cn.lemonit.galaxy.ui.components.EmptyState
+import cn.lemonit.galaxy.ui.components.GlassGroup
+import cn.lemonit.galaxy.ui.components.GlassWeight
+import cn.lemonit.galaxy.ui.components.GroupedSection
 import cn.lemonit.galaxy.ui.components.InfoButton
+import cn.lemonit.galaxy.ui.components.IosButton
+import cn.lemonit.galaxy.ui.components.IosMenu
+import cn.lemonit.galaxy.ui.components.IosMenuDivider
+import cn.lemonit.galaxy.ui.components.IosMenuItem
+import cn.lemonit.galaxy.ui.components.IosSheet
+import cn.lemonit.galaxy.ui.components.IosTextField
+import cn.lemonit.galaxy.ui.components.ListRow
+import cn.lemonit.galaxy.ui.components.PageMargin
 import cn.lemonit.galaxy.ui.components.StatusDot
+import cn.lemonit.galaxy.ui.components.glass
+import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
+import cn.lemonit.galaxy.ui.theme.LocalGalaxyColors
+import cn.lemonit.galaxy.ui.theme.Palette
 import cn.lemonit.galaxy.ui.theme.TerminalTheme
+import cn.lemonit.galaxy.ui.theme.galaxyColors
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 
@@ -103,12 +111,28 @@ interface TerminalActions {
     fun onReconnect(id: Long)
     fun onToggleInputBox()
     fun onSendLine(text: String)
+
+    /** 执行片段（发命令并回车）。 */
     fun onSnippet(snippet: VaultData.Snippet)
     fun onFontScale(bigger: Boolean)
     fun onVoice()
     fun onViewBound(id: Long, view: TerminalView?)
+
+    /** 把剪贴板内容粘贴进终端。 */
+    fun onPaste() = Unit
+
+    /** 只把片段放进命令行、不回车（改完再执行）。 */
+    fun onSnippetInsert(snippet: VaultData.Snippet) = Unit
+
+    /** 跳到这台设备 / 主机的文件、AI。 */
+    fun onOpenFiles() = Unit
+    fun onOpenAi() = Unit
 }
 
+/**
+ * 终端页：顶栏（返回、标题与连接路径、会话、⋯）、多会话时的标签条、终端、底部常驻的特殊键条（可选输入框）。
+ * 顶栏与键条的颜色跟终端配色的深浅走，和终端连成一体。
+ */
 @Composable
 fun TerminalScreen(
     tabs: List<TerminalTabUi>,
@@ -125,110 +149,206 @@ fun TerminalScreen(
     showBack: Boolean = true,
 ) {
     val active = tabs.firstOrNull { it.id == activeId } ?: tabs.firstOrNull()
-    Column(Modifier.fillMaxSize().background(theme.backgroundColor).imePadding()) {
-        Surface(color = MaterialTheme.colorScheme.surface) {
-            Column {
-                GalaxyTopBar(
-                    title = active?.title ?: stringResource(R.string.terminal_title),
-                    onBack = if (showBack) actions::onBack else null,
-                    subtitle = { PathLine(path, active) },
-                    actions = {
-                        SnippetMenu(snippets, actions::onSnippet)
-                        IconButton(onClick = actions::onToggleInputBox) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ShortText, stringResource(R.string.terminal_input_box),
-                                tint = if (inputBox) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = actions::onShowSessions) { Icon(Icons.AutoMirrored.Rounded.ViewList, stringResource(R.string.terminal_sessions)) }
-                        if (active != null) TabMenu(active, actions)
-                    },
-                )
-                if (tabs.size > 1) TabStrip(tabs, active?.id, actions)
+    val base = Galaxy.colors
+    val darkTerminal = theme.backgroundColor.luminance() < 0.4f
+    // 终端深色时顶栏、键条、菜单都用深色系统色（强调色不变）
+    val chrome = remember(base.accent, darkTerminal) { galaxyColors(Palette.GALAXY, dark = darkTerminal, dynamicAccent = base.accent) }
+    var snippetsOpen by remember { mutableStateOf(false) }
+    var killing by remember { mutableStateOf<TerminalTabUi?>(null) }
+    CompositionLocalProvider(LocalGalaxyColors provides chrome) {
+        val c = Galaxy.colors
+        Column(Modifier.fillMaxSize().background(theme.backgroundColor).imePadding()) {
+            TerminalTopBar(
+                active = active,
+                path = path,
+                inputBox = inputBox,
+                showBack = showBack,
+                actions = actions,
+                onSnippets = { snippetsOpen = true },
+                onKill = { killing = it },
+            )
+            if (tabs.size > 1) TabStrip(tabs, active?.id, actions)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (active != null) {
+                    TerminalViewHost(
+                        session = active.session,
+                        theme = theme,
+                        fontSizeSp = fontSizeSp,
+                        mods = mods,
+                        ref = viewRef,
+                        onFontScale = actions::onFontScale,
+                        onViewBound = { actions.onViewBound(active.id, it) },
+                        modifier = Modifier.fillMaxSize().padding(start = 4.dp, end = 2.dp, top = 2.dp),
+                    )
+                    StatusOverlay(active, actions)
+                }
             }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (active != null) {
-                TerminalViewHost(
-                    session = active.session,
-                    theme = theme,
-                    fontSizeSp = fontSizeSp,
-                    mods = mods,
-                    ref = viewRef,
-                    onFontScale = actions::onFontScale,
-                    onViewBound = { actions.onViewBound(active.id, it) },
-                    modifier = Modifier.fillMaxSize().padding(start = 4.dp, end = 2.dp, top = 2.dp),
-                )
-                StatusOverlay(active, actions)
-            }
-        }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.navigationBarsPadding()) {
-            Column {
+            Column(Modifier.fillMaxWidth().background(c.secondaryBackground).navigationBarsPadding()) {
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.separator))
                 if (inputBox) InputBoxRow(actions, voiceAvailable)
-                ExtraKeysBar(mods, viewRef)
+                ExtraKeysBar(mods, viewRef, onSnippets = { snippetsOpen = true }, onPaste = actions::onPaste)
             }
         }
     }
+    if (snippetsOpen) {
+        SnippetsSheet(
+            snippets = snippets,
+            onInsert = {
+                snippetsOpen = false
+                actions.onSnippetInsert(it)
+            },
+            onRun = {
+                snippetsOpen = false
+                actions.onSnippet(it)
+            },
+            onDismiss = { snippetsOpen = false },
+        )
+    }
+    killing?.let { t ->
+        ConfirmDialog(
+            title = stringResource(R.string.terminal_kill_title),
+            message = stringResource(R.string.terminal_kill_message),
+            confirmText = stringResource(R.string.terminal_kill),
+            destructive = true,
+            onConfirm = { actions.onCloseTab(t.id, true) },
+            onDismiss = { killing = null },
+        )
+    }
 }
 
+/** 顶栏：玻璃返回按钮、标题 + 连接路径、会话与 ⋯ 按钮组。 */
 @Composable
-private fun PathLine(path: PathInfo?, tab: TerminalTabUi?) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        val (label, color) = when {
-            tab?.isSsh == true -> stringResource(R.string.path_ssh) + (tab.sshVia?.let { "  ·  $it" } ?: "") to Galaxy.colors.online
-            path == null -> "—" to Galaxy.colors.offline
-            path.kind == PathKind.LAN -> stringResource(R.string.path_lan) to Galaxy.colors.online
-            path.kind == PathKind.DIRECT -> stringResource(R.string.path_direct) to Galaxy.colors.online
-            path.kind == PathKind.RELAY_UDP -> stringResource(R.string.path_relay_udp) to Galaxy.colors.warning
-            else -> stringResource(R.string.path_relay_tcp) to Galaxy.colors.warning
+private fun TerminalTopBar(
+    active: TerminalTabUi?,
+    path: PathInfo?,
+    inputBox: Boolean,
+    showBack: Boolean,
+    actions: TerminalActions,
+    onSnippets: () -> Unit,
+    onKill: (TerminalTabUi) -> Unit,
+) {
+    val c = Galaxy.colors
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showBack) {
+            BackButton(actions::onBack)
+            Spacer(Modifier.width(10.dp))
         }
-        StatusDot(color, size = 7.dp)
-        Spacer(Modifier.width(6.dp))
-        Text(
-            label + (path?.takeIf { tab?.isSsh != true }?.let { "  ·  " + stringResource(R.string.path_rtt, it.rttMs.toInt()) } ?: ""),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        InfoButton(stringResource(R.string.path_info), size = 14.dp)
-        if (tab != null && tab.targetName != tab.title) {
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                tab.targetName,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                active?.title ?: stringResource(R.string.terminal_title),
+                style = Galaxy.type.headline,
+                color = c.label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            PathLine(path, active)
+        }
+        Spacer(Modifier.width(10.dp))
+        GlassGroup {
+            BarIcon(Lucide.List, stringResource(R.string.terminal_sessions), actions::onShowSessions)
+            Box {
+                BarIcon(Glyphs.Ellipsis, stringResource(R.string.more), { menu = true })
+                IosMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    val close = { menu = false }
+                    IosMenuItem(stringResource(R.string.paste), icon = Lucide.Clipboard, onClick = { close(); actions.onPaste() })
+                    IosMenuItem(stringResource(R.string.terminal_snippets), icon = Lucide.Code, onClick = { close(); onSnippets() })
+                    IosMenuItem(stringResource(R.string.terminal_font_bigger), icon = Lucide.ZoomIn, onClick = { actions.onFontScale(true) })
+                    IosMenuItem(stringResource(R.string.terminal_font_smaller), icon = Lucide.ZoomOut, onClick = { actions.onFontScale(false) })
+                    IosMenuItem(stringResource(R.string.terminal_input_box), checked = inputBox, onClick = { close(); actions.onToggleInputBox() })
+                    IosMenuDivider()
+                    IosMenuItem(stringResource(R.string.action_files), icon = Lucide.Folder, onClick = { close(); actions.onOpenFiles() })
+                    IosMenuItem(stringResource(R.string.action_ai), icon = Lucide.Sparkles, onClick = { close(); actions.onOpenAi() })
+                    IosMenuDivider()
+                    IosMenuItem(stringResource(R.string.terminal_new_session), icon = Glyphs.Plus, onClick = { close(); actions.onNewSession() })
+                    if (active != null) {
+                        IosMenuItem(
+                            stringResource(R.string.terminal_reconnect), icon = Lucide.RotateCw,
+                            enabled = active.status != TabStatus.Connecting,
+                            onClick = { close(); actions.onReconnect(active.id) },
+                        )
+                        if (!active.isSsh) {
+                            IosMenuItem(stringResource(R.string.terminal_detach), icon = Lucide.Unlink, onClick = { close(); actions.onCloseTab(active.id, false) })
+                        }
+                        IosMenuItem(stringResource(R.string.terminal_kill), icon = Lucide.Power, destructive = true, onClick = { close(); onKill(active) })
+                    }
+                }
+            }
         }
     }
 }
 
+/** 标题下的连接路径：状态点 + 局域网 / 直连 / 中转（或 SSH 经由）+ 往返延迟，i 里说明。 */
+@Composable
+private fun PathLine(path: PathInfo?, tab: TerminalTabUi?) {
+    val c = Galaxy.colors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val (label, color) = when {
+            tab?.isSsh == true -> stringResource(R.string.path_ssh) + (tab.sshVia?.let { "  ·  $it" } ?: "") to c.online
+            path == null -> "—" to c.offline
+            path.kind == PathKind.LAN -> stringResource(R.string.path_lan) to c.online
+            path.kind == PathKind.DIRECT -> stringResource(R.string.path_direct) to c.online
+            path.kind == PathKind.RELAY_UDP -> stringResource(R.string.path_relay_udp) to c.warning
+            else -> stringResource(R.string.path_relay_tcp) to c.warning
+        }
+        StatusDot(color, size = 6.dp)
+        Spacer(Modifier.width(5.dp))
+        val rtt = path?.takeIf { tab?.isSsh != true && it.kind != PathKind.CONNECTING && it.kind != PathKind.CLOSED }
+            ?.let { "  ·  " + stringResource(R.string.path_rtt, it.rttMs.toInt()) } ?: ""
+        val target = if (tab != null && tab.targetName != tab.title) "  ·  " + tab.targetName else ""
+        Text(
+            label + rtt + target,
+            style = Galaxy.type.caption1,
+            color = c.secondaryLabel,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        InfoButton(stringResource(R.string.path_info), size = 13.dp)
+    }
+}
+
+/** 多会话时的标签条：胶囊标签（状态点 + 标题 + 关闭）与「新建」。 */
 @Composable
 private fun TabStrip(tabs: List<TerminalTabUi>, activeId: Long?, actions: TerminalActions) {
+    val c = Galaxy.colors
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         tabs.forEach { t ->
             val selected = t.id == activeId
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .height(32.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) c.fill else c.quaternaryFill)
                     .clickable { actions.onSelect(t.id) }
-                    .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                    .padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StatusDot(statusColor(t.status), size = 6.dp)
                 Spacer(Modifier.width(6.dp))
-                Text(t.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.widthIn(max = 160.dp), overflow = TextOverflow.Ellipsis)
-                IconButton(onClick = { actions.onCloseTab(t.id, false) }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.Close, stringResource(R.string.close), Modifier.size(14.dp))
-                }
+                Text(
+                    t.title,
+                    style = if (selected) Galaxy.type.footnoteEmphasized else Galaxy.type.footnote,
+                    color = if (selected) c.label else c.secondaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 160.dp),
+                )
+                Spacer(Modifier.width(2.dp))
+                CircleIconButton(
+                    Glyphs.XMark, stringResource(R.string.close), { actions.onCloseTab(t.id, false) },
+                    size = 24.dp, iconSize = 9.dp, tint = c.secondaryLabel, background = Color.Transparent,
+                )
             }
         }
-        IconButton(onClick = actions::onNewSession, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.Add, stringResource(R.string.terminal_new_session), Modifier.size(18.dp))
-        }
+        CircleIconButton(Glyphs.Plus, stringResource(R.string.terminal_new_session), actions::onNewSession, size = 32.dp, iconSize = 14.dp, tint = c.label)
     }
 }
 
@@ -239,126 +359,73 @@ private fun statusColor(s: TabStatus): Color = when (s) {
     else -> Galaxy.colors.offline
 }
 
-@Composable
-private fun TabMenu(tab: TerminalTabUi, actions: TerminalActions) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more)) }
-        DropdownMenu(open, { open = false }) {
-            DropdownMenuItem(text = { Text(stringResource(R.string.terminal_new_session)) }, onClick = {
-                open = false
-                actions.onNewSession()
-            })
-            if (!tab.isSsh) {
-                DropdownMenuItem(text = { Text(stringResource(R.string.terminal_detach)) }, onClick = {
-                    open = false
-                    actions.onCloseTab(tab.id, false)
-                })
-            }
-            DropdownMenuItem(text = { Text(stringResource(R.string.terminal_kill), color = MaterialTheme.colorScheme.error) }, onClick = {
-                open = false
-                actions.onCloseTab(tab.id, true)
-            })
-        }
-    }
-}
-
-@Composable
-private fun SnippetMenu(snippets: List<VaultData.Snippet>, onPick: (VaultData.Snippet) -> Unit) {
-    if (snippets.isEmpty()) return
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Rounded.Code, stringResource(R.string.terminal_snippets)) }
-        DropdownMenu(open, { open = false }) {
-            snippets.forEach { s ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(s.label)
-                            Text(s.command, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                        }
-                    },
-                    onClick = {
-                        open = false
-                        onPick(s)
-                    },
-                )
-            }
-        }
-    }
-}
-
+/** 连接中 / 断开 / 已结束时浮在终端下方的玻璃胶囊。 */
 @Composable
 private fun StatusOverlay(tab: TerminalTabUi, actions: TerminalActions) {
     val s = tab.status
     if (s == TabStatus.Connected) return
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            shadowElevation = 4.dp,
-            modifier = Modifier.padding(16.dp),
+    val c = Galaxy.colors
+    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
+        Row(
+            Modifier
+                .glass(RoundedCornerShape(26.dp), GlassWeight.Thick, state = null, elevation = 12.dp)
+                .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                .heightIn(min = 36.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                when (s) {
-                    TabStatus.Connecting -> {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text(stringResource(R.string.terminal_connecting))
-                    }
-                    is TabStatus.Failed, TabStatus.Detached, is TabStatus.Exited -> {
-                        val text = when (s) {
-                            is TabStatus.Failed -> s.message.ifEmpty { stringResource(R.string.terminal_disconnected) }
-                            is TabStatus.Exited -> stringResource(R.string.terminal_exited)
-                            else -> stringResource(R.string.terminal_disconnected)
-                        }
-                        Text(text, modifier = Modifier.widthIn(max = 220.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.width(12.dp))
-                        if (s is TabStatus.Exited) {
-                            OutlinedButton(onClick = actions::onNewSession) { Text(stringResource(R.string.terminal_new_session)) }
-                        } else {
-                            Button(onClick = { actions.onReconnect(tab.id) }) { Text(stringResource(R.string.terminal_reconnect)) }
-                        }
-                    }
-                    else -> Unit
+            when (s) {
+                TabStatus.Connecting -> {
+                    ActivityIndicator(size = 18.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(stringResource(R.string.terminal_connecting), style = Galaxy.type.subheadline, color = c.label, modifier = Modifier.padding(end = 10.dp))
                 }
+                is TabStatus.Failed, TabStatus.Detached, is TabStatus.Exited -> {
+                    val text = when (s) {
+                        is TabStatus.Failed -> s.message.ifEmpty { stringResource(R.string.terminal_disconnected) }
+                        is TabStatus.Exited -> s.code?.let { stringResource(R.string.terminal_exited_code, it) } ?: stringResource(R.string.terminal_exited)
+                        else -> stringResource(R.string.terminal_disconnected)
+                    }
+                    Text(text, style = Galaxy.type.subheadline, color = c.label, modifier = Modifier.widthIn(max = 220.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(12.dp))
+                    if (s is TabStatus.Exited) {
+                        IosButton(stringResource(R.string.terminal_new_session), actions::onNewSession, style = ButtonStyle.Gray, size = ButtonSize.Small, fullWidth = false)
+                    } else {
+                        IosButton(stringResource(R.string.terminal_reconnect), { actions.onReconnect(tab.id) }, style = ButtonStyle.Filled, size = ButtonSize.Small, fullWidth = false)
+                    }
+                }
+                else -> Unit
             }
         }
     }
 }
 
+/** 输入框模式：整行编辑后再发送（适合中文、长命令）。 */
 @Composable
 private fun InputBoxRow(actions: TerminalActions, voiceAvailable: Boolean) {
+    val c = Galaxy.colors
     var text by remember { mutableStateOf("") }
     val send = {
         actions.onSendLine(text)
         text = ""
     }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextField(
+    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        IosTextField(
             value = text,
             onValueChange = { text = it },
-            placeholder = { Text(stringResource(R.string.terminal_input_hint)) },
-            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            placeholder = stringResource(R.string.terminal_input_hint),
             singleLine = false,
             maxLines = 4,
-            shape = RoundedCornerShape(12.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            textStyle = Galaxy.type.subheadline.copy(fontFamily = FontFamily.Monospace),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onSend = { send() }),
-            colors = TextFieldDefaults.colors(
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            ),
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            modifier = Modifier.weight(1f),
         )
         if (voiceAvailable) {
-            IconButton(onClick = actions::onVoice) { Icon(Icons.Rounded.Mic, stringResource(R.string.terminal_voice)) }
+            Spacer(Modifier.width(8.dp))
+            CircleIconButton(Lucide.Mic, stringResource(R.string.terminal_voice), actions::onVoice, size = 36.dp, iconSize = 18.dp, tint = c.label)
         }
-        IconButton(onClick = send) {
-            Icon(Icons.AutoMirrored.Rounded.Send, stringResource(R.string.terminal_send), tint = MaterialTheme.colorScheme.primary)
-        }
+        Spacer(Modifier.width(8.dp))
+        CircleIconButton(Glyphs.ArrowUp, stringResource(R.string.terminal_send), send, size = 36.dp, iconSize = 17.dp, tint = c.onAccent, background = c.accent)
     }
 }
 
@@ -366,50 +433,68 @@ private sealed class XKey(val label: String) {
     class Code(label: String, val keyCode: Int, val icon: ImageVector? = null) : XKey(label)
     class Char(label: String, val text: String = label) : XKey(label)
     class Mod(label: String, val ctrl: Boolean) : XKey(label)
+    class Action(label: String, val icon: ImageVector, val id: String) : XKey(label)
+    data object Separator : XKey("")
 }
 
-private val EXTRA_KEYS: List<XKey> = listOf(
-    XKey.Code("ESC", KeyEvent.KEYCODE_ESCAPE),
-    XKey.Code("TAB", KeyEvent.KEYCODE_TAB),
-    XKey.Mod("CTRL", ctrl = true),
-    XKey.Mod("ALT", ctrl = false),
-    XKey.Code("←", KeyEvent.KEYCODE_DPAD_LEFT, Icons.AutoMirrored.Rounded.KeyboardArrowLeft),
-    XKey.Code("↑", KeyEvent.KEYCODE_DPAD_UP, Icons.Rounded.KeyboardArrowUp),
-    XKey.Code("↓", KeyEvent.KEYCODE_DPAD_DOWN, Icons.Rounded.KeyboardArrowDown),
-    XKey.Code("→", KeyEvent.KEYCODE_DPAD_RIGHT, Icons.AutoMirrored.Rounded.KeyboardArrowRight),
-    XKey.Char("|"), XKey.Char("/"), XKey.Char("-"), XKey.Char("~"), XKey.Char(":"), XKey.Char("_"),
-    XKey.Code("HOME", KeyEvent.KEYCODE_MOVE_HOME),
-    XKey.Code("END", KeyEvent.KEYCODE_MOVE_END),
-    XKey.Code("PGUP", KeyEvent.KEYCODE_PAGE_UP),
-    XKey.Code("PGDN", KeyEvent.KEYCODE_PAGE_DOWN),
-    XKey.Char("*"), XKey.Char("&"), XKey.Char("$"), XKey.Char(">"), XKey.Char("<"), XKey.Char("\\"), XKey.Char("'"), XKey.Char("\""),
-    XKey.Code("F1", KeyEvent.KEYCODE_F1), XKey.Code("F2", KeyEvent.KEYCODE_F2), XKey.Code("F3", KeyEvent.KEYCODE_F3),
-    XKey.Code("F4", KeyEvent.KEYCODE_F4), XKey.Code("F5", KeyEvent.KEYCODE_F5), XKey.Code("F10", KeyEvent.KEYCODE_F10),
-)
+/** 特殊键：与 iOS 键条同一组（esc tab ctrl alt 方向 片段 粘贴 | 符号 | home end pgup pgdn del F1–F12）。 */
+private val EXTRA_KEYS: List<XKey> = buildList {
+    add(XKey.Code("esc", KeyEvent.KEYCODE_ESCAPE))
+    add(XKey.Code("tab", KeyEvent.KEYCODE_TAB))
+    add(XKey.Mod("ctrl", ctrl = true))
+    add(XKey.Mod("alt", ctrl = false))
+    add(XKey.Code("←", KeyEvent.KEYCODE_DPAD_LEFT, Lucide.ArrowLeft))
+    add(XKey.Code("↑", KeyEvent.KEYCODE_DPAD_UP, Lucide.ArrowUp))
+    add(XKey.Code("↓", KeyEvent.KEYCODE_DPAD_DOWN, Lucide.ArrowDown))
+    add(XKey.Code("→", KeyEvent.KEYCODE_DPAD_RIGHT, Lucide.ArrowRight))
+    add(XKey.Action("snippets", Lucide.Code, "snippets"))
+    add(XKey.Action("paste", Lucide.Clipboard, "paste"))
+    add(XKey.Separator)
+    listOf("|", "/", "-", "~", ":", "_", "*", "&", "$", ">", "<", "\\", "'", "\"", "`", "!", "#", "=", ";").forEach { add(XKey.Char(it)) }
+    add(XKey.Separator)
+    add(XKey.Code("home", KeyEvent.KEYCODE_MOVE_HOME))
+    add(XKey.Code("end", KeyEvent.KEYCODE_MOVE_END))
+    add(XKey.Code("pgup", KeyEvent.KEYCODE_PAGE_UP))
+    add(XKey.Code("pgdn", KeyEvent.KEYCODE_PAGE_DOWN))
+    add(XKey.Code("del", KeyEvent.KEYCODE_FORWARD_DEL))
+    val fKeys = listOf(
+        KeyEvent.KEYCODE_F1, KeyEvent.KEYCODE_F2, KeyEvent.KEYCODE_F3, KeyEvent.KEYCODE_F4, KeyEvent.KEYCODE_F5, KeyEvent.KEYCODE_F6,
+        KeyEvent.KEYCODE_F7, KeyEvent.KEYCODE_F8, KeyEvent.KEYCODE_F9, KeyEvent.KEYCODE_F10, KeyEvent.KEYCODE_F11, KeyEvent.KEYCODE_F12,
+    )
+    fKeys.forEachIndexed { i, code -> add(XKey.Code("F${i + 1}", code)) }
+}
 
-/** 底部快捷键栏：横向滚动；Ctrl / Alt 为一次性修饰键（高亮表示已按下）。 */
+/** 底部特殊键条：常驻、横向滚动；Ctrl / Alt 是一次性修饰键（按下高亮）。最左是弹出键盘。 */
 @Composable
-fun ExtraKeysBar(mods: ModifierKeys, ref: TerminalViewRef) {
+fun ExtraKeysBar(mods: ModifierKeys, ref: TerminalViewRef, onSnippets: () -> Unit = {}, onPaste: () -> Unit = {}) {
+    val c = Galaxy.colors
     Row(
-        Modifier.fillMaxWidth().height(48.dp).padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().height(50.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = ref::showKeyboard, modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Rounded.Keyboard, stringResource(R.string.terminal_keyboard), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.padding(start = 6.dp)) {
+            CircleIconButton(Lucide.Keyboard, stringResource(R.string.terminal_keyboard), ref::showKeyboard, size = 38.dp, iconSize = 20.dp, tint = c.label, background = Color.Transparent)
         }
         Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(end = 8.dp),
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 2.dp, end = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             EXTRA_KEYS.forEach { k ->
-                val active = k is XKey.Mod && (if (k.ctrl) mods.ctrl.value else mods.alt.value)
-                val onClick: () -> Unit = when (k) {
-                    is XKey.Code -> ({ ref.sendKey(k.keyCode, mods) })
-                    is XKey.Char -> ({ ref.sendChar(k.text, mods) })
-                    is XKey.Mod -> ({ if (k.ctrl) mods.ctrl.value = !mods.ctrl.value else mods.alt.value = !mods.alt.value })
+                when (k) {
+                    XKey.Separator -> Box(Modifier.padding(horizontal = 2.dp).width(1.dp).height(22.dp).background(c.separator))
+                    else -> {
+                        val active = k is XKey.Mod && (if (k.ctrl) mods.ctrl.value else mods.alt.value)
+                        val onClick: () -> Unit = when (k) {
+                            is XKey.Code -> ({ ref.sendKey(k.keyCode, mods) })
+                            is XKey.Char -> ({ ref.sendChar(k.text, mods) })
+                            is XKey.Mod -> ({ if (k.ctrl) mods.ctrl.value = !mods.ctrl.value else mods.alt.value = !mods.alt.value })
+                            is XKey.Action -> ({ if (k.id == "snippets") onSnippets() else onPaste() })
+                            XKey.Separator -> ({})
+                        }
+                        KeyCap(k, active, onClick)
+                    }
                 }
-                KeyCap(k, active, onClick)
             }
         }
     }
@@ -417,113 +502,166 @@ fun ExtraKeysBar(mods: ModifierKeys, ref: TerminalViewRef) {
 
 @Composable
 private fun KeyCap(k: XKey, active: Boolean, onClick: () -> Unit) {
-    val bg = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest
-    val fg = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val c = Galaxy.colors
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val bg = when {
+        active -> c.accent
+        pressed -> c.fill
+        else -> c.tertiaryFill
+    }
+    val fg = if (active) c.onAccent else c.label
     Box(
         Modifier
             .height(36.dp)
-            .widthIn(min = 40.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .widthIn(min = 38.dp)
+            .clip(RoundedCornerShape(9.dp))
             .background(bg)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = source, indication = null, onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        val icon = (k as? XKey.Code)?.icon
+        val icon = (k as? XKey.Code)?.icon ?: (k as? XKey.Action)?.icon
         if (icon != null) {
-            Icon(icon, k.label, tint = fg, modifier = Modifier.size(20.dp))
+            Icon(icon, if (k is XKey.Action) stringResource(if (k.id == "snippets") R.string.terminal_snippets else R.string.paste) else k.label, tint = fg, modifier = Modifier.size(17.dp))
         } else {
             Text(
                 k.label,
                 color = fg,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium,
-                fontSize = if (k.label.length > 2) 12.sp else 15.sp,
+                fontSize = if (k.label.length > 2) 13.sp else 15.sp,
             )
         }
     }
 }
 
-/** 会话面板：本机打开的标签 + 被控端上的会话（可接续）。 */
+/** 片段面板：可搜索；每项可「插入」（只放进命令行）或「执行」（回车）。 */
 @Composable
-fun SessionsPanel(
-    tabs: List<TerminalTabUi>,
-    activeId: Long?,
-    remoteTitle: String?,
-    remote: List<cn.lemonit.galaxy.core.bridge.TerminalSessionInfo>?,
-    openRemoteIds: Set<String>,
-    onSelect: (Long) -> Unit,
-    onAttach: (String) -> Unit,
-    onKillRemote: (String) -> Unit,
-    onNew: () -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.terminal_sessions), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            InfoButton(stringResource(R.string.terminal_sessions_info))
-            IconButton(onClick = onNew) { Icon(Icons.Rounded.Add, stringResource(R.string.terminal_new_session)) }
-        }
-        tabs.forEach { t ->
-            SessionRow(t.title, t.targetName, statusColor(t.status), t.id == activeId, null) { onSelect(t.id) }
-        }
-        if (remoteTitle != null) {
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            Text(
-                remoteTitle,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-            )
-            when {
-                remote == null -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                }
-                remote.none { it.id !in openRemoteIds } -> Text(
-                    stringResource(R.string.terminal_no_remote_sessions),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
-                else -> remote.filter { it.id !in openRemoteIds }.forEach { r ->
-                    SessionRow(
-                        r.title,
-                        "${r.id}  ·  " + stringResource(if (r.attached) R.string.terminal_attached_elsewhere else R.string.terminal_detached_state),
-                        if (r.attached) Galaxy.colors.warning else Galaxy.colors.offline,
-                        false,
-                        trailing = {
-                            Row {
-                                IconButton(onClick = { onKillRemote(r.id) }) { Icon(Icons.Rounded.Close, stringResource(R.string.terminal_kill)) }
-                                OutlinedButton(onClick = { onAttach(r.id) }) { Text(stringResource(R.string.terminal_attach)) }
-                            }
-                        },
-                    ) { onAttach(r.id) }
+fun SnippetsSheet(snippets: List<VaultData.Snippet>, onInsert: (VaultData.Snippet) -> Unit, onRun: (VaultData.Snippet) -> Unit, onDismiss: () -> Unit) {
+    IosSheet(onDismissRequest = onDismiss, title = stringResource(R.string.snippets_title)) {
+        SnippetsContent(snippets, onInsert, onRun)
+    }
+}
+
+@Composable
+fun SnippetsContent(snippets: List<VaultData.Snippet>, onInsert: (VaultData.Snippet) -> Unit, onRun: (VaultData.Snippet) -> Unit) {
+    val c = Galaxy.colors
+    var query by remember { mutableStateOf("") }
+    val shown = snippets.filter { s ->
+        val q = query.trim().lowercase()
+        q.isEmpty() || s.label.lowercase().contains(q) || s.command.lowercase().contains(q) || s.tags.any { it.lowercase().contains(q) }
+    }
+    Column(Modifier.fillMaxWidth()) {
+        IosTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = stringResource(R.string.snippets_search),
+            leadingIcon = Lucide.Search,
+            modifier = Modifier.padding(horizontal = PageMargin).fillMaxWidth().clip(CircleShape),
+        )
+        Spacer(Modifier.height(14.dp))
+        if (shown.isEmpty()) {
+            EmptyState(Lucide.Code, stringResource(if (snippets.isEmpty()) R.string.snippets_empty else R.string.search_empty))
+        } else {
+            LazyColumn(Modifier.heightIn(max = 440.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+                item {
+                    GroupedSection {
+                        shown.forEach { s ->
+                            ListRow(
+                                s.label,
+                                subtitle = s.command,
+                                subtitleStyle = Galaxy.type.footnote.copy(fontFamily = FontFamily.Monospace),
+                                subtitleMaxLines = 2,
+                                trailing = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        IosButton(stringResource(R.string.snippets_insert), { onInsert(s) }, style = ButtonStyle.Gray, size = ButtonSize.Mini, fullWidth = false)
+                                        CircleIconButton(Lucide.PlayFill, stringResource(R.string.snippets_run), { onRun(s) }, size = 28.dp, iconSize = 12.dp, tint = c.onAccent, background = c.accent)
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+/** 会话面板：本机打开的会话 + 被控端上的会话（可接续、结束前确认）+ 新建。 */
 @Composable
-private fun SessionRow(title: String, subtitle: String, dot: Color, selected: Boolean, trailing: (@Composable () -> Unit)?, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-            StatusDot(dot, size = 8.dp)
+fun SessionsPanel(
+    tabs: List<TerminalTabUi>,
+    activeId: Long?,
+    remoteTitle: String?,
+    remote: List<TerminalSessionInfo>?,
+    openRemoteIds: Set<String>,
+    onSelect: (Long) -> Unit,
+    onAttach: (String) -> Unit,
+    onKillRemote: (String) -> Unit,
+    onNew: () -> Unit,
+) {
+    val c = Galaxy.colors
+    var killing by remember { mutableStateOf<TerminalSessionInfo?>(null) }
+    Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
+        GroupedSection(headerTrailing = { InfoButton(stringResource(R.string.terminal_sessions_info), size = 15.dp) }, header = "") {
+            tabs.forEach { t ->
+                ListRow(
+                    t.title,
+                    subtitle = t.targetName,
+                    leading = { SessionDot(statusColor(t.status)) },
+                    leadingWidth = 30.dp,
+                    selected = t.id == activeId,
+                    trailing = if (t.id == activeId) ({ Icon(Glyphs.Checkmark, null, tint = c.accent, modifier = Modifier.size(16.dp)) }) else null,
+                    onClick = { onSelect(t.id) },
+                )
+            }
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, fontFamily = FontFamily.Monospace)
+        if (remoteTitle != null) {
+            GroupedSection(header = remoteTitle) {
+                when {
+                    remote == null -> Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) { ActivityIndicator(size = 20.dp) }
+                    remote.none { it.id !in openRemoteIds } -> ListRow(stringResource(R.string.terminal_no_remote_sessions), titleColor = c.secondaryLabel)
+                    else -> remote.filter { it.id !in openRemoteIds }.forEach { r ->
+                        ListRow(
+                            r.title,
+                            subtitle = "${r.id}  ·  " + stringResource(if (r.attached) R.string.terminal_attached_elsewhere else R.string.terminal_detached_state),
+                            subtitleStyle = Galaxy.type.footnote.copy(fontFamily = FontFamily.Monospace),
+                            leading = { SessionDot(if (r.attached) c.warning else c.offline) },
+                            leadingWidth = 30.dp,
+                            onClick = { onAttach(r.id) },
+                            trailing = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    CircleIconButton(Glyphs.XMark, stringResource(R.string.terminal_kill), { killing = r }, size = 28.dp, iconSize = 11.dp, tint = c.red)
+                                    IosButton(stringResource(R.string.terminal_attach), { onAttach(r.id) }, style = ButtonStyle.Gray, size = ButtonSize.Mini, fullWidth = false)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
         }
-        trailing?.invoke()
+        IosButton(
+            stringResource(R.string.terminal_new_session), onNew,
+            icon = Glyphs.Plus, style = ButtonStyle.Gray,
+            modifier = Modifier.padding(start = PageMargin, end = PageMargin, bottom = 16.dp),
+        )
+    }
+    killing?.let { r ->
+        ConfirmDialog(
+            title = stringResource(R.string.terminal_kill_title),
+            message = stringResource(R.string.terminal_kill_message),
+            confirmText = stringResource(R.string.terminal_kill),
+            destructive = true,
+            onConfirm = { onKillRemote(r.id) },
+            onDismiss = { killing = null },
+        )
+    }
+}
+
+@Composable
+private fun SessionDot(color: Color) {
+    Box(Modifier.size(30.dp).clip(CircleShape).background(Galaxy.colors.tertiaryFill), contentAlignment = Alignment.Center) {
+        StatusDot(color, size = 8.dp)
     }
 }

@@ -121,12 +121,12 @@ struct TabMainView: View {
                         Image(systemName: "chevron.up").font(.caption.weight(.semibold))
                     }
                     .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Capsule().fill(p.accent))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 11)
                     .foregroundStyle(p.accentText)
-                    .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+                    .galaxyGlass(in: Capsule(), tint: p.accent, interactive: true)
                 }
+                .buttonStyle(.plain)
                 .padding(.bottom, 58)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .accessibilityLabel(loc("session.show"))
@@ -145,7 +145,8 @@ struct TabMainView: View {
     }
 }
 
-/// iPad：左侧栏（主机 / 文件 / AI / 设置 + 打开中的会话），右侧详情。
+/// iPad：三栏（与安卓平板一致）——左侧浮动侧栏（标签 + 打开中的会话 + 账号状态）、中间列表、右侧详情。
+/// 设置页没有详情，两栏全宽。详情：会话显示中时是会话；否则文件页是浏览器、AI 页是对话（没选时是新对话）、主机页是提示。
 struct SplitMainView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var sessions: SessionStore
@@ -155,62 +156,101 @@ struct SplitMainView: View {
     @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            List {
-                Section {
-                    ForEach(MainTab.allCases) { t in
-                        sidebarRow(selected: !app.sessionsShown && app.tab == t) {
-                            Label(loc(t.titleKey), systemImage: t.icon)
-                        } action: {
-                            app.tab = t
-                            app.sessionsShown = false
-                        }
-                    }
-                }
-                if !sessions.items.isEmpty {
-                    Section(loc("session.title")) {
-                        ForEach(sessions.items) { item in
-                            sidebarRow(selected: app.sessionsShown && sessions.active?.id == item.id) {
-                                Label(sessions.title(item), systemImage: item.icon).lineLimit(1)
-                            } action: {
-                                sessions.activeId = item.id
-                                app.sessionsShown = true
-                            }
-                            .contextMenu {
-                                Button(role: .destructive) { sessions.close(item.id) } label: { Label(loc("common.close"), systemImage: "xmark") }
-                            }
-                        }
-                    }
-                }
+        if app.tab == .settings && !(app.sessionsShown && !sessions.items.isEmpty) {
+            NavigationSplitView(columnVisibility: $columns) {
+                sidebar
+            } detail: {
+                NavigationStack { SettingsView() }
             }
-            .listStyle(.sidebar)
-            .navigationTitle("LemonGalaxy")
-            .safeAreaInset(edge: .bottom) {
-                if let u = account.user {
-                    HStack(spacing: 8) {
-                        StatusDot(color: account.clientState == .online ? p.success : p.warning, size: 7)
-                        Text(u.displayName.isEmpty ? u.username : u.displayName).font(.footnote).foregroundStyle(p.secondaryText)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                }
-            }
-        } detail: {
-            if app.sessionsShown && !sessions.items.isEmpty {
-                SessionsView(store: sessions)
-            } else {
+            .navigationSplitViewStyle(.balanced)
+        } else {
+            NavigationSplitView(columnVisibility: $columns) {
+                sidebar
+            } content: {
                 PageView(tab: app.tab)
+                    .environment(\.splitLayout, true)
+                    .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
+            } detail: {
+                detail
+            }
+            .navigationSplitViewStyle(.balanced)
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        if app.sessionsShown && !sessions.items.isEmpty {
+            SessionsView(store: sessions)
+        } else {
+            switch app.tab {
+            case .files: NavigationStack { FilesDetailView() }
+            case .ai: NavigationStack { AIDetailView() }
+            default:
+                Text(loc("split.selectItem"))
+                    .foregroundStyle(p.tertiaryText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(p.background)
             }
         }
-        .navigationSplitViewStyle(.balanced)
+    }
+
+    private var sidebar: some View {
+        List {
+            Section {
+                ForEach(MainTab.allCases) { t in
+                    sidebarRow(selected: !(app.sessionsShown && !sessions.items.isEmpty) && app.tab == t) {
+                        Label(loc(t.titleKey), systemImage: t.icon)
+                    } action: {
+                        app.tab = t
+                        app.sessionsShown = false
+                    }
+                }
+            }
+            if !sessions.items.isEmpty {
+                Section(loc("session.title")) {
+                    ForEach(sessions.items) { item in
+                        sidebarRow(selected: app.sessionsShown && sessions.active?.id == item.id) {
+                            Label(sessions.title(item), systemImage: item.icon).lineLimit(1)
+                        } action: {
+                            sessions.activeId = item.id
+                            app.sessionsShown = true
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) { sessions.close(item.id) } label: { Label(loc("common.close"), systemImage: "xmark") }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationTitle("LemonGalaxy")
+        .safeAreaInset(edge: .bottom) {
+            if let u = account.user {
+                HStack(spacing: 8) {
+                    StatusDot(color: account.clientState == .online ? p.success : p.warning, size: 7)
+                    Text(u.displayName.isEmpty ? u.username : u.displayName).font(.footnote).foregroundStyle(p.secondaryText)
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+            }
+        }
     }
 
     private func sidebarRow<L: View>(selected: Bool, @ViewBuilder label: () -> L, action: @escaping () -> Void) -> some View {
         Button(action: action) { label().frame(maxWidth: .infinity, alignment: .leading) }
             .buttonStyle(.plain)
-            .listRowBackground(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selected ? p.accent.opacity(0.18) : Color.clear).padding(.horizontal, 8))
-            .foregroundStyle(selected ? p.accent : p.text)
+            .listRowBackground(Capsule().fill(selected ? p.accent : Color.clear).padding(.horizontal, 8))
+            .foregroundStyle(selected ? p.accentText : p.text)
+    }
+}
+
+private struct SplitLayoutKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// iPad 三栏的中间列：列表页只显示列表，点开的内容放到右侧详情（不在本栏里压栈）
+    var splitLayout: Bool {
+        get { self[SplitLayoutKey.self] }
+        set { self[SplitLayoutKey.self] = newValue }
     }
 }
 
@@ -224,7 +264,8 @@ struct LockView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(systemName: "lock.fill").font(.system(size: 40)).foregroundStyle(p.accent)
+            AppMark(size: 72)
+            Image(systemName: "lock.fill").font(.system(size: 20)).foregroundStyle(p.secondaryText)
             Text(loc("lock.title")).font(.title3.weight(.semibold)).foregroundStyle(p.text)
             Button(loc("lock.unlock"), action: unlock).buttonStyle(PrimaryButtonStyle()).frame(maxWidth: 260)
         }
@@ -265,7 +306,7 @@ struct AppOverlays: ViewModifier {
                     ToastView(toast: t)
                         .padding(.top, 8)
                         .transition(.move(edge: .top).combined(with: .opacity))
-                        .onTapGesture { app.toast = nil }
+                        .onTapGesture { app.dismissToast() }
                 }
             }
             .sheet(item: Binding(get: { active ? app.currentSecret : nil }, set: { _ in })) { req in

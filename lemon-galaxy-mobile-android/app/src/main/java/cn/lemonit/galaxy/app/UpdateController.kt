@@ -32,6 +32,8 @@ class UpdateController(
     private val appContext: Context?,
     private val currentVersion: () -> String,
     private val toast: (String) -> Unit,
+    /** 出错提示（红色叹号）；不给时同普通提示。 */
+    private val toastError: (String) -> Unit = toast,
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -60,7 +62,7 @@ class UpdateController(
             } catch (e: Exception) {
                 val msg = str(R.string.update_check_failed, e.userMessage())
                 _state.value = UpdateState.Failed(msg, null)
-                toast(msg)
+                toastError(msg)
             }
         }
     }

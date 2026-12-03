@@ -58,8 +58,7 @@ struct RemoteNoticeView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DockColors.notice))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(DockColors.line, lineWidth: 1))
+        .galaxyGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), dark: true)
         .accessibilityElement(children: .combine)
     }
 }
@@ -83,7 +82,7 @@ struct RecordingBadge: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(Capsule().fill(DockColors.handle))
+        .galaxyGlass(in: Capsule(), dark: true)
     }
 }
 
@@ -94,15 +93,17 @@ enum RecordingClock {
 }
 
 /// 远程桌面深色浮层的配色（与安卓端 DockColors 相同）
+/// 远程桌面浮层（永远深色）的颜色。浮层本身是深色液态玻璃（galaxyGlass dark），
+/// 选中 / 开启态用用户配色的深色值（RemoteScreen 打开时设定），与安卓一致。
 enum DockColors {
-    static let bg = Color(hex: "#1B1E2B").opacity(0.95)
-    static let handle = Color(hex: "#1B1E2B").opacity(0.9)
-    static let notice = Color(hex: "#1B1E2B").opacity(0.9)
-    static let line = Color.white.opacity(0.14)
-    static let chip = Color.white.opacity(0.08)
-    static let accent = Color(hex: "#C6E35A")
-    static let onAccent = Color(hex: "#1B1E2B")
-    static let danger = Color(hex: "#FF7A85")
+    static let bg = Color(hex: "#202022").opacity(0.72)
+    static let handle = Color(hex: "#202022").opacity(0.72)
+    static let notice = Color(hex: "#202022").opacity(0.72)
+    static let line = Color.white.opacity(0.16)
+    static let chip = Color.white.opacity(0.10)
+    static var accent = Palettes.accentOnDark("galaxy").accent
+    static var onAccent = Palettes.accentOnDark("galaxy").text
+    static let danger = Color(hex: "#FF4245")
     static let record = Color(hex: "#FF4D4F")
     static let dim = Color.white.opacity(0.62)
     static let disabled = Color.white.opacity(0.35)

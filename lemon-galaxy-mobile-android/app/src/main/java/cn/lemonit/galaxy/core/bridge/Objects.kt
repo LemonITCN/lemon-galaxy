@@ -15,6 +15,9 @@ package cn.lemonit.galaxy.core.bridge
 /** 顶层函数与 GalaxyClient 构造器（ffi.md 第 1、2 节）。由 CoreProvider 选择实现。 */
 interface GalaxyCore {
     fun coreVersion(): String
+
+    /** 内核日志文件（数据目录下 logs/core.log）；模拟内核没有。 */
+    fun logPath(): String? = null
     fun coreInit(config: CoreConfig)
 
     /** 运行时切换界面语言（影响内核返回的错误文字）。 */

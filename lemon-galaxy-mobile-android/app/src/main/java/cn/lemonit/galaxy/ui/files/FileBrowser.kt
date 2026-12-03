@@ -12,7 +12,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class SortKey { NAME, SIZE, MODIFIED }
+enum class SortKey(val key: String) {
+    NAME("name"), SIZE("size"), MODIFIED("modified");
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key } ?: NAME
+    }
+}
+
+/** 面包屑里的一段：显示名与它的完整路径。 */
+data class PathCrumb(val name: String, val path: String)
 
 data class FileBrowserState(
     val path: String = "",
@@ -23,7 +32,25 @@ data class FileBrowserState(
     val sort: SortKey = SortKey.NAME,
     val descending: Boolean = false,
     val showHidden: Boolean = false,
+    /** 搜索结果（null 表示没在搜索）与搜索中标记 */
+    val searchResults: List<FileEntry>? = null,
+    val searching: Boolean = false,
 ) {
+    /** 当前路径拆成的面包屑：第一段是根目录「/」。 */
+    val crumbs: List<PathCrumb>
+        get() {
+            if (path.isEmpty()) return emptyList()
+            val out = mutableListOf(PathCrumb("/", "/"))
+            var acc = ""
+            path.trim('/').split('/').filter { it.isNotEmpty() }.forEach { part ->
+                acc += "/$part"
+                out += PathCrumb(part, acc)
+            }
+            return out
+        }
+
+    val canGoUp: Boolean get() = path.isNotEmpty() && path != "/"
+
     /** 排序后的可见条目：文件夹在前。 */
     val visible: List<FileEntry>
         get() {
@@ -44,8 +71,11 @@ class FileBrowserController(
     private val conn: ConnectionManager,
     private val scope: CoroutineScope,
     private val onError: (String) -> Unit,
+    initialSort: SortKey = SortKey.NAME,
+    initialDescending: Boolean = false,
+    initialShowHidden: Boolean = false,
 ) {
-    private val _state = MutableStateFlow(FileBrowserState())
+    private val _state = MutableStateFlow(FileBrowserState(sort = initialSort, descending = initialDescending, showHidden = initialShowHidden))
     val state: StateFlow<FileBrowserState> = _state.asStateFlow()
 
     fun start() {
@@ -62,7 +92,7 @@ class FileBrowserController(
     }
 
     fun open(path: String) {
-        _state.update { it.copy(loading = true, error = null) }
+        _state.update { it.copy(loading = true, error = null, searchResults = null, searching = false) }
         scope.launch {
             try {
                 val list = conn.files(target).list(path)
@@ -83,6 +113,28 @@ class FileBrowserController(
 
     fun setSort(sort: SortKey) = _state.update { if (it.sort == sort) it.copy(descending = !it.descending) else it.copy(sort = sort, descending = sort != SortKey.NAME) }
     fun toggleHidden() = _state.update { it.copy(showHidden = !it.showHidden) }
+    fun setDescending(on: Boolean) = _state.update { it.copy(descending = on) }
+
+    /** 在当前目录下按名称（[content] 为真时按内容）搜索；空字符串收起结果。 */
+    fun search(pattern: String, content: Boolean) {
+        if (pattern.isBlank()) {
+            clearSearch()
+            return
+        }
+        val root = _state.value.path
+        _state.update { it.copy(searching = true) }
+        scope.launch {
+            try {
+                val found = conn.files(target).search(root, pattern.trim(), content)
+                _state.update { it.copy(searchResults = found, searching = false) }
+            } catch (e: Exception) {
+                _state.update { it.copy(searching = false) }
+                e.userMessage().takeIf { it.isNotEmpty() }?.let(onError)
+            }
+        }
+    }
+
+    fun clearSearch() = _state.update { it.copy(searchResults = null, searching = false) }
 
     private fun op(block: suspend () -> Unit) {
         scope.launch {

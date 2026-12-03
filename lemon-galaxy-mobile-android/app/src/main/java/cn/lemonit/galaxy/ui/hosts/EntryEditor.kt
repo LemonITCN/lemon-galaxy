@@ -1,35 +1,15 @@
 package cn.lemonit.galaxy.ui.hosts
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,10 +17,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import cn.lemonit.galaxy.R
 import cn.lemonit.galaxy.app.EntryKind
@@ -49,13 +29,27 @@ import cn.lemonit.galaxy.core.bridge.DeviceKind
 import cn.lemonit.galaxy.core.bridge.SshAuth
 import cn.lemonit.galaxy.core.bridge.VaultData
 import cn.lemonit.galaxy.core.bridge.VaultEntry
-import cn.lemonit.galaxy.ui.components.GalaxyTopBar
+import cn.lemonit.galaxy.ui.components.BarTextButton
+import cn.lemonit.galaxy.ui.components.FieldRow
+import cn.lemonit.galaxy.ui.components.GroupedSection
 import cn.lemonit.galaxy.ui.components.InfoButton
+import cn.lemonit.galaxy.ui.components.InlinePage
+import cn.lemonit.galaxy.ui.components.ListRow
+import cn.lemonit.galaxy.ui.components.MenuPickerRow
+import cn.lemonit.galaxy.ui.components.PageMargin
+import cn.lemonit.galaxy.ui.components.SegmentedControl
+import cn.lemonit.galaxy.ui.components.ToggleRow
+import cn.lemonit.galaxy.ui.components.relativeTime
+import cn.lemonit.galaxy.ui.icons.Lucide
+import cn.lemonit.galaxy.ui.theme.Galaxy
 import cn.lemonit.galaxy.ui.theme.TerminalTheme
 
 private fun tagsOf(s: String) = s.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
-/** SSH / RDP / 凭据 / 片段 / 设备别名的编辑页。 */
+/**
+ * SSH / RDP / 凭据 / 片段 / 设备的编辑页（两端同一表单）：分组表单行，导航栏右上「保存」，删除在表单最下面。
+ * 名称可以留空（保存时用地址）；SSH / RDP / 设备可直接在这里收藏；凭据可从文件导入私钥；设备页带只读信息。
+ */
 @Composable
 fun EntryEditorScreen(
     kind: EntryKind,
@@ -82,40 +76,45 @@ fun EntryEditorScreen(
     // 各类表单的字段集中放在一个可变状态里
     val f = remember { FormState.from(kind, entry?.data, deviceId) }
     val valid = f.valid(kind)
-    Scaffold(
-        topBar = {
-            GalaxyTopBar(
-                title = title,
-                onBack = onBack,
-                actions = {
-                    if (onDelete != null && !isNew) {
-                        IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, stringResource(R.string.delete)) }
-                    }
-                    TextButton(enabled = valid, onClick = {
-                        onSave(f.build(kind, entry?.data), folder)
-                        onBack()
-                    }) { Text(stringResource(R.string.save)) }
-                },
-            )
+    InlinePage(
+        title,
+        onBack = onBack,
+        actions = {
+            BarTextButton(stringResource(R.string.save), {
+                onSave(f.build(kind), folder)
+                onBack()
+            }, enabled = valid, prominent = true)
         },
     ) { pad ->
-        Column(
-            Modifier.padding(pad).fillMaxSize().imePadding().verticalScroll(rememberScrollState()),
+        LazyColumn(
+            Modifier.fillMaxSize().imePadding(),
+            contentPadding = PaddingValues(top = pad.calculateTopPadding() + 8.dp, bottom = pad.calculateBottomPadding() + 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                when (kind) {
-                    EntryKind.SSH -> SshForm(f, data, themes)
-                    EntryKind.RDP -> RdpForm(f, data)
-                    EntryKind.CREDENTIAL -> CredentialForm(f)
-                    EntryKind.SNIPPET -> SnippetForm(f)
-                    EntryKind.DEVICE -> DeviceForm(f, data, deviceId)
+            item {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 0.dp)) {
+                    androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+                        when (kind) {
+                            EntryKind.SSH -> SshForm(f, data, themes)
+                            EntryKind.RDP -> RdpForm(f, data)
+                            EntryKind.CREDENTIAL -> CredentialForm(f)
+                            EntryKind.SNIPPET -> SnippetForm(f)
+                            EntryKind.DEVICE -> DeviceForm(f, data, deviceId)
+                        }
+                        if (kind == EntryKind.SSH || kind == EntryKind.RDP || kind == EntryKind.DEVICE) {
+                            GroupedSection {
+                                ToggleRow(stringResource(R.string.action_favorite), f.favorite, { f.favorite = it }, icon = Lucide.StarFill, iconBackground = Galaxy.colors.orange)
+                                FolderPicker(data, folder) { folder = it }
+                            }
+                        }
+                        TagsAndNote(f, kind)
+                        if (onDelete != null && !isNew) {
+                            GroupedSection {
+                                ListRow(stringResource(R.string.delete), titleColor = Galaxy.colors.red, icon = Lucide.Trash2, iconTint = Galaxy.colors.red, onClick = onDelete)
+                            }
+                        }
+                    }
                 }
-                if (kind != EntryKind.CREDENTIAL && kind != EntryKind.SNIPPET) {
-                    Spacer(Modifier.height(8.dp))
-                    FolderField(data, folder) { folder = it }
-                }
-                Spacer(Modifier.height(32.dp))
             }
         }
     }
@@ -140,33 +139,34 @@ class FormState {
     var passphrase by mutableStateOf("")
     var command by mutableStateOf("")
     var alias by mutableStateOf("")
-    var favorite = false
+    var favorite by mutableStateOf(false)
     var deviceId: String? = null
 
     val portValid get() = port.toIntOrNull()?.let { it in 1..65535 } == true
 
+    /** 名称可以留空（与 iOS 端一致）：SSH / RDP 保存时用地址，凭据 / 片段仍要名称。 */
     fun valid(kind: EntryKind) = when (kind) {
-        EntryKind.SSH -> label.isNotBlank() && host.isNotBlank() && portValid && username.isNotBlank() && (authKind != 1 || credentialId != null)
-        EntryKind.RDP -> label.isNotBlank() && host.isNotBlank() && portValid
+        EntryKind.SSH -> host.isNotBlank() && portValid && username.isNotBlank() && (authKind != 1 || credentialId != null)
+        EntryKind.RDP -> host.isNotBlank() && portValid
         EntryKind.CREDENTIAL -> label.isNotBlank()
         EntryKind.SNIPPET -> label.isNotBlank() && command.isNotBlank()
         EntryKind.DEVICE -> true
     }
 
-    fun build(kind: EntryKind, old: VaultData?): VaultData = when (kind) {
+    fun build(kind: EntryKind): VaultData = when (kind) {
         EntryKind.SSH -> VaultData.SshHost(
-            label.trim(), host.trim(), port.toInt().toUShort(), username.trim(),
+            label.trim().ifEmpty { host.trim() }, host.trim(), port.toInt().toUShort(), username.trim(),
             when (authKind) {
                 1 -> SshAuth.PrivateKey(credentialId!!)
                 2 -> SshAuth.Agent
                 3 -> SshAuth.Interactive
                 else -> SshAuth.Password(password.ifEmpty { null })
             },
-            jumpDevice, jumpHost, tagsOf(tags), note, (old as? VaultData.SshHost)?.favorite ?: false, theme,
+            jumpDevice, jumpHost, tagsOf(tags), note, favorite, theme,
         )
         EntryKind.RDP -> VaultData.RdpHost(
-            label.trim(), host.trim(), port.toInt().toUShort(), username.trim(), password.ifEmpty { null }, domain.trim().ifEmpty { null },
-            jumpDevice, tagsOf(tags), note, (old as? VaultData.RdpHost)?.favorite ?: false,
+            label.trim().ifEmpty { host.trim() }, host.trim(), port.toInt().toUShort(), username.trim(), password.ifEmpty { null }, domain.trim().ifEmpty { null },
+            jumpDevice, tagsOf(tags), note, favorite,
         )
         EntryKind.CREDENTIAL -> VaultData.Credential(label.trim(), username.trim(), password.ifEmpty { null }, privateKey.ifBlank { null }, passphrase.ifEmpty { null })
         EntryKind.SNIPPET -> VaultData.Snippet(label.trim(), command, tagsOf(tags))
@@ -186,10 +186,12 @@ class FormState {
                         SshAuth.Interactive -> authKind = 3
                     }
                     jumpDevice = d.jumpDeviceId; jumpHost = d.jumpHostId; tags = d.tags.joinToString(", "); note = d.note; theme = d.terminalTheme
+                    favorite = d.favorite
                 }
                 is VaultData.RdpHost -> {
                     label = d.label; host = d.host; port = d.port.toString(); username = d.username; password = d.password.orEmpty()
                     domain = d.domain.orEmpty(); jumpDevice = d.jumpDeviceId; tags = d.tags.joinToString(", "); note = d.note
+                    favorite = d.favorite
                 }
                 is VaultData.Credential -> {
                     label = d.label; username = d.username; password = d.password.orEmpty(); privateKey = d.privateKey.orEmpty(); passphrase = d.passphrase.orEmpty()
@@ -208,179 +210,200 @@ class FormState {
     }
 }
 
+private val Mono = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace)
+
 @Composable
-private fun Field(
-    value: String,
-    onChange: (String) -> Unit,
-    label: String,
-    mono: Boolean = false,
-    secret: Boolean = false,
-    number: Boolean = false,
-    lines: Int = 1,
-    error: String? = null,
-    modifier: Modifier = Modifier.fillMaxWidth(),
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = lines == 1,
-        minLines = lines,
-        maxLines = if (lines == 1) 1 else 12,
-        isError = error != null,
-        supportingText = error?.let { { Text(it) } },
-        textStyle = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodyLarge,
-        visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(
-            keyboardType = when {
-                number -> KeyboardType.Number
-                secret -> KeyboardType.Password
-                mono -> KeyboardType.Ascii
-                else -> KeyboardType.Text
-            },
-        ),
-        modifier = modifier.padding(vertical = 4.dp),
+private fun monoStyle() = Galaxy.type.body.merge(Mono)
+
+@Composable
+private fun FolderPicker(data: HostsData, folder: String?, onSelect: (String?) -> Unit) {
+    val options = listOf<String?>(null) + data.folders.map { it.id }.sortedBy { data.folderPath(it) }
+    val root = stringResource(R.string.move_root)
+    MenuPickerRow(
+        stringResource(R.string.field_folder), options, folder,
+        { id -> if (id == null) root else data.folderPath(id) },
+        onSelect,
+        icon = Lucide.FolderFill, iconBackground = Galaxy.colors.blue,
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun <T> DropdownField(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
-    var open by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(open, { open = it }, modifier.padding(vertical = 4.dp)) {
-        OutlinedTextField(
-            value = options.firstOrNull { it.first == selected }?.second.orEmpty(),
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(label) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
-            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
-        )
-        ExposedDropdownMenu(open, { open = false }) {
-            options.forEach { (v, text) ->
-                DropdownMenuItem(text = { Text(text) }, onClick = {
-                    onSelect(v)
-                    open = false
-                })
-            }
-        }
+private fun TagsAndNote(f: FormState, kind: EntryKind) {
+    if (kind == EntryKind.CREDENTIAL) return
+    GroupedSection {
+        FieldRow(f.tags, { f.tags = it }, "prod, web", label = stringResource(R.string.field_tags_short))
+        if (kind != EntryKind.SNIPPET) FieldRow(f.note, { f.note = it }, stringResource(R.string.field_note), singleLine = false, minLines = 2)
     }
 }
 
 @Composable
-private fun FolderField(data: HostsData, folder: String?, onSelect: (String?) -> Unit) {
-    val options = listOf<Pair<String?, String>>(null to stringResource(R.string.move_root)) +
-        data.folders.map { it.id to data.folderPath(it.id) }.sortedBy { it.second }
-    DropdownField(stringResource(R.string.field_folder), options, folder, onSelect, Modifier.fillMaxWidth())
+private fun HostRows(f: FormState) {
+    FieldRow(
+        f.host, { f.host = it.trim() }, "host.example.com",
+        label = stringResource(R.string.field_host), textStyle = monoStyle(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+    )
+    FieldRow(
+        f.port, { v -> f.port = v.filter(Char::isDigit).take(5) }, "",
+        label = stringResource(R.string.field_port), textStyle = monoStyle(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+    )
 }
 
 @Composable
-private fun TagsAndNote(f: FormState, withNote: Boolean = true) {
-    Field(f.tags, { f.tags = it }, stringResource(R.string.field_tags))
-    if (withNote) Field(f.note, { f.note = it }, stringResource(R.string.field_note), lines = 2)
-}
-
-@Composable
-private fun HostPort(f: FormState) {
-    Row {
-        Field(f.host, { f.host = it.trim() }, stringResource(R.string.field_host), mono = true, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(8.dp))
-        Field(
-            f.port, { v -> f.port = v.filter(Char::isDigit).take(5) }, stringResource(R.string.field_port), number = true,
-            error = if (f.port.isNotEmpty() && !f.portValid) stringResource(R.string.port_invalid) else null,
-            modifier = Modifier.width(110.dp),
-        )
-    }
-}
-
-@Composable
-private fun JumpField(f: FormState, data: HostsData, allowSsh: Boolean) {
+private fun JumpPicker(f: FormState, data: HostsData, allowSsh: Boolean) {
     val devices = data.devices.filter { it.kind != DeviceKind.MOBILE }
-    val options = buildList<Pair<String, String>> {
-        add("" to stringResource(R.string.jump_none))
-        devices.forEach { add("d:${it.id}" to stringResource(R.string.jump_device, data.deviceName(it.id))) }
-        if (allowSsh) data.sshHosts.forEach { add("s:${it.id}" to stringResource(R.string.jump_host, (it.data as VaultData.SshHost).label)) }
+    val options = buildList {
+        add("")
+        devices.forEach { add("d:${it.id}") }
+        if (allowSsh) data.sshHosts.forEach { add("s:${it.id}") }
     }
     val sel = f.jumpDevice?.let { "d:$it" } ?: f.jumpHost?.let { "s:$it" } ?: ""
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        DropdownField(stringResource(R.string.field_jump), options, sel, { v ->
+    val none = stringResource(R.string.jump_none)
+    MenuPickerRow(
+        stringResource(R.string.field_jump), options, sel,
+        { v ->
+            when {
+                v.startsWith("d:") -> data.deviceName(v.removePrefix("d:"))
+                v.startsWith("s:") -> (data.entry(v.removePrefix("s:"))?.data as? VaultData.SshHost)?.label ?: v
+                else -> none
+            }
+        },
+        { v ->
             f.jumpDevice = v.removePrefix("d:").takeIf { v.startsWith("d:") }
             f.jumpHost = v.removePrefix("s:").takeIf { v.startsWith("s:") }
-        }, Modifier.weight(1f))
-        InfoButton(stringResource(R.string.jump_info))
-    }
+        },
+        icon = Lucide.Route, iconBackground = Galaxy.colors.indigo,
+        titleAccessory = { InfoButton(stringResource(R.string.jump_info)) },
+    )
 }
 
 @Composable
 private fun SshForm(f: FormState, data: HostsData, themes: List<TerminalTheme>) {
-    Field(f.label, { f.label = it }, stringResource(R.string.field_label))
-    HostPort(f)
-    Field(f.username, { f.username = it.trim() }, stringResource(R.string.field_username), mono = true)
-    Spacer(Modifier.height(8.dp))
-    Text(stringResource(R.string.field_auth), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Spacer(Modifier.height(6.dp))
-    val authLabels = listOf(R.string.auth_password, R.string.auth_key, R.string.auth_agent, R.string.auth_interactive)
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        authLabels.forEachIndexed { i, l ->
-            SegmentedButton(
-                selected = f.authKind == i,
-                onClick = { f.authKind = i },
-                shape = SegmentedButtonDefaults.itemShape(i, authLabels.size),
-                label = { Text(stringResource(l), maxLines = 1) },
+    val portError = f.port.isNotEmpty() && !f.portValid
+    GroupedSection(footer = if (portError) stringResource(R.string.port_invalid) else null) {
+        FieldRow(f.label, { f.label = it }, stringResource(R.string.editor_label_auto), label = stringResource(R.string.field_label))
+        HostRows(f)
+        FieldRow(
+            f.username, { f.username = it.trim() }, "root",
+            label = stringResource(R.string.field_username), textStyle = monoStyle(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+        )
+    }
+    val authLabels = listOf(R.string.auth_password, R.string.auth_key, R.string.auth_agent, R.string.auth_interactive).map { stringResource(it) }
+    GroupedSection(header = stringResource(R.string.field_auth)) {
+        Box(Modifier.padding(horizontal = PageMargin, vertical = 12.dp)) {
+            SegmentedControl(authLabels, f.authKind, { f.authKind = it })
+        }
+        when (f.authKind) {
+            0 -> FieldRow(f.password, { f.password = it }, stringResource(R.string.field_password_optional), secure = true)
+            1 -> MenuPickerRow(
+                stringResource(R.string.field_credential),
+                listOf<String?>(null) + data.credentials.map { it.id },
+                f.credentialId,
+                { id -> id?.let { (data.entry(it)?.data as? VaultData.Credential)?.label } ?: "—" },
+                { f.credentialId = it },
             )
         }
     }
-    Spacer(Modifier.height(4.dp))
-    when (f.authKind) {
-        0 -> Field(f.password, { f.password = it }, stringResource(R.string.field_password_optional), secret = true)
-        1 -> DropdownField(
-            stringResource(R.string.field_credential),
-            data.credentials.map { it.id to (it.data as VaultData.Credential).label },
-            f.credentialId, { f.credentialId = it }, Modifier.fillMaxWidth(),
+    GroupedSection {
+        JumpPicker(f, data, allowSsh = true)
+        MenuPickerRow(
+            stringResource(R.string.field_terminal_theme),
+            listOf<String?>(null) + themes.map { it.id },
+            f.theme,
+            { id -> themes.firstOrNull { it.id == id }?.name ?: stringResource(R.string.use_default) },
+            { f.theme = it },
+            icon = Lucide.SquareTerminal, iconBackground = Galaxy.colors.gray,
         )
     }
-    JumpField(f, data, allowSsh = true)
-    DropdownField(
-        stringResource(R.string.field_terminal_theme),
-        listOf<Pair<String?, String>>(null to stringResource(R.string.use_default)) + themes.map { it.id to it.name },
-        f.theme, { f.theme = it }, Modifier.fillMaxWidth(),
-    )
-    TagsAndNote(f)
 }
 
 @Composable
 private fun RdpForm(f: FormState, data: HostsData) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Field(f.label, { f.label = it }, stringResource(R.string.field_label), modifier = Modifier.weight(1f))
-        InfoButton(stringResource(R.string.rdp_info))
+    val portError = f.port.isNotEmpty() && !f.portValid
+    GroupedSection(
+        footer = if (portError) stringResource(R.string.port_invalid) else null,
+        headerTrailing = { InfoButton(stringResource(R.string.rdp_info), size = 15.dp) },
+        header = "RDP",
+    ) {
+        FieldRow(f.label, { f.label = it }, stringResource(R.string.editor_label_auto), label = stringResource(R.string.field_label))
+        HostRows(f)
     }
-    HostPort(f)
-    Field(f.username, { f.username = it.trim() }, stringResource(R.string.field_username), mono = true)
-    Field(f.password, { f.password = it }, stringResource(R.string.field_password), secret = true)
-    Field(f.domain, { f.domain = it }, stringResource(R.string.field_domain), mono = true)
-    JumpField(f, data, allowSsh = false)
-    TagsAndNote(f)
+    GroupedSection {
+        FieldRow(
+            f.username, { f.username = it.trim() }, "",
+            label = stringResource(R.string.field_username), textStyle = monoStyle(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+        )
+        FieldRow(f.password, { f.password = it }, "", label = stringResource(R.string.field_password), secure = true)
+        FieldRow(f.domain, { f.domain = it }, "", label = stringResource(R.string.field_domain), textStyle = monoStyle())
+    }
+    GroupedSection { JumpPicker(f, data, allowSsh = false) }
 }
 
 @Composable
 private fun CredentialForm(f: FormState) {
-    Field(f.label, { f.label = it }, stringResource(R.string.field_label))
-    Field(f.username, { f.username = it.trim() }, stringResource(R.string.field_username), mono = true)
-    Field(f.password, { f.password = it }, stringResource(R.string.field_password), secret = true)
-    Field(f.privateKey, { f.privateKey = it }, stringResource(R.string.field_private_key), mono = true, lines = 5)
-    Field(f.passphrase, { f.passphrase = it }, stringResource(R.string.field_passphrase), secret = true)
+    val context = LocalContext.current
+    // 从文件导入私钥（与 iOS 端一致）：读成文字填进私钥框
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { f.privateKey = it.trim() + "\n" }
+    }
+    GroupedSection {
+        FieldRow(f.label, { f.label = it }, "", label = stringResource(R.string.field_label))
+        FieldRow(
+            f.username, { f.username = it.trim() }, "",
+            label = stringResource(R.string.field_username), textStyle = monoStyle(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+        )
+        FieldRow(f.password, { f.password = it }, "", label = stringResource(R.string.field_password), secure = true)
+    }
+    GroupedSection(header = stringResource(R.string.field_private_key)) {
+        FieldRow(
+            f.privateKey, { f.privateKey = it }, "-----BEGIN OPENSSH PRIVATE KEY-----",
+            singleLine = false, minLines = 5, textStyle = Galaxy.type.footnote.merge(Mono),
+        )
+        ListRow(
+            stringResource(R.string.editor_import_key),
+            icon = Lucide.FileText, iconTint = Galaxy.colors.accent, titleColor = Galaxy.colors.accent,
+            onClick = { pick.launch(arrayOf("*/*")) },
+        )
+        FieldRow(f.passphrase, { f.passphrase = it }, "", label = stringResource(R.string.field_passphrase), secure = true)
+    }
 }
 
 @Composable
 private fun SnippetForm(f: FormState) {
-    Field(f.label, { f.label = it }, stringResource(R.string.field_label))
-    Field(f.command, { f.command = it }, stringResource(R.string.field_command), mono = true, lines = 4)
-    TagsAndNote(f, withNote = false)
+    GroupedSection {
+        FieldRow(f.label, { f.label = it }, "", label = stringResource(R.string.field_label))
+    }
+    GroupedSection(header = stringResource(R.string.field_command)) {
+        FieldRow(f.command, { f.command = it }, "ls -la", singleLine = false, minLines = 4, textStyle = monoStyle())
+    }
 }
 
+/** 设备：只读信息（主机名、系统、架构、版本、状态）+ 别名。 */
 @Composable
 private fun DeviceForm(f: FormState, data: HostsData, deviceId: String?) {
     val d = deviceId?.let { data.device(it) }
-    Field(f.alias, { f.alias = it }, stringResource(R.string.field_alias) + (d?.let { "  (${it.hostname})" } ?: ""))
-    TagsAndNote(f)
+    if (d != null) {
+        val status = when {
+            d.online -> stringResource(R.string.status_online)
+            d.lanSeen -> stringResource(R.string.status_lan)
+            else -> stringResource(R.string.status_last_seen, relativeTime(d.lastSeenAt))
+        }
+        GroupedSection {
+            ListRow(stringResource(R.string.field_hostname), value = d.hostname)
+            ListRow(stringResource(R.string.qr_field_system), value = d.osVersion)
+            ListRow(stringResource(R.string.field_arch), value = d.arch)
+            ListRow(stringResource(R.string.about_version), value = d.appVersion)
+            ListRow(stringResource(R.string.field_status), value = status)
+        }
+    }
+    GroupedSection {
+        FieldRow(f.alias, { f.alias = it }, d?.hostname.orEmpty(), label = stringResource(R.string.field_alias))
+    }
 }

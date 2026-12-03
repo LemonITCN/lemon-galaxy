@@ -20,20 +20,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +38,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.lemonit.galaxy.R
+import cn.lemonit.galaxy.ui.components.ActivityIndicator
+import cn.lemonit.galaxy.ui.components.ButtonStyle
+import cn.lemonit.galaxy.ui.components.CircleGlyph
+import cn.lemonit.galaxy.ui.components.GroupedSection
+import cn.lemonit.galaxy.ui.components.InlinePage
+import cn.lemonit.galaxy.ui.components.IosButton
+import cn.lemonit.galaxy.ui.components.PageMargin
+import cn.lemonit.galaxy.ui.components.separatorInset
+import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.app.QrConfirmState
 import cn.lemonit.galaxy.app.QrProblem
 import cn.lemonit.galaxy.core.bridge.DeviceKind
@@ -57,7 +55,6 @@ import cn.lemonit.galaxy.core.bridge.Platform
 import cn.lemonit.galaxy.core.bridge.QrScanInfo
 import cn.lemonit.galaxy.core.bridge.UserInfo
 import cn.lemonit.galaxy.ui.components.ComputerIcon
-import cn.lemonit.galaxy.ui.components.GalaxyTopBar
 import cn.lemonit.galaxy.ui.components.deviceKindIcon
 import cn.lemonit.galaxy.ui.theme.Galaxy
 
@@ -126,8 +123,9 @@ fun QrConfirmScreen(
     onCancel: () -> Unit,
     onRescan: () -> Unit,
 ) {
-    Scaffold(topBar = { GalaxyTopBar(stringResource(R.string.qr_confirm_title), onBack = onCancel) }) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    val c = Galaxy.colors
+    InlinePage(stringResource(R.string.qr_confirm_title), onBack = onCancel) { pad ->
+        Box(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             when (state) {
                 QrConfirmState.Idle -> Unit
                 QrConfirmState.Checking -> Column(
@@ -135,9 +133,9 @@ fun QrConfirmScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    CircularProgressIndicator()
+                    ActivityIndicator(size = 28.dp)
                     Spacer(Modifier.height(16.dp))
-                    Text(stringResource(R.string.qr_checking), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.qr_checking), style = Galaxy.type.subheadline, color = c.secondaryLabel)
                 }
                 is QrConfirmState.Ready -> Request(state.info, account, approving = false, onApprove, onCancel)
                 is QrConfirmState.Approving -> Request(state.info, account, approving = true, onApprove, onCancel)
@@ -161,23 +159,19 @@ private fun Request(info: QrScanInfo, account: UserInfo?, approving: Boolean, on
         val pinned = maxHeight >= 560.dp
         Column(Modifier.fillMaxSize().then(if (pinned) Modifier else Modifier.verticalScroll(rememberScrollState()))) {
             Column(
-                (if (pinned) Modifier.weight(1f).verticalScroll(rememberScrollState()) else Modifier).fillMaxWidth().padding(horizontal = 20.dp),
+                (if (pinned) Modifier.weight(1f).verticalScroll(rememberScrollState()) else Modifier).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 RequestDetails(info, account, platform, kindLabel)
             }
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp)) {
-                Button(onClick = onApprove, enabled = !approving, modifier = Modifier.fillMaxWidth().height(50.dp).testTag("qr_approve")) {
-                    if (approving) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
-                    } else {
-                        Text(stringResource(R.string.qr_approve), fontSize = 16.sp)
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = onCancel, enabled = !approving, modifier = Modifier.fillMaxWidth().height(50.dp)) {
-                    Text(stringResource(R.string.cancel), fontSize = 16.sp)
-                }
+                IosButton(
+                    stringResource(R.string.qr_approve), onApprove,
+                    loading = approving,
+                    modifier = Modifier.testTag("qr_approve"),
+                )
+                Spacer(Modifier.height(10.dp))
+                IosButton(stringResource(R.string.cancel), onCancel, enabled = !approving, style = ButtonStyle.Neutral)
             }
         }
     }
@@ -185,48 +179,40 @@ private fun Request(info: QrScanInfo, account: UserInfo?, approving: Boolean, on
 
 @Composable
 private fun RequestDetails(info: QrScanInfo, account: UserInfo?, platform: Platform?, kindLabel: String?) {
-    Spacer(Modifier.height(28.dp))
+    val c = Galaxy.colors
+    Spacer(Modifier.height(20.dp))
     Box(
-        Modifier.size(84.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+        Modifier.size(88.dp).clip(RoundedCornerShape(24.dp)).background(c.accent.copy(alpha = if (c.isDark) 0.22f else 0.13f)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(deviceIcon(info), null, Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        Icon(deviceIcon(info), null, Modifier.size(46.dp), tint = c.accent)
     }
     Spacer(Modifier.height(16.dp))
     Text(
         info.deviceName,
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.SemiBold,
+        style = Galaxy.type.title2,
+        color = c.label,
         textAlign = TextAlign.Center,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 20.dp),
     )
     Spacer(Modifier.height(4.dp))
     Text(
         listOfNotNull(kindLabel, platformName(platform, info.platform).takeIf { it.isNotBlank() }).joinToString(" · "),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = Galaxy.type.subheadline,
+        color = c.secondaryLabel,
     )
     Spacer(Modifier.height(24.dp))
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
-    ) {
-        val rows = buildList {
-            add(Triple(stringResource(R.string.qr_field_system), info.osVersion, false))
-            add(Triple(stringResource(R.string.qr_field_app_version), info.appVersion, true))
-            add(Triple(stringResource(R.string.qr_field_ip), info.ip, true))
-            if (account != null) add(Triple(stringResource(R.string.qr_field_account), accountText(account), false))
-        }.filter { it.second.isNotBlank() }
-        rows.forEachIndexed { i, (label, value, mono) ->
-            if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            DetailRow(label, value, mono)
-        }
+    val rows = buildList {
+        add(Triple(stringResource(R.string.qr_field_system), info.osVersion, false))
+        add(Triple(stringResource(R.string.qr_field_app_version), info.appVersion, true))
+        add(Triple(stringResource(R.string.qr_field_ip), info.ip, true))
+        if (account != null) add(Triple(stringResource(R.string.qr_field_account), accountText(account), false))
+    }.filter { it.second.isNotBlank() }
+    GroupedSection {
+        rows.forEach { (label, value, mono) -> DetailRow(label, value, mono) }
     }
-    Spacer(Modifier.height(16.dp))
     Notice(info.grantsControl)
     Spacer(Modifier.height(16.dp))
 }
@@ -237,12 +223,14 @@ private fun accountText(u: UserInfo): String =
 
 @Composable
 private fun DetailRow(label: String, value: String, mono: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.Top) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val c = Galaxy.colors
+    Row(Modifier.separatorInset(PageMargin).fillMaxWidth().padding(horizontal = PageMargin, vertical = 13.dp), verticalAlignment = Alignment.Top) {
+        Text(label, style = Galaxy.type.body, color = c.label)
         Spacer(Modifier.width(16.dp))
         Text(
             value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = Galaxy.type.body,
+            color = c.secondaryLabel,
             fontFamily = if (mono) FontFamily.Monospace else null,
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1f),
@@ -253,45 +241,47 @@ private fun DetailRow(label: String, value: String, mono: Boolean) {
 /** 确认后会发生什么：能远程控制时用醒目的颜色。 */
 @Composable
 private fun Notice(grantsControl: Boolean) {
-    val color = if (grantsControl) Galaxy.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant
+    val c = Galaxy.colors
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (grantsControl) Galaxy.colors.warning.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainer)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = PageMargin)
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (grantsControl) c.orange.copy(alpha = if (c.isDark) 0.2f else 0.12f) else c.cell)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(if (grantsControl) Icons.Rounded.AdminPanelSettings else Icons.Outlined.Info, null, Modifier.size(20.dp), tint = color)
+        Icon(if (grantsControl) Lucide.ShieldUser else Lucide.Info, null, Modifier.size(20.dp), tint = if (grantsControl) c.orange else c.secondaryLabel)
         Spacer(Modifier.width(10.dp))
         Text(
             stringResource(if (grantsControl) R.string.qr_grants_control else R.string.qr_grants_login),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            style = Galaxy.type.subheadline,
+            color = c.label,
         )
     }
 }
 
 @Composable
 private fun Failed(message: String, onRescan: () -> Unit, onBack: () -> Unit) {
+    val c = Galaxy.colors
     Column(Modifier.widthIn(max = 520.dp).fillMaxSize()) {
         Column(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.height(16.dp))
-            Text(stringResource(R.string.qr_failed_title), style = MaterialTheme.typography.titleMedium)
+            CircleGlyph(Glyphs.Exclamation, c.red, size = 56.dp, iconScale = 0.5f)
+            Spacer(Modifier.height(18.dp))
+            Text(stringResource(R.string.qr_failed_title), style = Galaxy.type.title3, color = c.label)
             if (message.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text(message, style = Galaxy.type.subheadline, color = c.secondaryLabel, textAlign = TextAlign.Center)
             }
         }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp)) {
-            Button(onClick = onRescan, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text(stringResource(R.string.qr_rescan), fontSize = 16.sp) }
-            Spacer(Modifier.height(8.dp))
-            TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text(stringResource(R.string.back), fontSize = 16.sp) }
+            IosButton(stringResource(R.string.qr_rescan), onRescan)
+            Spacer(Modifier.height(10.dp))
+            IosButton(stringResource(R.string.back), onBack, style = ButtonStyle.Plain)
         }
     }
 }

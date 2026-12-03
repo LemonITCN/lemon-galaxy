@@ -31,6 +31,7 @@ struct TerminalScreen: View {
     @Environment(\.loc) private var loc
     @State private var showSnippets = false
     @State private var line = ""
+    @State private var keyboardShown = false
 
     var body: some View {
         let theme = TerminalTheme.named(app.settings.terminalTheme)
@@ -42,7 +43,13 @@ struct TerminalScreen: View {
                 statusOverlay
             }
             if session.inputBox { inputBox }
+            // 键盘收起时底部也有快捷键条（键盘弹出时它挂在键盘上方）
+            if !keyboardShown {
+                KeyBarHost(bar: session.dockedKeyBar).frame(height: 46)
+            }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardShown = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardShown = false }
         .background(Color(uiColor: session.view.backgroundColor ?? theme.uiBackground).ignoresSafeArea())
         .sheet(isPresented: $showSnippets) {
             SnippetPicker { text, run in
@@ -185,5 +192,25 @@ struct SnippetPicker: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(loc("common.close")) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// 把快捷键条（UIInputView）放进 SwiftUI 布局里
+struct KeyBarHost: UIViewRepresentable {
+    let bar: KeyBarView
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.addSubview(bar)
+        bar.frame = v.bounds
+        bar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        return v
+    }
+    func updateUIView(_ v: UIView, context: Context) {
+        if bar.superview !== v {
+            v.subviews.forEach { $0.removeFromSuperview() }
+            v.addSubview(bar)
+            bar.frame = v.bounds
+            bar.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
     }
 }

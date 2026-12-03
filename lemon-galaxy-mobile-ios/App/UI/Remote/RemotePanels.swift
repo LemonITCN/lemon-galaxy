@@ -26,8 +26,7 @@ struct DockPanelView: View {
                 }
             }
         }
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(DockColors.bg))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(DockColors.line, lineWidth: 1))
+        .galaxyGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), dark: true)
         // 吃掉面板内空白处的点按，不穿透到下面的收起层
         .contentShape(Rectangle())
         .onTapGesture {}
@@ -128,7 +127,7 @@ struct DockChip: View {
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity)
         .frame(height: 36)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected && enabled ? DockColors.accent : DockColors.chip))
+        .background(Capsule().fill(selected && enabled ? DockColors.accent : DockColors.chip))
         .contentShape(Rectangle())
     }
 }
@@ -243,12 +242,18 @@ private struct DisplayCard: View {
     let action: () -> Void
     @Environment(\.loc) private var loc
 
+    /// 放不下时只在标识之间换行，标识本身不拆开（「我加的」不会断成「我 / 加的」；与安卓一致）
     private var detail: String {
         var s: String = "\(display.width)×\(display.height)"
-        if display.primary { s += " · " + loc("remote.primary") }
-        if display.isVirtual { s += " · " + loc("remote.virtual") }
-        if mine { s += " · " + loc("remote.vdMine") }
+        if display.primary { s += " · " + Self.unbreakable(loc("remote.primary")) }
+        if display.isVirtual { s += " · " + Self.unbreakable(loc("remote.virtual")) }
+        if mine { s += " · " + Self.unbreakable(loc("remote.vdMine")) }
         return s
+    }
+
+    /// 空格换成不换行空格，字与字之间加零宽连接符（中文默认每个字之间都能换行）
+    static func unbreakable(_ text: String) -> String {
+        text.replacingOccurrences(of: " ", with: "\u{00A0}").map(String.init).joined(separator: "\u{2060}")
     }
 
     var body: some View {
@@ -288,8 +293,8 @@ private struct DisplayCard: View {
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(selected ? DockColors.accent : Color.white.opacity(0.14)))
             VStack(alignment: .leading, spacing: 1) {
                 Text(display.name).font(.caption).foregroundStyle(.white).lineLimit(1)
-                Text(detail).font(.system(size: 11).monospacedDigit()).foregroundStyle(DockColors.dim).lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                Text(detail).font(.system(size: 11).monospacedDigit()).foregroundStyle(DockColors.dim).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.leading, 10)
@@ -298,8 +303,8 @@ private struct DisplayCard: View {
         .padding(.vertical, 8)
         // 虚拟屏的副标题多两个标识，卡片放宽一些
         .frame(minWidth: 128, maxWidth: display.isVirtual ? 220 : 180, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selected ? DockColors.accent.opacity(0.14) : DockColors.chip))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(selected ? DockColors.accent : .clear, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(selected ? DockColors.accent.opacity(0.18) : DockColors.chip))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(selected ? DockColors.accent : .clear, lineWidth: 1))
     }
 }
 
@@ -416,8 +421,8 @@ struct ToolsPanel: View {
 
     private var privacy: ToolItem {
         let on = session.privacyOn
-        return ToolItem(id: "privacy", icon: on ? "eye.slash.fill" : "eye.slash", label: loc("remote.privacy"),
-                        active: on, enabled: !session.privacyBusy) { session.setPrivacy(!on) }
+        return ToolItem(id: "privacy", icon: on ? "eye.slash.fill" : "eye.slash", label: loc(on ? "remote.privacyOnLabel" : "remote.privacy"),
+                        active: on, enabled: session.privacyAllowed && !session.privacyBusy) { session.setPrivacy(!on) }
     }
 
     private var record: ToolItem {
@@ -463,7 +468,7 @@ private struct ToolTile: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .frame(height: 68)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(bg))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(bg))
         .contentShape(Rectangle())
     }
 

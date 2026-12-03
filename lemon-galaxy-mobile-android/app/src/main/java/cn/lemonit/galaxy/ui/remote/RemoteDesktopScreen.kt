@@ -31,17 +31,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardBackspace
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -71,6 +62,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -85,7 +78,31 @@ import cn.lemonit.galaxy.core.bridge.Platform
 import cn.lemonit.galaxy.core.bridge.PointerButton
 import cn.lemonit.galaxy.core.bridge.RecordingInfo
 import cn.lemonit.galaxy.data.VideoQuality
+import cn.lemonit.galaxy.ui.components.ActivityIndicator
+import cn.lemonit.galaxy.ui.components.AlertAction
+import cn.lemonit.galaxy.ui.components.AlertRole
 import cn.lemonit.galaxy.ui.components.Clock
+import cn.lemonit.galaxy.ui.components.IosAlert
+import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.icons.Lucide
+import cn.lemonit.galaxy.ui.theme.Galaxy
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
+import androidx.compose.ui.platform.LocalHapticFeedback
 import cn.lemonit.galaxy.ui.components.formatBytes
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -129,6 +146,9 @@ interface RemoteActions {
 
     /** 删掉自己加的虚拟屏。 */
     fun onRemoveVirtualDisplay(id: UInt) = Unit
+
+    /** 收起画面回到主界面（手机上；会话在后台照常运行，由外壳接管）。 */
+    fun onMinimize() = Unit
 }
 
 private fun click(button: PointerButton, x: Int, y: Int) = listOf(
@@ -178,6 +198,8 @@ fun RemoteDesktopScreen(
     val vdAddedText = stringResource(R.string.rd_vd_added)
     val vdRemovedText = stringResource(R.string.rd_vd_removed)
     val zoomNotice by rememberUpdatedState { v: Viewport -> notice = Notice(String.format(zoomText, (v.zoom * 100).roundToInt())) }
+    val haptic = LocalHapticFeedback.current
+    val viewOnlyText = stringResource(R.string.rd_view_only)
 
     fun showDisplay(d: DisplayInfo) {
         val list = currentUi.displays
@@ -188,7 +210,58 @@ fun RemoteDesktopScreen(
         )
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
+    // 外接键盘：画面根部先看到物理键盘的按键（软键盘的按键交给输入框），按 HID 用法码直通
+    val rootFocus = remember { FocusRequester() }
+    val heldKeys = remember { HashSet<UInt>() }
+    fun hardwareKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        val ne = e.nativeKeyEvent
+        if (ne.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD || ne.device?.isVirtual == true) return false
+        val usage = Hid.fromKeyCode(ne.keyCode) ?: return false
+        val down = when (e.type) {
+            KeyEventType.KeyDown -> true
+            KeyEventType.KeyUp -> false
+            else -> return false
+        }
+        // 按住不放的自动重复交给被控端自己做
+        if (down && ne.repeatCount > 0) return true
+        if (currentUi.status != RemoteStatus.STREAMING) return true
+        val events = mutableListOf<InputEvent>()
+        // 普通键：先按事件里的修饰键状态对齐，漏掉的抬起在这里补上，远端不会一直卡着 Ctrl / Shift（与 iOS 一致）
+        if (!Hid.isModifier(usage)) {
+            listOf(
+                Triple(e.isCtrlPressed, Hid.CTRL, Hid.CTRL_R),
+                Triple(e.isShiftPressed, Hid.SHIFT, Hid.SHIFT_R),
+                Triple(e.isAltPressed, Hid.ALT, Hid.ALT_R),
+                Triple(e.isMetaPressed, Hid.GUI, Hid.GUI_R),
+            ).forEach { (on, left, right) ->
+                if (!on) {
+                    listOf(left, right).forEach { u -> if (heldKeys.remove(u)) events += InputEvent.Key(u, false) }
+                } else if (left !in heldKeys && right !in heldKeys) {
+                    heldKeys += left
+                    events += InputEvent.Key(left, true)
+                }
+            }
+        }
+        if (down) heldKeys += usage else heldKeys -= usage
+        events += InputEvent.Key(usage, down)
+        currentActions.onInput(events)
+        return true
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (heldKeys.isNotEmpty()) currentActions.onInput(heldKeys.map { InputEvent.Key(it, false) })
+            heldKeys.clear()
+        }
+    }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .imePadding()
+            .onPreviewKeyEvent(::hardwareKey)
+            .focusRequester(rootFocus)
+            .focusable(),
+    ) {
         val cw = with(density) { maxWidth.toPx() }
         val ch = with(density) { maxHeight.toPx() }
         // 视图或被控分辨率变化：旋转保持倍数与中心，换分辨率回到适应屏幕（不在组合期订阅缩放，缩放只触发重新摆放）
@@ -259,6 +332,8 @@ fun RemoteDesktopScreen(
 
                 override fun longPress(at: Offset) {
                     if (!currentUi.mouseMode) {
+                        // 长按右键：轻震一下（与 iOS 一致）
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         val (x, y) = remote(at)
                         send(click(PointerButton.RIGHT, x, y))
                     }
@@ -303,11 +378,22 @@ fun RemoteDesktopScreen(
                     }
                 }
 
+                /** 不足一个被控像素的滚动余量（放大后慢慢滑也不会丢，与 iOS 一致） */
+                var scrollRestX = 0f
+                var scrollRestY = 0f
+
                 override fun scroll(dx: Float, dy: Float) {
                     // 像触控板「自然滚动」：手指上推 = 内容跟着上移。协议里 dy 为正是滚轮往上推（内容下移），
                     // 所以手指位移直接作为滚动量；按视图像素换算成被控像素
                     val k = state.viewport.remotePerViewPx()
-                    send(listOf(InputEvent.Wheel((dx * k).roundToInt(), (dy * k).roundToInt())))
+                    scrollRestX += dx * k
+                    scrollRestY += dy * k
+                    val sx = scrollRestX.toInt()
+                    val sy = scrollRestY.toInt()
+                    if (sx == 0 && sy == 0) return
+                    scrollRestX -= sx
+                    scrollRestY -= sy
+                    send(listOf(InputEvent.Wheel(sx, sy)))
                 }
 
                 override fun pinch(factor: Float, from: Offset, to: Offset) {
@@ -325,6 +411,41 @@ fun RemoteDesktopScreen(
                 .fillMaxSize()
                 .clipToBounds()
                 .testTag("remote-surface")
+                // 外接鼠标 / 触控板：悬停移动光标、左中右键、滚轮（与 iOS 一致），触控手势不再处理鼠标事件
+                .pointerInput(Unit) {
+                    var buttons = 0
+                    val wheelStepPx = 40.dp.toPx()
+                    awaitPointerEventScope {
+                        while (true) {
+                            val e = awaitPointerEvent(PointerEventPass.Initial)
+                            val c = e.changes.firstOrNull { it.type == PointerType.Mouse } ?: continue
+                            if (currentUi.status != RemoteStatus.STREAMING) {
+                                c.consume()
+                                continue
+                            }
+                            val (x, y) = state.viewport.toRemote(c.position.x, c.position.y)
+                            when (e.type) {
+                                PointerEventType.Scroll -> {
+                                    // 滚轮往上（离开自己）scrollDelta.y 为负，协议里 dy 为正是往上
+                                    val k = state.viewport.remotePerViewPx() * wheelStepPx
+                                    sink.send(listOf(InputEvent.Wheel((-c.scrollDelta.x * k).roundToInt(), (-c.scrollDelta.y * k).roundToInt())))
+                                }
+                                else -> {
+                                    val now = (if (e.buttons.isPrimaryPressed) 1 else 0) or
+                                        (if (e.buttons.isSecondaryPressed) 2 else 0) or
+                                        (if (e.buttons.isTertiaryPressed) 4 else 0)
+                                    val events = mutableListOf<InputEvent>(InputEvent.MouseMove(x, y))
+                                    listOf(1 to PointerButton.LEFT, 2 to PointerButton.RIGHT, 4 to PointerButton.MIDDLE).forEach { (bit, b) ->
+                                        if (now and bit != buttons and bit) events += InputEvent.MouseButton(b, now and bit != 0, x, y)
+                                    }
+                                    buttons = now
+                                    sink.send(events)
+                                }
+                            }
+                            c.consume()
+                        }
+                    }
+                }
                 .pointerInput(Unit) { detectRemoteGestures(sink) { !currentUi.mouseMode && state.viewport.isZoomed } },
         ) {
             if (ui.remoteW > 0) {
@@ -347,20 +468,38 @@ fun RemoteDesktopScreen(
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).testTag("remote-dim"))
             }
             if (ui.status != RemoteStatus.STREAMING) {
-                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.align(Alignment.Center).widthIn(max = 340.dp).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     if (ui.status == RemoteStatus.CONNECTING || ui.status == RemoteStatus.RECONNECTING) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
-                        Spacer(Modifier.height(12.dp))
+                        ActivityIndicator(size = 28.dp, color = Color.White)
+                        Spacer(Modifier.height(14.dp))
                         Text(
                             stringResource(if (ui.status == RemoteStatus.RECONNECTING) R.string.rd_reconnecting else R.string.rd_connecting),
-                            color = Color.White.copy(alpha = 0.8f),
+                            style = Galaxy.type.subheadline,
+                            color = Color.White.copy(alpha = 0.9f),
                         )
                     } else {
-                        Text(ui.error?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.rd_failed), color = Color.White)
-                        Spacer(Modifier.height(12.dp))
-                        Row {
-                            TextButton(onClick = actions::onRetry) { Text(stringResource(R.string.retry)) }
-                            TextButton(onClick = actions::onDisconnect) { Text(stringResource(R.string.close)) }
+                        // 失败：图标 + 原因 + 实心「重试」与描边「断开」（与 iOS 一致）
+                        Icon(Lucide.MonitorX, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(40.dp))
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            ui.error?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.rd_failed),
+                            style = Galaxy.type.subheadline,
+                            color = Color.White,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                Modifier.height(44.dp).clip(CircleShape).background(DockColors.Accent).clickable(onClick = actions::onRetry).padding(horizontal = 24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) { Text(stringResource(R.string.retry), style = Galaxy.type.headline, color = DockColors.OnAccent) }
+                            Box(
+                                Modifier.height(44.dp).clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape).clickable(onClick = actions::onDisconnect).padding(horizontal = 24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) { Text(stringResource(R.string.rd_disconnect), style = Galaxy.type.headline, color = Color.White) }
                         }
                     }
                 }
@@ -380,6 +519,8 @@ fun RemoteDesktopScreen(
         if (keyboardOpen) {
             RemoteKeyboard(ui.platform, actions, Modifier.align(Alignment.BottomCenter)) { keyboardOpen = false }
         }
+        // 收起软键盘后焦点回到画面，外接键盘接着可用
+        LaunchedEffect(keyboardOpen) { if (!keyboardOpen) runCatching { rootFocus.requestFocus() } }
         val elapsed = recordingElapsed(ui.recordingSince)
         // 菜单收起时左上角一直显示录像中（红点 + 计时）
         if (elapsed != null && !menuOpen) {
@@ -409,6 +550,14 @@ fun RemoteDesktopScreen(
                 seenAdded = ui.virtualAddedSeq
                 addDisplayOpen = false
                 notice = Notice(String.format(vdAddedText, ui.virtualAdded?.let { "${it.width}×${it.height}" } ?: ""))
+            }
+        }
+        // 没有控制权限：出画面后提示一次「只能查看」
+        var viewOnlyShown by remember { mutableStateOf(false) }
+        LaunchedEffect(ui.viewOnly, ui.status) {
+            if (ui.viewOnly && ui.status == RemoteStatus.STREAMING && !viewOnlyShown) {
+                viewOnlyShown = true
+                notice = Notice(viewOnlyText)
             }
         }
         var seenRemoved by remember { mutableIntStateOf(ui.virtualRemovedSeq) }
@@ -446,6 +595,7 @@ fun RemoteDesktopScreen(
                 canActualSize = zoomFlags.second,
                 atActualSize = zoomFlags.third,
                 portrait = portrait,
+                keyboardOn = keyboardOpen,
             ),
             actions = actions,
             callbacks = DockCallbacks(
@@ -510,24 +660,23 @@ private fun recordingElapsed(since: Long?): String? {
     return formatElapsed(now - since)
 }
 
-private val RecordRed = Color(0xFFFF4D4F)
+private val RecordRed = DockColors.Record
 
 @Composable
 private fun RecordingBadge(elapsed: String, modifier: Modifier) {
     Row(
         modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color(0xCC1B1E2B))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .dockGlass(CircleShape)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(RecordRed))
-        Spacer(Modifier.width(6.dp))
-        Text(elapsed, color = Color.White, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+        Spacer(Modifier.width(7.dp))
+        Text(elapsed, color = Color.White, style = Galaxy.type.footnoteEmphasized, fontFamily = FontFamily.Monospace)
     }
 }
 
-/** 录像停止后：时长、大小、保存位置，可分享或存到相册。 */
+/** 录像停止后：时长、大小、分段数与保存位置，可分享或存到相册（两端合并：安卓的分段与路径 + iOS 的样式）。 */
 @Composable
 fun RecordingSavedDialog(
     info: RecordingInfo,
@@ -537,114 +686,132 @@ fun RecordingSavedDialog(
     onSaveToGallery: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    IosAlert(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.rd_record_saved)) },
-        text = {
-            Column {
-                Text(stringResource(R.string.rd_record_summary, formatElapsed(info.durationMs.toLong()), formatBytes(info.bytes.toLong())))
-                if (info.paths.size > 1) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(stringResource(R.string.rd_record_parts, info.paths.size), style = MaterialTheme.typography.bodySmall)
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    location,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        title = stringResource(R.string.rd_record_saved),
+        message = stringResource(R.string.rd_record_summary, formatElapsed(info.durationMs.toLong()), formatBytes(info.bytes.toLong())),
+        actions = buildList {
+            add(AlertAction(stringResource(R.string.rd_record_share), AlertRole.Preferred, onClick = onShare))
+            if (canSaveToGallery) add(AlertAction(stringResource(R.string.rd_record_save_gallery), onClick = onSaveToGallery))
+            add(AlertAction(stringResource(R.string.done), AlertRole.Cancel, onClick = onDismiss))
         },
-        confirmButton = { TextButton(onClick = onShare) { Text(stringResource(R.string.rd_record_share)) } },
-        dismissButton = {
-            Row {
-                if (canSaveToGallery) TextButton(onClick = onSaveToGallery) { Text(stringResource(R.string.rd_record_save_gallery)) }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) }
-            }
-        },
-    )
+    ) {
+        val c = Galaxy.colors
+        if (info.paths.size > 1) {
+            Text(stringResource(R.string.rd_record_parts, info.paths.size), style = Galaxy.type.footnote, color = c.secondaryLabel)
+            Spacer(Modifier.height(8.dp))
+        }
+        Text(
+            location,
+            style = Galaxy.type.footnote,
+            fontFamily = FontFamily.Monospace,
+            color = c.secondaryLabel,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.tertiaryFill).padding(10.dp),
+        )
+    }
 }
 
 /**
  * 远程键盘：隐藏的输入框接系统输入法（提交的文字走 Text 事件），
- * 上方一排特殊键走 HID（Esc、Tab、方向键、退格、回车、修饰键）。
+ * 上方一排特殊键走 HID。键位与 iOS 一致：收起 esc tab ctrl alt win/⌘ ⇧ 方向键 del，再加安卓原有的退格、回车，
+ * 然后 home end pgup pgdn F1–F12。修饰键点一下是「按一次」：下一个键或输入的字带上它，之后自动放开；
+ * 带修饰键输入的可见字符按美式键盘换成用法码，需要时自动补 Shift（Ctrl+Shift+A、Cmd+? 都能发）。
  */
 @Composable
 private fun RemoteKeyboard(platform: Platform, actions: RemoteActions, modifier: Modifier, onClose: () -> Unit) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     // 输入框里常驻一个占位字符，用来识别退格
-    val sentinel = "​"
+    val sentinel = "\u200B"
     var value by remember { mutableStateOf(TextFieldValue(sentinel, TextRange(1))) }
     var ctrl by remember { mutableStateOf(false) }
     var alt by remember { mutableStateOf(false) }
     var gui by remember { mutableStateOf(false) }
-    fun withMods(key: UInt): List<InputEvent> {
-        val mods = buildList {
+    var shift by remember { mutableStateOf(false) }
+    val mac = platform == Platform.MACOS
+    fun takeMods(): List<UInt> {
+        val m = buildList {
             if (ctrl) add(Hid.CTRL)
             if (alt) add(Hid.ALT)
             if (gui) add(Hid.GUI)
+            if (shift) add(Hid.SHIFT)
         }
         ctrl = false
         alt = false
         gui = false
-        return Hid.combo(*(mods + key).toUIntArray())
+        shift = false
+        return m
+    }
+    fun withMods(key: UInt): List<InputEvent> = Hid.combo(*(takeMods() + key).toUIntArray())
+    fun typedWithMods(text: String): List<InputEvent> {
+        val m = takeMods()
+        return text.flatMap { ch ->
+            val (usage, needShift) = Hid.usage(ch) ?: return@flatMap emptyList()
+            val keys = if (needShift && Hid.SHIFT !in m) m + Hid.SHIFT + usage else m + usage
+            Hid.combo(*keys.toUIntArray())
+        }
     }
     LaunchedEffect(Unit) {
         runCatching { focus.requestFocus() }
         keyboard?.show()
     }
-    Surface(color = Color(0xF01B1E2B), contentColor = Color.White, modifier = modifier.fillMaxWidth()) {
-        Column {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RKey("Esc") { actions.onInput(withMods(Hid.ESC)) }
-                RKey("Tab") { actions.onInput(withMods(Hid.TAB)) }
-                RKey("Ctrl", ctrl) { ctrl = !ctrl }
-                RKey("Alt", alt) { alt = !alt }
-                RKey(if (platform == Platform.MACOS) "Cmd" else "Win", gui) { gui = !gui }
-                RKey("←") { actions.onInput(withMods(Hid.LEFT)) }
-                RKey("↑") { actions.onInput(withMods(Hid.UP)) }
-                RKey("↓") { actions.onInput(withMods(Hid.DOWN)) }
-                RKey("→") { actions.onInput(withMods(Hid.RIGHT)) }
-                RKey("Del") { actions.onInput(withMods(Hid.DELETE)) }
-                RKey("Home") { actions.onInput(withMods(Hid.HOME)) }
-                RKey("End") { actions.onInput(withMods(Hid.END)) }
-                (1..12).forEach { n -> RKey("F$n") { actions.onInput(withMods(Hid.f(n))) } }
-                RIcon(Icons.AutoMirrored.Rounded.KeyboardBackspace) { actions.onInput(withMods(Hid.BACKSPACE)) }
-                RIcon(Icons.AutoMirrored.Rounded.KeyboardReturn) { actions.onInput(withMods(Hid.ENTER)) }
-                RIcon(Icons.Rounded.Close) {
-                    keyboard?.hide()
-                    onClose()
-                }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(Color(0xFF1C1C1E))
+            .border(0.5.dp, DockColors.Line),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RIcon(Glyphs.ChevronDown, stringResource(R.string.rd_keyboard_hide)) {
+                keyboard?.hide()
+                onClose()
             }
-            BasicTextField(
-                value = value,
-                onValueChange = { nv ->
-                    val t = nv.text
-                    when {
-                        !t.startsWith(sentinel) -> actions.onInput(Hid.tap(Hid.BACKSPACE))
-                        t.length > 1 -> {
-                            val typed = t.removePrefix(sentinel)
-                            if (ctrl || alt || gui) {
-                                typed.filter { it.isLetter() }.forEach { c -> actions.onInput(withMods(Hid.letter(c))) }
-                            } else {
-                                actions.onInput(listOf(InputEvent.Text(typed)))
-                            }
+            RKey("esc") { actions.onInput(withMods(Hid.ESC)) }
+            RKey("tab") { actions.onInput(withMods(Hid.TAB)) }
+            RKey(if (mac) "⌃" else "ctrl", ctrl) { ctrl = !ctrl }
+            RKey(if (mac) "⌥" else "alt", alt) { alt = !alt }
+            RKey(if (mac) "⌘" else "win", gui) { gui = !gui }
+            RKey("⇧", shift) { shift = !shift }
+            RIcon(Lucide.ArrowLeft, null) { actions.onInput(withMods(Hid.LEFT)) }
+            RIcon(Lucide.ArrowUp, null) { actions.onInput(withMods(Hid.UP)) }
+            RIcon(Lucide.ArrowDown, null) { actions.onInput(withMods(Hid.DOWN)) }
+            RIcon(Lucide.ArrowRight, null) { actions.onInput(withMods(Hid.RIGHT)) }
+            RKey("del") { actions.onInput(withMods(Hid.DELETE)) }
+            RIcon(Lucide.Delete, null) { actions.onInput(withMods(Hid.BACKSPACE)) }
+            RIcon(Lucide.CornerDownLeft, null) { actions.onInput(withMods(Hid.ENTER)) }
+            Box(Modifier.width(1.dp).height(22.dp).background(DockColors.Line))
+            RKey("home") { actions.onInput(withMods(Hid.HOME)) }
+            RKey("end") { actions.onInput(withMods(Hid.END)) }
+            RKey("pgup") { actions.onInput(withMods(Hid.PAGE_UP)) }
+            RKey("pgdn") { actions.onInput(withMods(Hid.PAGE_DOWN)) }
+            (1..12).forEach { n -> RKey("F$n") { actions.onInput(withMods(Hid.f(n))) } }
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = { nv ->
+                val t = nv.text
+                when {
+                    !t.startsWith(sentinel) -> actions.onInput(withMods(Hid.BACKSPACE))
+                    t.length > 1 -> {
+                        val typed = t.removePrefix(sentinel)
+                        if (ctrl || alt || gui || shift) {
+                            actions.onInput(typedWithMods(typed))
+                        } else {
+                            actions.onInput(listOf(InputEvent.Text(typed)))
                         }
                     }
-                    value = TextFieldValue(sentinel, TextRange(1))
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Send, autoCorrectEnabled = false),
-                keyboardActions = KeyboardActions(onSend = { actions.onInput(Hid.tap(Hid.ENTER)) }),
-                textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.Transparent),
-                modifier = Modifier.size(1.dp).focusRequester(focus),
-            )
-        }
+                }
+                value = TextFieldValue(sentinel, TextRange(1))
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Send, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onSend = { actions.onInput(withMods(Hid.ENTER)) }),
+            textStyle = Galaxy.type.footnote.copy(color = Color.Transparent),
+            modifier = Modifier.size(1.dp).focusRequester(focus),
+        )
     }
 }
 
@@ -652,22 +819,28 @@ private fun RemoteKeyboard(platform: Platform, actions: RemoteActions, modifier:
 private fun RKey(label: String, active: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier
-            .height(36.dp)
-            .widthIn(min = 40.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (active) Color(0xFFC6E35A) else Color.White.copy(alpha = 0.1f))
+            .height(38.dp)
+            .widthIn(min = 42.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(if (active) DockColors.Accent else Color.White.copy(alpha = 0.12f))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (active) Color(0xFF1B1E2B) else Color.White, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+        Text(label, color = if (active) DockColors.OnAccent else Color.White, style = Galaxy.type.subheadline)
     }
 }
 
 @Composable
-private fun RIcon(icon: ImageVector, onClick: () -> Unit) {
+private fun RIcon(icon: ImageVector, description: String?, onClick: () -> Unit) {
     Box(
-        Modifier.height(36.dp).width(44.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.1f)).clickable(onClick = onClick),
+        Modifier
+            .height(38.dp)
+            .width(44.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(Color.White.copy(alpha = 0.12f))
+            .clickable(onClick = onClick)
+            .semantics { if (description != null) contentDescription = description },
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
+    ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(19.dp)) }
 }

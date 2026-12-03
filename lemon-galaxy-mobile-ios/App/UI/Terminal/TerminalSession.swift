@@ -51,9 +51,16 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     @Published private(set) var status: Status = .connecting
     @Published private(set) var remoteSessionId: String?
     @Published var fontSize: Double
-    @Published var inputBox: Bool
+    /// 输入框开关：改了写回设置，下次打开终端还在（与安卓一致）
+    @Published var inputBox: Bool { didSet { if app?.settings.terminalInputBox != inputBox { app?.settings.terminalInputBox = inputBox } } }
     let view: GalaxyTerminalView
     private(set) var keyBar: KeyBarView!
+    /// 键盘收起时停靠在终端底部的那一份快捷键条（快捷键条常驻，与安卓一致）
+    private(set) lazy var dockedKeyBar: KeyBarView = {
+        let bar = makeKeyBar(docked: true)
+        bar.tint = keyBar.tint
+        return bar
+    }()
     /// 通道放在带锁的盒子里：SwiftTerm 的回调直接写，不经过主执行器检查
     private let box = ChannelBox()
     private var channel: TerminalChannel? {
@@ -80,7 +87,10 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         applyTheme()
         keyBar = makeKeyBar()
         view.inputAccessoryView = keyBar
-        view.onModifiersConsumed = { [weak self] in self?.keyBar.clearToggles() }
+        view.onModifiersConsumed = { [weak self] in
+            self?.keyBar.clearToggles()
+            self?.dockedKeyBar.clearToggles()
+        }
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         view.addGestureRecognizer(pinch)
     }
@@ -94,6 +104,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         let theme = TerminalTheme.named(themeId)
         theme.apply(to: view)
         keyBar?.tint = UIColor(hex: theme.cursor)
+        if keyBar != nil { dockedKeyBar.tint = UIColor(hex: theme.cursor) }
     }
 
     // MARK: 连接
@@ -193,6 +204,8 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         let s = min(max(size, AppSettings.fontRange.lowerBound), AppSettings.fontRange.upperBound)
         fontSize = s
         view.font = UIFont.monospacedSystemFont(ofSize: CGFloat(s), weight: .regular)
+        // 字号写回设置，下次打开终端沿用（与安卓一致）
+        if app?.settings.terminalFontSize != s { app?.settings.terminalFontSize = s }
     }
 
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {
@@ -205,10 +218,11 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
 
     // MARK: 特殊键栏
 
-    private func makeKeyBar() -> KeyBarView {
+    private func makeKeyBar(docked: Bool = false) -> KeyBarView {
         typealias I = KeyBarView.Item
         var items: [I] = [
-            .action(id: "hide", symbol: "keyboard.chevron.compact.down"),
+            // 停靠在底部的那份：第一个键是弹出键盘
+            docked ? .action(id: "show", symbol: "keyboard") : .action(id: "hide", symbol: "keyboard.chevron.compact.down"),
             .key(id: "esc", title: "esc", symbol: nil),
             .key(id: "tab", title: "tab", symbol: nil),
             .toggle(id: "ctrl", title: "ctrl"),
@@ -242,6 +256,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     private func keyBarPressed(_ id: String) {
         switch id {
         case "hide": _ = view.resignFirstResponder()
+        case "show": _ = view.becomeFirstResponder()
         case "snippets": onShowSnippets?()
         case "paste": paste()
         default:

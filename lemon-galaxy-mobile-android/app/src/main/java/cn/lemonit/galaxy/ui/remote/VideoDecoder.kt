@@ -40,6 +40,8 @@ class VideoDecoder(
     @Volatile private var awaitingShown = false
     private var codec: MediaCodec? = null
     private var waitingKeyframe = true
+    /** 上次取走以来显示出的帧数（帧率统计） */
+    private val shownFrames = java.util.concurrent.atomic.AtomicInteger()
     private val thread = Thread(::loop, "galaxy-video-decoder").apply { isDaemon = true; start() }
 
     fun setSurface(s: Surface?) {
@@ -69,6 +71,9 @@ class VideoDecoder(
             onFrameShown()
         }
     }
+
+    /** 取走并清零上次以来显示出的帧数。 */
+    fun takeShownFrames(): Int = shownFrames.getAndSet(0)
 
     override fun onFrame(data: ByteArray, ptsUs: ULong, keyframe: Boolean) {
         val f = Frame(data, ptsUs.toLong(), keyframe)
@@ -143,6 +148,7 @@ class VideoDecoder(
                     val out = c.dequeueOutputBuffer(info, 0)
                     if (out >= 0) {
                         c.releaseOutputBuffer(out, true)
+                        shownFrames.incrementAndGet()
                         frameShown()
                     } else {
                         break

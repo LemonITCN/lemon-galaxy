@@ -478,7 +478,7 @@ struct ApprovalCard: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.card))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(p.warning, lineWidth: 1.2))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(isSimple ? p.warning : RiskBadge(risk: c.risk).color, lineWidth: 1.2))
         .alert(loc("approve.deny"), isPresented: $denyPrompt) {
             TextField(loc("approve.denyReasonHint"), text: $denyReason)
             Button(loc("approve.deny"), role: .destructive) {

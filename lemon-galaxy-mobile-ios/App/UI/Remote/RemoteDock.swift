@@ -156,8 +156,7 @@ struct DockHandle: View {
         }
         .frame(width: DockLayout.handleWidth, height: DockLayout.handleHeight)
         .padding(.trailing, rightInset)
-        .background(LeadingRoundedRect(radius: 12).fill(DockColors.handle))
-        .overlay(LeadingRoundedRect(radius: 12).stroke(DockColors.line, lineWidth: 1))
+        .galaxyGlass(in: LeadingRoundedRect(radius: 16), dark: true)
     }
 
     private func changed(_ v: DragGesture.Value) {

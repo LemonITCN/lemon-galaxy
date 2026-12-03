@@ -44,6 +44,9 @@ private struct ChatLayout: View {
     @State private var sheet: ComposerSheet?
     @State private var atBottom = true
     @State private var viewportHeight: CGFloat = 0
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var availability: AiAvailability {
         AiAvailability.of(models: ai.models, error: ai.modelsError, loading: ai.loadingModels, userAiEnabled: account.user?.aiEnabled)
@@ -97,6 +100,29 @@ private struct ChatLayout: View {
         .onReceive(ai.$models) { draft.applyDefaults(models: $0, settings: settings) }
         .task { if ai.models == nil && !ai.loadingModels { await ai.loadModels() } }
         .sheet(item: $sheet) { s in sheetView(s) }
+        .toolbar {
+            // 顶栏：新对话、删除（与安卓一致，不用退回列表）
+            ToolbarItemGroup(placement: .primaryAction) {
+                if let controller {
+                    Button { confirmDelete = true } label: { Image(systemName: "trash") }
+                        .accessibilityLabel(loc("ai.delete"))
+                }
+                Button { startNew() } label: { Image(systemName: "square.and.pencil") }
+                    .accessibilityLabel(loc("ai.new"))
+            }
+        }
+        .alert(loc("ai.delete"), isPresented: $confirmDelete) {
+            Button(loc("common.cancel"), role: .cancel) {}
+            Button(loc("common.delete"), role: .destructive) {
+                guard let id = controller?.id else { return }
+                ai.delete(id)
+                if sizeClass == .regular { app.aiSelection = nil } else { dismiss() }
+            }
+        } message: { Text(loc("ai.deleteMessage")) }
+    }
+
+    private func startNew() {
+        if sizeClass == .regular { app.aiSelection = .new(UUID(), []) } else { app.newChatRefs = [] }
     }
 
     private var navTitle: String {
@@ -116,6 +142,10 @@ private struct ChatLayout: View {
                         if let controller {
                             ChatItemView(item: item, controller: controller, latestPlans: latestPlans, continueKey: continueKey).id(item.id)
                         }
+                    }
+                    // 发出消息后、还没有回复时转圈（与安卓一致）
+                    if state?.running == true, case .user? = items.last {
+                        ProgressView().controlSize(.small).padding(.leading, 4).id("pending")
                     }
                     Color.clear.frame(height: 1).id("bottom")
                         .background(GeometryReader { g in
@@ -212,7 +242,7 @@ private struct ChatLayout: View {
                     draft.addRefs([.activity(label: loc("ai.ref.activityLabel"))])
                     sheet = nil
                 })
-            case .devices: DeviceRefPicker { draft.addRefs($0) }
+            case .devices: DeviceRefPicker(existing: draft.refs) { draft.addRefs($0) }
             case .files: FileRefPicker { draft.addRefs([$0]) }
             case .snippets: VaultRefPicker(kind: .snippets) { draft.addRefs($0) }
             case .forwards: VaultRefPicker(kind: .forwards) { draft.addRefs($0) }

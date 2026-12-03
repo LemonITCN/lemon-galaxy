@@ -131,27 +131,45 @@ struct SecretPromptSheet: View {
                         HStack { Spacer(); InfoButton(text: loc(changed ? "hostKey.changedInfo" : "hostKey.info"), size: 13) }
                     }
                     .galaxyRow()
+                    if changed {
+                        // 密钥变了：默认动作是不信任（导航栏主按钮是取消），信任降为红色的次要按钮
+                        Section {
+                            Button(role: .destructive) { app.answerHostKey(true) } label: {
+                                Text(loc("hostKey.trustAnyway")).frame(maxWidth: .infinity)
+                            }
+                        }
+                        .galaxyRow()
+                    }
                 }
             }
             .galaxyList()
             .navigationTitle(navTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(loc("common.cancel")) { cancel() }
+                if !hostKeyChanged {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(loc("common.cancel")) { cancel() }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     switch request {
                     case .ask: Button(loc("common.ok")) { app.answerSecret(value) }.fontWeight(.semibold)
                     case .hostKey(_, _, _, _, _, let changed, _):
-                        Button(loc(changed ? "hostKey.trustAnyway" : "hostKey.trust")) { app.answerHostKey(true) }
-                            .fontWeight(.semibold)
-                            .tint(changed ? p.danger : p.accent)
+                        if changed {
+                            Button(loc("common.cancel")) { app.answerHostKey(false) }.fontWeight(.semibold)
+                        } else {
+                            Button(loc("hostKey.trust")) { app.answerHostKey(true) }.fontWeight(.semibold)
+                        }
                     }
                 }
             }
         }
         .interactiveDismissDisabled()
+    }
+
+    private var hostKeyChanged: Bool {
+        if case .hostKey(_, _, _, _, _, let changed, _) = request { return changed }
+        return false
     }
 
     private var navTitle: String {

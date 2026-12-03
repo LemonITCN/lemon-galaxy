@@ -80,12 +80,6 @@
                 android:resource="@xml/update_paths" />
         </provider>
 
-        <!-- 扫码页固定竖屏（库默认横屏） -->
-        <activity
-            android:name="com.journeyapps.barcodescanner.CaptureActivity"
-            android:screenOrientation="fullSensor"
-            tools:replace="screenOrientation" />
-
         <!-- Android 12 及以下：应用内切换语言后由 AppCompat 自动保存 -->
         <service
             android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"

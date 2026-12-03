@@ -184,6 +184,8 @@ final class RemoteSession: ObservableObject, Identifiable {
         }
     }
     var viewOnly: Bool { !(peer?.info.permissions.control ?? true) }
+    /// 隐私屏要有控制权限才能开（与安卓 privacyAllowed 一致）
+    var privacyAllowed: Bool { peer?.info.permissions.control ?? false }
 
     private var capabilities: [String] { peer?.info.capabilities ?? [] }
 
@@ -596,7 +598,8 @@ final class RemoteSession: ObservableObject, Identifiable {
             guard peer === self.peer, !stopped else { return false }
             applyDisplays(list)
             switchDisplay(d.id)
-            app?.showToast(L("remote.vdAdded", "\(d.width)×\(d.height)"))
+            // 加好用画面顶部的提示（与切屏提示同一种，和安卓一致）
+            hud.show(L("remote.vdAdded", "\(d.width)×\(d.height)"))
             return true
         } catch {
             if !isCancellation(error) { app?.showToast(L("remote.vdAddFailed", describeError(error)), error: true) }
@@ -619,7 +622,7 @@ final class RemoteSession: ObservableObject, Identifiable {
                 let list = ((try? await peer.session.listDisplays()) ?? displays).filter { $0.id != id }
                 guard peer === self.peer, !stopped else { return }
                 if !list.isEmpty { applyDisplays(list) }
-                app?.showToast(L("remote.vdRemoved"))
+                hud.show(L("remote.vdRemoved"))
             } catch {
                 if !isCancellation(error) { app?.showToast(L("remote.vdRemoveFailed", describeError(error)), error: true) }
             }
@@ -798,6 +801,12 @@ final class RemoteSession: ObservableObject, Identifiable {
         closeWatch = nil
         foregroundWatch = nil
         stopAudio()
+        // 离开远程桌面时关掉隐私屏（同一会话可能还被终端、文件用着，被控端不会自动关；与安卓一致）
+        if privacyOn, let peer, peer.closedReason == nil {
+            let session = peer.session
+            Task { try? await session.setPrivacy(on: false) }
+            privacyOn = false
+        }
         // 同一会话可能还被终端、文件用着：删掉本会话界面加的虚拟屏（会话随后断开的话被控端也会删）
         if myVirtual.count > 0, let peer, peer.closedReason == nil {
             let session = peer.session

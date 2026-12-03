@@ -3,6 +3,7 @@ package cn.lemonit.galaxy.app
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import cn.lemonit.galaxy.core.bridge.TransferInterface
 import cn.lemonit.galaxy.core.bridge.TransferListener
 import kotlinx.coroutines.CoroutineScope
@@ -39,8 +40,13 @@ data class TransferItem(
     val done: Long,
     val total: Long,
     val bytesPerSecond: Long = 0,
+    /** 下载完成后本机上的位置（content:// Uri 字符串），用于「分享」；上传为空 */
+    val localUri: String? = null,
 ) {
     val progress: Float get() = if (total <= 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
+
+    /** 已下载完成、本机有文件，可以交给系统分享。 */
+    val shareable: Boolean get() = direction == TransferDirection.DOWNLOAD && state == TransferState.Done && localUri != null
 }
 
 /**
@@ -106,7 +112,7 @@ class TransferManager(
     fun download(target: TargetRef, targetName: String, remotePath: String, size: Long, dest: Uri) {
         val id = ids.getAndIncrement()
         val name = remotePath.substringAfterLast('/')
-        _items.update { it + TransferItem(id, TransferDirection.DOWNLOAD, name, remotePath, targetName, TransferState.Queued, 0, size) }
+        _items.update { it + TransferItem(id, TransferDirection.DOWNLOAD, name, remotePath, targetName, TransferState.Queued, 0, size, localUri = dest.toString()) }
         val start = {
             patch(id) { it.copy(state = TransferState.Queued, done = 0) }
             scope.launch {
@@ -120,6 +126,36 @@ class TransferManager(
                                 ?: error("cannot open destination")
                             tmp.delete()
                         }
+                    })
+                } catch (e: Exception) {
+                    patch(id) { it.copy(state = TransferState.Failed(e.userMessage())) }
+                }
+            }
+            Unit
+        }
+        retries[id] = start
+        start()
+    }
+
+    /**
+     * 分享远端文件：先下载到缓存目录的 shared/（FileProvider 可以交给其他应用），完成后回调 [onReady]（主线程）。
+     * 也作为一条下载出现在传输列表里，能看到进度、能取消。
+     */
+    fun shareFile(target: TargetRef, targetName: String, remotePath: String, size: Long, onReady: (File) -> Unit) {
+        val id = ids.getAndIncrement()
+        val name = remotePath.substringAfterLast('/')
+        val dir = File(context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: "/tmp"), "shared/$id").apply { mkdirs() }
+        val out = File(dir, name)
+        _items.update { it + TransferItem(id, TransferDirection.DOWNLOAD, name, remotePath, targetName, TransferState.Queued, 0, size) }
+        val start = {
+            patch(id) { it.copy(state = TransferState.Queued, done = 0) }
+            scope.launch {
+                try {
+                    val files = conn.files(target)
+                    handles[id] = files.download(remotePath, out.path, listener(id) {
+                        val uri = context?.let { c -> runCatching { FileProvider.getUriForFile(c, c.packageName + ".updates", out) }.getOrNull() }
+                        patch(id) { it.copy(localUri = uri?.toString()) }
+                        withContext(Dispatchers.Main) { onReady(out) }
                     })
                 } catch (e: Exception) {
                     patch(id) { it.copy(state = TransferState.Failed(e.userMessage())) }

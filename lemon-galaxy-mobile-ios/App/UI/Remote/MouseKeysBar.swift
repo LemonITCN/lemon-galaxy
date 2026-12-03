@@ -91,8 +91,7 @@ struct MouseKeysBar: View {
             key(.right, loc("remote.mouseRight"))
         }
         .frame(width: Self.width, height: Self.height)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(hex: "#1B1E2B").opacity(0.8)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(DockColors.line, lineWidth: 1))
+        .galaxyGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), dark: true)
         .accessibilityIdentifier("mouse-keys")
     }
 

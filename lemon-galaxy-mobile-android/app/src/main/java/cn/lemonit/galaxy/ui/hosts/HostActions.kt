@@ -3,9 +3,11 @@ package cn.lemonit.galaxy.ui.hosts
 import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,33 +15,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Route
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -63,9 +43,20 @@ import cn.lemonit.galaxy.app.HostItem
 import cn.lemonit.galaxy.app.HostsData
 import cn.lemonit.galaxy.core.bridge.Platform
 import cn.lemonit.galaxy.core.bridge.VaultData
-import cn.lemonit.galaxy.ui.components.EntryAvatar
+import cn.lemonit.galaxy.ui.components.ActivityIndicator
+import cn.lemonit.galaxy.ui.components.ButtonStyle
+import cn.lemonit.galaxy.ui.components.CircleGlyph
+import cn.lemonit.galaxy.ui.components.GroupedSection
 import cn.lemonit.galaxy.ui.components.InfoButton
+import cn.lemonit.galaxy.ui.components.IosButton
+import cn.lemonit.galaxy.ui.components.IosSheet
+import cn.lemonit.galaxy.ui.components.IosTextField
+import cn.lemonit.galaxy.ui.components.ListRow
+import cn.lemonit.galaxy.ui.components.PageMargin
+import cn.lemonit.galaxy.ui.components.Pill
 import cn.lemonit.galaxy.ui.components.Tag
+import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
 
 enum class HostAction { REMOTE, TERMINAL, FILES, AI, EDIT, FAVORITE, MOVE, DELETE, WAKE, UPGRADE }
@@ -105,10 +96,9 @@ fun sshViaText(data: HostsData, host: VaultData.SshHost, liveVia: String?): Stri
 }
 
 /**
- * 点设备 / 主机弹出的操作面板内容（底部弹层与平板详情栏共用）。
- * [sshVia] 是 SSH 主机的连接路径（见 [sshViaText]），[sshConnected] 表示当前有这台主机的直连会话。
- * [canWake] 为真时（设备离线且能远程开机）显示「远程开机」。
- * 能被控的设备有新版本或有升级记录时显示升级块（[upgrade] 是这台设备的升级进度），点「升级被控端」发 [HostAction.UPGRADE]。
+ * 点设备 / 主机弹出的详情面板内容（底部面板与平板详情栏共用，两端同一结构）：
+ * 头部（图标、名称、状态）→ 标签（主机名、架构、版本、#标签）→ SSH 连接路径 → 动作方块（远程桌面 / 终端 / 文件 / AI）
+ * → 离线时的「远程开机」→ 升级卡片 → 编辑 / 收藏 / 移动 / 删除。
  */
 @Composable
 fun HostActionsContent(
@@ -120,145 +110,156 @@ fun HostActionsContent(
     canWake: Boolean = false,
     upgrade: DeviceUpgrade? = null,
 ) {
-    Column(modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            val (icon, status) = avatarFor(item)
-            EntryAvatar(icon, status = status, size = 48.dp)
+    val c = Galaxy.colors
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 4.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val (icon, tint) = badgeFor(item)
+            PlatformBadge(icon, tint, size = 52.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.title, style = Galaxy.type.title3, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     subtitleFor(item),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = Galaxy.type.subheadline,
+                    color = c.secondaryLabel,
                     maxLines = 2,
                     fontFamily = if (item is HostItem.Device) null else FontFamily.Monospace,
                 )
             }
         }
-        if (item is HostItem.Device) {
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Tag(item.device.hostname)
-                Tag(item.device.arch)
-                Tag("v" + item.device.appVersion)
-                item.tags.forEach { Tag("#$it") }
+        val tags = buildList {
+            if (item is HostItem.Device) {
+                add(item.device.hostname)
+                add(item.device.arch)
+                add("v" + item.device.appVersion)
             }
-        } else if (item.tags.isNotEmpty()) {
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item.tags.forEach { Tag("#$it") }
-            }
+            item.tags.forEach { add("#$it") }
+        }
+        if (tags.isNotEmpty()) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) { tags.forEach { Tag(it) } }
         }
         if (item is HostItem.Ssh && sshVia != null) {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Route, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                Icon(Lucide.Route, null, tint = c.secondaryLabel, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     stringResource(R.string.ssh_via) + "  " + sshVia,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = Galaxy.type.footnote,
+                    color = c.secondaryLabel,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (sshConnected) {
                     Spacer(Modifier.width(8.dp))
-                    Tag(stringResource(R.string.ssh_connected), color = Galaxy.colors.online)
+                    Pill(stringResource(R.string.ssh_connected), c.green)
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         when (item) {
             is HostItem.Device -> {
                 val ok = item.reachable()
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (item.hasDisplay()) ActionTile(Icons.Rounded.Tv, stringResource(R.string.action_remote_desktop), ok) { onAction(HostAction.REMOTE) }
-                    ActionTile(Icons.Rounded.Terminal, stringResource(R.string.action_terminal), ok) { onAction(HostAction.TERMINAL) }
-                    ActionTile(Icons.Rounded.FolderOpen, stringResource(R.string.action_files), ok) { onAction(HostAction.FILES) }
-                    ActionTile(Icons.Rounded.AutoAwesome, stringResource(R.string.action_ai), ok) { onAction(HostAction.AI) }
+                Row(Modifier.fillMaxWidth().padding(horizontal = PageMargin), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (item.hasDisplay()) ActionTile(Lucide.Monitor, stringResource(R.string.action_remote_desktop), ok) { onAction(HostAction.REMOTE) }
+                    ActionTile(Lucide.SquareTerminal, stringResource(R.string.action_terminal), ok) { onAction(HostAction.TERMINAL) }
+                    ActionTile(Lucide.Folder, stringResource(R.string.action_files), ok) { onAction(HostAction.FILES) }
+                    ActionTile(Lucide.Sparkles, stringResource(R.string.action_ai), ok) { onAction(HostAction.AI) }
                 }
                 if (!ok) {
                     Text(
                         stringResource(R.string.device_offline),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        style = Galaxy.type.footnote,
+                        color = c.secondaryLabel,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                     )
                     // 升级途中对方重启离线是正常的，不提供远程开机
                     if (canWake && upgrade?.running != true) WakeRow { onAction(HostAction.WAKE) }
                 }
                 if (showUpgradeCard(item.device, upgrade)) {
-                    Spacer(Modifier.height(if (ok) 10.dp else 8.dp))
+                    Spacer(Modifier.height(10.dp))
                     UpgradeCard(item.device, upgrade, onUpgrade = { onAction(HostAction.UPGRADE) })
                 }
             }
-            is HostItem.Ssh -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                ActionTile(Icons.Rounded.Terminal, stringResource(R.string.action_terminal), true) { onAction(HostAction.TERMINAL) }
-                ActionTile(Icons.Rounded.FolderOpen, stringResource(R.string.action_files), true) { onAction(HostAction.FILES) }
-                ActionTile(Icons.Rounded.AutoAwesome, stringResource(R.string.action_ai), true) { onAction(HostAction.AI) }
+            is HostItem.Ssh -> Row(Modifier.fillMaxWidth().padding(horizontal = PageMargin), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionTile(Lucide.SquareTerminal, stringResource(R.string.action_terminal), true) { onAction(HostAction.TERMINAL) }
+                ActionTile(Lucide.Folder, stringResource(R.string.action_files), true) { onAction(HostAction.FILES) }
+                ActionTile(Lucide.Sparkles, stringResource(R.string.action_ai), true) { onAction(HostAction.AI) }
             }
-            is HostItem.Rdp -> Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                ActionTile(Icons.Rounded.Tv, stringResource(R.string.action_remote_desktop), true) { onAction(HostAction.REMOTE) }
+            is HostItem.Rdp -> Row(Modifier.fillMaxWidth().padding(horizontal = PageMargin), verticalAlignment = Alignment.CenterVertically) {
+                ActionTile(Lucide.Monitor, stringResource(R.string.action_remote_desktop), true) { onAction(HostAction.REMOTE) }
                 Spacer(Modifier.width(4.dp))
                 InfoButton(stringResource(R.string.rdp_info))
             }
         }
-        Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        SheetRow(Icons.Outlined.Edit, stringResource(R.string.edit)) { onAction(HostAction.EDIT) }
-        SheetRow(
-            if (item.favorite) Icons.Rounded.Star else Icons.Outlined.StarOutline,
-            stringResource(if (item.favorite) R.string.action_unfavorite else R.string.action_favorite),
-        ) { onAction(HostAction.FAVORITE) }
-        SheetRow(Icons.AutoMirrored.Rounded.DriveFileMove, stringResource(R.string.action_move)) { onAction(HostAction.MOVE) }
-        SheetRow(
-            Icons.Rounded.Delete,
-            stringResource(if (item is HostItem.Device) R.string.action_remove_device else R.string.delete),
-            color = MaterialTheme.colorScheme.error,
-        ) { onAction(HostAction.DELETE) }
+        Spacer(Modifier.height(18.dp))
+        GroupedSection {
+            SheetRow(Lucide.Pencil, stringResource(R.string.edit)) { onAction(HostAction.EDIT) }
+            SheetRow(
+                if (item.favorite) Lucide.Star else Lucide.StarFill,
+                stringResource(if (item.favorite) R.string.action_unfavorite else R.string.action_favorite),
+            ) { onAction(HostAction.FAVORITE) }
+            SheetRow(Lucide.FolderInput, stringResource(R.string.action_move)) { onAction(HostAction.MOVE) }
+            SheetRow(
+                Lucide.Trash2,
+                stringResource(if (item is HostItem.Device) R.string.action_remove_device else R.string.delete),
+                destructive = true,
+            ) { onAction(HostAction.DELETE) }
+        }
     }
 }
 
 /** 离线设备的「远程开机」：按钮旁的 i 图标说明网络唤醒的前提。 */
 @Composable
 private fun WakeRow(onWake: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        FilledTonalButton(onClick = onWake, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Rounded.PowerSettingsNew, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.action_wake))
-        }
+    Row(Modifier.fillMaxWidth().padding(horizontal = PageMargin), verticalAlignment = Alignment.CenterVertically) {
+        IosButton(stringResource(R.string.action_wake), onWake, Modifier.weight(1f), style = ButtonStyle.Tinted, icon = Lucide.Power)
         Spacer(Modifier.width(4.dp))
         InfoButton(stringResource(R.string.wake_info))
     }
 }
 
+/** 动作方块：圆角卡片里强调色图标 + 下方文字。 */
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.ActionTile(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun RowScope.ActionTile(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    val c = Galaxy.colors
     Column(
         Modifier
             .weight(1f)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(RoundedCornerShape(20.dp))
+            .background(c.cell)
             .clickable(enabled = enabled, onClick = onClick)
             .alpha(if (enabled) 1f else 0.4f)
             .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.height(6.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Icon(icon, null, tint = c.accent, modifier = Modifier.size(25.dp))
+        Spacer(Modifier.height(7.dp))
+        Text(label, style = Galaxy.type.caption1Emphasized, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
+/** 面板里的一行操作：左侧线描图标（强调色或红色）+ 文字。 */
 @Composable
-fun SheetRow(icon: ImageVector, text: String, color: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(text, color = color) },
-        leadingContent = { Icon(icon, null, tint = color) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(onClick = onClick).heightIn(min = 48.dp),
+fun SheetRow(icon: ImageVector, text: String, destructive: Boolean = false, onClick: () -> Unit) {
+    val c = Galaxy.colors
+    ListRow(
+        text,
+        icon = icon,
+        iconTint = if (destructive) c.red else c.accent,
+        titleColor = if (destructive) c.red else c.label,
+        onClick = onClick,
     )
 }
 
-/** 移动到文件夹：列出所有文件夹（缩进表示层级），排除自身与子孙。 */
+/** 旧调用方式：直接给文字颜色（红色即破坏性操作）。 */
+@Composable
+fun SheetRow(icon: ImageVector, text: String, color: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    SheetRow(icon, text, destructive = color == Galaxy.colors.red || color == androidx.compose.material3.MaterialTheme.colorScheme.error, onClick = onClick)
+}
+
+/** 移动到文件夹：列出所有文件夹（缩进表示层级），排除自身与子孙；当前所在的打勾。 */
 @Composable
 fun MoveDialog(data: HostsData, excluded: Set<String>, current: String?, onPick: (String?) -> Unit, onDismiss: () -> Unit) {
     val rows = remember(data) {
@@ -272,76 +273,109 @@ fun MoveDialog(data: HostsData, excluded: Set<String>, current: String?, onPick:
         walk(null, 0)
         out
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.move_title)) },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                item {
-                    FolderPickRow(0, stringResource(R.string.move_root), current == null, true) { onPick(null) }
-                }
-                items(rows, key = { it.second.id }) { (depth, e) ->
+    IosSheet(onDismissRequest = onDismiss, title = stringResource(R.string.move_title)) {
+        Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(top = 6.dp)) {
+            GroupedSection {
+                FolderPickRow(0, stringResource(R.string.move_root), current == null, true, root = true) { onPick(null) }
+                rows.forEach { (depth, e) ->
                     FolderPickRow(depth + 1, (e.data as VaultData.Folder).name, current == e.id, e.id !in excluded) { onPick(e.id) }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-@Composable
-private fun FolderPickRow(depth: Int, name: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-            .clickable(enabled = enabled && !selected, onClick = onClick)
-            .alpha(if (enabled) 1f else 0.4f)
-            .padding(start = 8.dp + 18.dp * depth, top = 10.dp, bottom = 10.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(name, style = MaterialTheme.typography.bodyLarge)
+        }
     }
 }
 
-/** 临时协助：输入设备码与验证码。 */
 @Composable
-fun AssistDialog(onConnect: (String, String) -> Unit, onDismiss: () -> Unit) {
+private fun FolderPickRow(depth: Int, name: String, selected: Boolean, enabled: Boolean, root: Boolean = false, onClick: () -> Unit) {
+    val c = Galaxy.colors
+    ListRow(
+        name,
+        modifier = Modifier.padding(start = 18.dp * depth),
+        icon = if (root) Lucide.House else Lucide.FolderFill,
+        iconTint = c.accent,
+        enabled = enabled,
+        onClick = if (enabled && !selected) onClick else null,
+        trailing = if (selected) ({ Icon(Glyphs.Checkmark, null, tint = c.accent, modifier = Modifier.size(17.dp)) }) else null,
+    )
+}
+
+/** 协助连接的进度。 */
+sealed interface AssistState {
+    data object Idle : AssistState
+    data object Waiting : AssistState
+    data class Failed(val message: String) : AssistState
+
+    /** 连上了：[deviceId] 是放进连接池的合成 id（assist:…），[name] 是对方主机名。 */
+    data class Connected(val deviceId: String, val name: String, val hasDisplay: Boolean) : AssistState
+}
+
+/**
+ * 临时协助（两端同一流程）：输入设备码与验证码 → 等对方本人点允许 → 连上后给出远程桌面 / 终端 / 文件入口。
+ */
+@Composable
+fun AssistSheet(state: AssistState, onConnect: (String, String) -> Unit, onOpen: (HostAction) -> Unit, onDismiss: () -> Unit) {
     var code by remember { mutableStateOf("") }
     var verify by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.assist_title))
-                InfoButton(stringResource(R.string.assist_info))
+    val c = Galaxy.colors
+    IosSheet(onDismissRequest = onDismiss, title = stringResource(R.string.assist_title)) {
+        Column(Modifier.padding(top = 6.dp, bottom = 8.dp)) {
+            when (state) {
+                is AssistState.Connected -> {
+                    Row(Modifier.padding(horizontal = 24.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircleGlyph(Glyphs.Checkmark, c.green, size = 24.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(stringResource(R.string.assist_connected, state.name), style = Galaxy.type.headline, color = c.label)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    GroupedSection {
+                        if (state.hasDisplay) SheetRow(Lucide.Monitor, stringResource(R.string.action_remote_desktop)) { onOpen(HostAction.REMOTE) }
+                        SheetRow(Lucide.SquareTerminal, stringResource(R.string.action_terminal)) { onOpen(HostAction.TERMINAL) }
+                        SheetRow(Lucide.Folder, stringResource(R.string.action_files)) { onOpen(HostAction.FILES) }
+                    }
+                }
+                else -> {
+                    val waiting = state is AssistState.Waiting
+                    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        IosTextField(
+                            code, { v -> code = v.filter { it.isDigit() || it == ' ' }.take(11) },
+                            placeholder = stringResource(R.string.assist_device_code),
+                            enabled = !waiting,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            textStyle = Galaxy.type.title3.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        IosTextField(
+                            verify, { verify = it.trim() },
+                            placeholder = stringResource(R.string.assist_verification),
+                            enabled = !waiting,
+                            textStyle = Galaxy.type.title3.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { InfoButton(stringResource(R.string.assist_info), size = 15.dp) }
+                        if (waiting) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                                ActivityIndicator(size = 18.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text(stringResource(R.string.assist_waiting), style = Galaxy.type.subheadline, color = c.secondaryLabel)
+                            }
+                        }
+                        if (state is AssistState.Failed) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(Lucide.TriangleAlert, null, tint = c.red, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(state.message, style = Galaxy.type.subheadline, color = c.red)
+                            }
+                        }
+                        IosButton(
+                            stringResource(R.string.assist_connect),
+                            { onConnect(code.filter { it.isDigit() }, verify) },
+                            enabled = code.count { it.isDigit() } == 9 && verify.length >= 6 && !waiting,
+                            loading = waiting,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
             }
-        },
-        text = {
-            Column {
-                OutlinedTextField(
-                    code, { v -> code = v.filter { it.isDigit() || it == ' ' }.take(11) },
-                    label = { Text(stringResource(R.string.assist_device_code)) }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    verify, { verify = it.trim() }, label = { Text(stringResource(R.string.assist_verification)) }, singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = code.count { it.isDigit() } == 9 && verify.length >= 4, onClick = {
-                onConnect(code.filter { it.isDigit() }, verify)
-                onDismiss()
-            }) { Text(stringResource(R.string.assist_connect)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
+        }
+    }
 }

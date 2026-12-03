@@ -297,7 +297,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    // 玻璃材质：对背后的内容做真模糊（安卓 12+ RenderEffect，老系统退化为半透明），Apache-2.0
+    implementation("dev.chrisbanes.haze:haze:1.6.10")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.core:core-ktx:1.15.0")
@@ -314,9 +315,7 @@ dependencies {
     // uniffi 生成的 Kotlin 绑定通过 JNA 调用 libgalaxy_ffi.so
     implementation("net.java.dev.jna:jna:5.19.1@aar")
 
-    // 扫码填服务器地址（不依赖 Google Play 服务，国内手机也能用）
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
-    // 扫一扫（扫码登录）：CameraX 取景 + ZXing core 解码（纯 Java，同样不依赖 Google Play 服务）
+    // 扫一扫（扫码登录、登录页扫服务器地址）：CameraX 取景 + ZXing core 解码（纯 Java，不依赖 Google Play 服务）
     implementation("com.google.zxing:core:3.5.3")
     val cameraX = "1.4.2"
     implementation("androidx.camera:camera-camera2:$cameraX")

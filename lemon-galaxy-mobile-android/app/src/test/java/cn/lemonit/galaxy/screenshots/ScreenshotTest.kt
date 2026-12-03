@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import cn.lemonit.galaxy.ui.settings.UpdateDialog
 import cn.lemonit.galaxy.ui.settings.UpdateActions
-import cn.lemonit.galaxy.ui.hosts.RdpForwardBanner
 import cn.lemonit.galaxy.app.UpdateState
 import cn.lemonit.galaxy.app.RdpForward
 import android.content.Context
@@ -127,6 +126,7 @@ import cn.lemonit.galaxy.ui.terminal.TerminalActions
 import cn.lemonit.galaxy.ui.terminal.TerminalScreen
 import cn.lemonit.galaxy.ui.terminal.TerminalTabUi
 import cn.lemonit.galaxy.ui.theme.GalaxyTheme
+import cn.lemonit.galaxy.ui.components.elevatedVariant
 import cn.lemonit.galaxy.ui.theme.TerminalThemes
 import cn.lemonit.galaxy.ui.theme.ThemeMode
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -278,7 +278,7 @@ class ScreenshotTest {
 
     private fun hostSheet(dark: Boolean, deviceId: String, name: String) = shot(name, dark) {
         val item = HostTree.items(Fixtures.hosts).first { it is HostItem.Device && it.device.id == deviceId }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        SheetPreview {
             HostActionsContent(item, onAction = {}, canWake = Fixtures.hosts.canWake(deviceId))
         }
     }
@@ -296,7 +296,7 @@ class ScreenshotTest {
 
     private fun sshSheet(dark: Boolean) = shot("host_sheet_ssh", dark) {
         val item = HostTree.items(Fixtures.hosts).first { it is HostItem.Ssh && it.entry.id == MockData.SSH_GITLAB } as HostItem.Ssh
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        SheetPreview {
             HostActionsContent(item, onAction = {}, sshVia = sshViaText(Fixtures.hosts, item.host, null))
         }
     }
@@ -311,7 +311,7 @@ class ScreenshotTest {
     private fun upgradeSheet(dark: Boolean, deviceId: String, name: String, state: DeviceUpgrade?, edit: (DeviceInfo) -> DeviceInfo = { it }) = shot(name, dark) {
         val base = HostTree.items(Fixtures.hosts).first { it is HostItem.Device && it.device.id == deviceId } as HostItem.Device
         val item = base.copy(device = edit(base.device))
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        SheetPreview {
             HostActionsContent(item, onAction = {}, canWake = Fixtures.hosts.canWake(deviceId), upgrade = state)
         }
     }
@@ -380,14 +380,12 @@ class ScreenshotTest {
     }
 
     /** 经设备转发中的 RDP：主界面底部提示条 */
+    // RDP 转发：主机列表顶部的「RDP 转发」分组（与 iOS 端一致）
     private fun rdpBanner(dark: Boolean) = shot("rdp_forward", dark) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) { HostsScreen(Fixtures.hosts, HostsFilter(), refreshing = false, actions = noHostsActions) }
-            RdpForwardBanner(
-                listOf(RdpForward("f1", MockData.RDP_FINANCE, "Finance PC", 53389), RdpForward("f2", "r-x", "WIN-SRV-2022", 53390)),
-                onStop = {}, onStopAll = {},
-            )
-        }
+        HostsScreen(
+            Fixtures.hosts, HostsFilter(), refreshing = false, actions = noHostsActions,
+            rdpForwards = listOf(RdpForward("f1", MockData.RDP_FINANCE, "Finance PC", 53389), RdpForward("f2", "r-x", "WIN-SRV-2022", 53390)),
+        )
     }
 
     @Test fun rdpForwardZhLight() = rdpBanner(false)
@@ -500,20 +498,101 @@ class ScreenshotTest {
 
     private fun fileMenu(dark: Boolean) = shot("file_menu", dark) {
         val e = Fixtures.files(zh).entries.first { it.name == "deploy.sh" }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) { FileMenuContent(e, {}, {}, {}, {}, {}) }
+        SheetPreview { FileMenuContent(e) {} }
     }
 
     @Test fun fileMenuZhDark() = fileMenu(true)
 
-    private fun filesHome(dark: Boolean) = shot("files_home", dark) {
-        val targets = HostTree.items(Fixtures.hosts).filter { (it is HostItem.Device && (it.device.online || it.device.lanSeen)) || it is HostItem.Ssh }
-        FilesHomeScreen(targets, Fixtures.transfers(zh), onBrowse = {}, actions = noTransferActions)
+    @Test @Config(qualifiers = PHONE_EN)
+    fun fileMenuEnLight() = fileMenu(false)
+
+    private fun filesHome(dark: Boolean, name: String = "files_home", transfers: Boolean = true) = shot(name, dark) {
+        // 与 FilesTab 一致：设备（在线在前，离线置灰）、SSH 主机
+        val targets = HostTree.items(Fixtures.hosts).filter { it is HostItem.Device || it is HostItem.Ssh }
+            .sortedWith(compareBy({ it !is HostItem.Device }, { !(it is HostItem.Device && (it.device.online || it.device.lanSeen)) }, { it.title.lowercase() }))
+        FilesHomeScreen(targets, if (transfers) Fixtures.transfers(zh) else emptyList(), onBrowse = {}, actions = noTransferActions)
     }
 
     @Test fun filesHomeZhDark() = filesHome(true)
 
     @Test @Config(qualifiers = PHONE_EN)
     fun filesHomeEnLight() = filesHome(false)
+
+    /** 没有传输任务：设备在上，传输组排到最下面。 */
+    @Test @Config(qualifiers = PHONE_LONG_ZH)
+    fun filesHomeNoTransfersZhLight() = filesHome(false, "files_home_idle", transfers = false)
+
+    /** 在当前目录下搜索的结果（显示完整路径）。 */
+    @Test fun fileSearchZhDark() = shot("file_search", true) {
+        val base = Fixtures.files(zh)
+        val hits = base.entries.filter { it.name.contains("o") }
+        FileBrowserScreen("web-01 (nginx)", base.copy(searchResults = hits), noFileActions)
+    }
+
+    /** 改权限表单（底部面板里的内容）。 */
+    private fun fileChmod(dark: Boolean) = shot("file_chmod", dark) {
+        val e = Fixtures.files(zh).entries.first { it.name == "deploy.sh" }
+        val mode = remember { mutableStateOf(e.mode and 0x1FFu) }
+        val octal = remember { mutableStateOf(mode.value.toString(8)) }
+        SheetPreview {
+            cn.lemonit.galaxy.ui.files.ChmodForm(e.name, e.kind, mode.value, octal.value, onMode = { m, o -> mode.value = m; octal.value = o })
+        }
+    }
+
+    @Test fun fileChmodZhLight() = fileChmod(false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun fileChmodEnDark() = fileChmod(true)
+
+    /** 文本编辑器（有未保存的修改，「保存」可点）。 */
+    private fun fileEditor(dark: Boolean) = shot("file_editor", dark) {
+        cn.lemonit.galaxy.ui.files.FileEditorScreen(
+            name = "deploy.sh", path = "/home/demo/projects/lemon-galaxy/deploy.sh",
+            text = "#!/usr/bin/env bash\nset -euo pipefail\n\ncd \"\$(dirname \"\$0\")\"\ngit pull --ff-only\n./gradlew assembleRelease\nsystemctl restart galaxy\n",
+            error = null, saving = false, onChange = {}, dirty = true, onSave = {}, onBack = {},
+        )
+    }
+
+    @Test fun fileEditorZhLight() = fileEditor(false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun fileEditorEnDark() = fileEditor(true)
+
+    // ---------------- 终端面板 ----------------
+
+    /** 片段面板（可搜索，插入 / 执行）。 */
+    private fun terminalSnippets(dark: Boolean) = shot("terminal_snippets", dark) {
+        SheetPreview {
+            cn.lemonit.galaxy.ui.terminal.SnippetsContent(Fixtures.hosts.snippets.map { it.data as VaultData.Snippet }, {}, {})
+        }
+    }
+
+    @Test fun terminalSnippetsZhLight() = terminalSnippets(false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun terminalSnippetsEnDark() = terminalSnippets(true)
+
+    /** 会话面板：本机打开的会话 + 被控端上的会话。 */
+    private fun terminalSessions(dark: Boolean) = shot("terminal_sessions", dark) {
+        val tabs = listOf(
+            TerminalTabUi(1, "demo@web-01: ~", "web-01 (nginx)", Fixtures.tabStatus(), Fixtures.terminalSession(""), false),
+            TerminalTabUi(2, "gitlab", "gitlab", cn.lemonit.galaxy.app.TabStatus.Detached, Fixtures.terminalSession(""), true),
+        )
+        val remote = listOf(
+            cn.lemonit.galaxy.core.bridge.TerminalSessionInfo("t-7f3a", "htop", MockData.NOW - 3_600_000, attached = false),
+            cn.lemonit.galaxy.core.bridge.TerminalSessionInfo("t-91c2", "tail -f /var/log/nginx/access.log", MockData.NOW - 600_000, attached = true),
+        )
+        SheetPreview {
+            cn.lemonit.galaxy.ui.terminal.SessionsPanel(
+                tabs, 1, if (zh) "web-01 (nginx) 上的会话" else "Sessions on web-01 (nginx)", remote, emptySet(), {}, {}, {}, {},
+            )
+        }
+    }
+
+    @Test fun terminalSessionsZhDark() = terminalSessions(true)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun terminalSessionsEnLight() = terminalSessions(false)
 
     // ---------------- 远程桌面 ----------------
 
@@ -625,6 +704,10 @@ class ScreenshotTest {
 
     @Test @Config(qualifiers = PHONE_LAND_EN)
     fun remotePanelShortcutsEnDark() = remote(true, "remote_panel_shortcuts", panel = RemotePanel.SHORTCUTS)
+
+    /** 被控端是 Mac：Cmd、Cmd+Tab、聚焦、调度中心、关窗、退出、强退、锁屏 + 编辑一组（两端同一份清单） */
+    @Test @Config(qualifiers = PHONE_LAND_ZH)
+    fun remotePanelShortcutsMacZhLight() = remote(false, "remote_panel_shortcuts_mac", panel = RemotePanel.SHORTCUTS, edit = { it.copy(platform = cn.lemonit.galaxy.core.bridge.Platform.MACOS) })
 
     /** 二级面板：工具（声音开、隐私屏关） */
     @Test @Config(qualifiers = PHONE_LAND_ZH)
@@ -916,6 +999,24 @@ class ScreenshotTest {
 
     @Test fun aiSheetTargetsZhLight() = aiSheet(false, "ai_sheet_targets", ComposerSheet.TARGETS)
 
+    /** 档位面板里选了「完全信任」：时限在同一面板里展开。 */
+    @Test fun aiSheetTrustZhDark() = aiSheet(true, "ai_sheet_trust", ComposerSheet.TRUST)
+
+    @Test fun aiSheetPlusEnDark() = aiSheet(true, "ai_sheet_plus", ComposerSheet.PLUS)
+
+    /** 对话列表：模型加载失败时列表上方说明并可重试。 */
+    private fun aiListUnavailable(dark: Boolean) = shot("ai_list_failed", dark) {
+        ConversationListScreen(
+            Fixtures.summaries(zh), onOpen = {}, onNew = {}, onDelete = {},
+            availability = AiAvailability.FAILED, loadError = if (zh) "连不上服务器" else "Cannot reach the server",
+        )
+    }
+
+    @Test fun aiListFailedZhLight() = aiListUnavailable(false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun aiListFailedEnDark() = aiListUnavailable(true)
+
     // ---------------- 设置 ----------------
 
     private val noSettingsActions = object : SettingsActions {
@@ -1025,6 +1126,25 @@ class ScreenshotTest {
         c.transfers.seed(Fixtures.transfers(true))
         val nav = Navigator(Tab.FILES).apply { push(Route.Files(TargetRef.Device(MockData.DEV_BUILD_MAC))) }
         app("app_files", false, c, nav, settle = 1500)
+    }
+
+    /** 手机：开着终端会话回到主机页，标签栏上方出现「会话」胶囊（与 iOS 端一致）。 */
+    @Test
+    fun appSessionsCapsuleZhLight() {
+        val c = appContainer(false)
+        val target = TargetRef.Device(MockData.DEV_WEB_01)
+        val tab = c.terminals.open(target)
+        val nav = Navigator(Tab.HOSTS)
+        app("app_sessions_capsule", false, c, nav, settle = 2500) { tab.status.value == cn.lemonit.galaxy.app.TabStatus.Connected }
+    }
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun appSessionsCapsuleEnDark() {
+        val c = appContainer(true)
+        c.terminals.open(TargetRef.Device(MockData.DEV_WEB_01))
+        c.terminals.open(TargetRef.Device(MockData.DEV_BUILD_MAC))
+        val nav = Navigator(Tab.HOSTS)
+        app("app_sessions_capsule", true, c, nav, settle = 2500)
     }
 
     @Test @Config(qualifiers = TABLET_EN)
@@ -1203,5 +1323,15 @@ class ScreenshotTest {
         compose.onNodeWithContentDescription("扫一扫").performClick()
         compose.waitForIdle()
         assertEquals(Route.QrScan, nav.top)
+    }
+
+    /** 面板内容按真实底部面板的样子渲染：浮层配色（灰底白卡片 / 深色 #1C1C1E 底 #2C2C2E 卡片）。 */
+    @Composable
+    private fun SheetPreview(content: @Composable () -> Unit) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            cn.lemonit.galaxy.ui.theme.LocalGalaxyColors provides cn.lemonit.galaxy.ui.theme.Galaxy.colors.elevatedVariant(),
+        ) {
+            Box(Modifier.fillMaxSize().background(cn.lemonit.galaxy.ui.theme.Galaxy.colors.groupedBackground).padding(top = 12.dp)) { content() }
+        }
     }
 }

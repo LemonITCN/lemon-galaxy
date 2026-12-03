@@ -61,7 +61,8 @@ final class AppSettings: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         d = defaults
         themeMode = ThemeMode(rawValue: d.string(forKey: "themeMode") ?? "") ?? .system
-        palette = d.string(forKey: "palette") ?? "galaxy"
+        // 旧版的 teal / violet 配色迁到现在的五套（与安卓一致）
+        palette = Palettes.migrate(d.string(forKey: "palette") ?? "galaxy")
         terminalTheme = d.string(forKey: "terminalTheme") ?? "galaxy-dark"
         let fs = d.double(forKey: "terminalFontSize")
         terminalFontSize = fs == 0 ? 13 : min(max(fs, Self.fontRange.lowerBound), Self.fontRange.upperBound)

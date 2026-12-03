@@ -4,36 +4,42 @@ import UniformTypeIdentifiers
 import GalaxyKit
 
 /// 文件页：先选目标（在线设备或 SSH 主机），再浏览远端文件。
+/// iPad 三栏时本页只是目标列表，浏览器在右侧详情（FilesDetailView）。
 struct FilesView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var account: GalaxyAccount
     @EnvironmentObject var transfers: TransferCenter
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
+    @Environment(\.splitLayout) private var split
     @State private var showTransfers = false
     @State private var browser: FileBrowserModel?
+    @State private var share: URL?
 
     var body: some View {
         Group {
-            if let browser {
+            if !split, let browser {
                 FileBrowserView(model: browser, onChangeTarget: { app.filesTarget = nil })
             } else {
                 targetList
             }
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { showTransfers = true } label: {
-                    Image(systemName: transfers.activeCount > 0 ? "arrow.up.arrow.down.circle.fill" : "arrow.up.arrow.down.circle")
+            if split || browser == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showTransfers = true } label: {
+                        Image(systemName: transfers.activeCount > 0 ? "arrow.up.arrow.down.circle.fill" : "arrow.up.arrow.down.circle")
+                    }
+                    .accessibilityLabel(loc("files.transfers"))
                 }
-                .accessibilityLabel(loc("files.transfers"))
             }
         }
         .sheet(isPresented: $showTransfers) {
             TransfersView().environmentObject(app).environmentObject(transfers)
         }
-        .onAppear(perform: sync)
-        .onChange(of: app.filesTarget) { _ in sync() }
+        .sheet(item: Binding(get: { share.map { ShareItem(url: $0) } }, set: { if $0 == nil { share = nil } })) { s in ShareSheet(items: [s.url]) }
+        .onAppear { if !split { sync() } }
+        .onChange(of: app.filesTarget) { _ in if !split { sync() } }
     }
 
     private func sync() {
@@ -48,11 +54,34 @@ struct FilesView: View {
         }
     }
 
+    /// 首页上方的传输（与安卓一致：有任务时排在最上面，进行中的在前，最多 3 条，其余点「全部」）
+    @ViewBuilder private var transfersSection: some View {
+        if !transfers.items.isEmpty {
+            let shown = Array(transfers.items.sorted { ($0.isActive ? 0 : 1) < ($1.isActive ? 0 : 1) }.prefix(3))
+            Section {
+                ForEach(shown) { item in TransferRow(item: item, share: { share = $0 }).galaxyRow() }
+            } header: {
+                HStack {
+                    Text(loc("files.transfers"))
+                    Spacer()
+                    if transfers.items.count > shown.count || transfers.items.contains(where: { !$0.isActive }) {
+                        Button(loc("files.transfersAll")) { showTransfers = true }.font(.footnote.weight(.semibold)).textCase(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private func targetRowBackground(_ t: RemoteTarget) -> Color {
+        split && app.filesTarget == t ? p.accent.opacity(p.isDark ? 0.28 : 0.14) : p.card
+    }
+
     private var targetList: some View {
         let devices = account.devices.filter { $0.kind != .mobile && !$0.isSelf }
             .sorted { ($0.online || $0.lanSeen ? 0 : 1, account.deviceName($0.id).lowercased()) < ($1.online || $1.lanSeen ? 0 : 1, account.deviceName($1.id).lowercased()) }
         let ssh = account.hosts.sshHosts
         return List {
+            transfersSection
             if devices.isEmpty && ssh.isEmpty {
                 EmptyState(icon: "folder", title: loc("files.targetsEmpty")).listRowBackground(Color.clear)
             }
@@ -72,7 +101,8 @@ struct FilesView: View {
                             }
                         }
                         .disabled(!ok)
-                        .galaxyRow()
+                        .opacity(ok ? 1 : 0.55)
+                        .listRowBackground(targetRowBackground(.device(d.id)))
                     }
                 }
             }
@@ -90,7 +120,7 @@ struct FilesView: View {
                                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(p.tertiaryText)
                             }
                         }
-                        .galaxyRow()
+                        .listRowBackground(targetRowBackground(.ssh(e.id)))
                     }
                 }
             }
@@ -98,6 +128,39 @@ struct FilesView: View {
         .listStyle(.insetGrouped)
         .galaxyList()
         .navigationTitle(loc("nav.files"))
+    }
+}
+
+/// iPad 三栏右侧：当前选中目标的浏览器；没选时提示。
+struct FilesDetailView: View {
+    @EnvironmentObject var app: AppModel
+    @Environment(\.palette) private var p
+    @Environment(\.loc) private var loc
+    @State private var browser: FileBrowserModel?
+
+    var body: some View {
+        Group {
+            if let browser {
+                FileBrowserView(model: browser, onChangeTarget: { app.filesTarget = nil }).id(browser.target)
+            } else {
+                Text(loc("split.selectItem")).foregroundStyle(p.tertiaryText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(p.background)
+            }
+        }
+        .onAppear(perform: sync)
+        .onChange(of: app.filesTarget) { _ in sync() }
+    }
+
+    private func sync() {
+        guard let t = app.filesTarget else {
+            if let old = browser?.target { browser = nil; app.releaseIfUnused(old) }
+            return
+        }
+        if browser?.target != t {
+            let old = browser?.target
+            browser = FileBrowserModel(app: app, target: t)
+            if let old { app.releaseIfUnused(old) }
+        }
     }
 }
 
@@ -119,6 +182,7 @@ struct FileBrowserView: View {
     @State private var query = ""
     @State private var searchContent = false
     @State private var shareURL: URL?
+    @State private var exportURL: URL?
 
     struct NamePrompt: Identifiable {
         let id = UUID()
@@ -175,7 +239,17 @@ struct FileBrowserView: View {
                     Button(action: onChangeTarget) { Image(systemName: "chevron.left") }
                         .accessibilityLabel(loc("files.changeTarget"))
                 }
-                ToolbarItem(placement: .primaryAction) { moreMenu }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    // 上传、新建文件夹直接放在导航栏（与安卓一致），其余收进 ⋯
+                    Menu {
+                        Button { importing = true } label: { Label(loc("files.uploadFiles"), systemImage: "doc.badge.plus") }
+                        Button { photoPicker = true } label: { Label(loc("files.uploadPhotos"), systemImage: "photo.badge.plus") }
+                    } label: { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel(loc("files.upload"))
+                    Button { prompt = NamePrompt(title: loc("files.newFolder"), initial: "", entry: nil) } label: { Image(systemName: "folder.badge.plus") }
+                        .accessibilityLabel(loc("files.newFolder"))
+                    moreMenu
+                }
             }
             .task { await model.start() }
     }
@@ -219,6 +293,9 @@ struct FileBrowserView: View {
         }
         .sheet(item: shareItem) { (item: ShareItem) in
             ShareSheet(items: [item.url])
+        }
+        .sheet(item: Binding(get: { exportURL.map { ShareItem(url: $0) } }, set: { if $0 == nil { exportURL = nil } })) { (item: ShareItem) in
+            DocumentExporter(url: item.url)
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
             if case .success(let urls) = r { Task { await model.upload(urls) } }
@@ -285,17 +362,20 @@ struct FileBrowserView: View {
             }
             .onChange(of: model.path) { _ in withAnimation { proxy.scrollTo(RemotePath.crumbs(model.path).count - 1, anchor: .trailing) } }
         }
+        .overlay(alignment: .trailing) {
+            if !model.loading {
+                Text(loc("files.count", model.sorted(settings).count))
+                    .font(.caption.monospacedDigit()).foregroundStyle(p.tertiaryText)
+                    .padding(.leading, 8).padding(.trailing, 14)
+                    .background(p.card)
+            }
+        }
         .background(p.card)
         .overlay(Divider(), alignment: .bottom)
     }
 
     private var moreMenu: some View {
         Menu {
-            Section {
-                Button { importing = true } label: { Label(loc("files.uploadFiles"), systemImage: "doc.badge.plus") }
-                Button { photoPicker = true } label: { Label(loc("files.uploadPhotos"), systemImage: "photo.badge.plus") }
-                Button { prompt = NamePrompt(title: loc("files.newFolder"), initial: "", entry: nil) } label: { Label(loc("files.newFolder"), systemImage: "folder.badge.plus") }
-            }
             Section {
                 Picker(loc("files.sort"), selection: $settings.fileSort) {
                     Text(loc("sort.name")).tag(FileSort.name)
@@ -322,6 +402,8 @@ struct FileBrowserView: View {
             query = ""
             model.searchResults = nil
             Task { await model.load(e.path) }
+        } else if TextFiles.looksText(e) && e.size <= 2 * 1024 * 1024 {
+            editing = e
         } else {
             selected = e
         }
@@ -329,7 +411,13 @@ struct FileBrowserView: View {
 
     @ViewBuilder private func actions(_ e: FileEntry) -> some View {
         if e.kind != .dir {
-            Button { Task { await model.download(e) } } label: { Label(loc("files.download"), systemImage: "arrow.down.circle") }
+            Button {
+                Task {
+                    guard let item = await model.download(e) else { return }
+                    while item.isActive { try? await Task.sleep(nanoseconds: 200_000_000) }
+                    if item.status == .done { exportURL = item.localURL }
+                }
+            } label: { Label(loc("files.download"), systemImage: "arrow.down.circle") }
             Button {
                 Task {
                     guard let item = await model.download(e) else { return }
@@ -478,6 +566,12 @@ struct TextFileEditor: View {
             .navigationTitle(entry.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text(entry.name).font(.headline).lineLimit(1)
+                        Text(entry.path).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button(loc("common.close")) { if text != original { confirmDiscard = true } else { dismiss() } }
                 }
@@ -526,4 +620,27 @@ struct ShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+/// 下载完成后选保存位置（系统「存储到文件」，复制一份）
+struct DocumentExporter: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+    }
+    func updateUIViewController(_ vc: UIDocumentPickerViewController, context: Context) {}
+}
+
+/// 看起来是文本的文件：点按直接打开编辑器（规则与安卓 FileBrowserController.looksText 一致）
+enum TextFiles {
+    static let extensions: Set<String> = [
+        "txt", "md", "log", "conf", "cfg", "ini", "json", "yaml", "yml", "toml", "xml", "html", "css", "js", "ts", "kt", "java",
+        "rs", "go", "py", "rb", "sh", "bash", "zsh", "c", "h", "cpp", "hpp", "sql", "env", "properties", "gradle", "csv", "service",
+    ]
+
+    static func looksText(_ e: FileEntry) -> Bool {
+        guard e.kind == .file else { return false }
+        let ext = (e.name as NSString).pathExtension.lowercased()
+        return extensions.contains(ext) || (!e.name.contains(".") && e.size < 512 * 1024) || e.name.hasPrefix(".")
+    }
 }

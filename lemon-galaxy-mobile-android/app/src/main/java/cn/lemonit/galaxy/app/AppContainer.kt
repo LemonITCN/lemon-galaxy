@@ -28,12 +28,15 @@ class AppContainer(
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    /** 一次性提示（Snackbar）。 */
-    val messages: SharedFlow<String> = _messages.asSharedFlow()
-    fun toast(text: String) {
-        if (text.isNotEmpty()) _messages.tryEmit(text)
+    private val _messages = MutableSharedFlow<ToastMessage>(extraBufferCapacity = 8)
+    /** 一次性提示（顶部提示条；[ToastMessage.error] 为真时显示红色叹号、停留更久）。 */
+    val messages: SharedFlow<ToastMessage> = _messages.asSharedFlow()
+    fun toast(text: String, error: Boolean = false) {
+        if (text.isNotEmpty()) _messages.tryEmit(ToastMessage(text, error))
     }
+
+    /** 出错提示（与 iOS 端 showError 一致）。 */
+    fun toastError(text: String) = toast(text, error = true)
 
     val prompts = SecretPromptBroker()
 
@@ -58,23 +61,23 @@ class AppContainer(
                 upgrades.clear()
                 qr.reset()
                 account.onSessionRevoked()
-                appContext?.getString(cn.lemonit.galaxy.R.string.session_revoked)?.let(::toast)
+                appContext?.getString(cn.lemonit.galaxy.R.string.session_revoked)?.let(::toastError)
             }
         }
     }
 
     val client: GalaxyClientInterface = core.newGalaxyClient(store, listener)
     val account = AccountController(client, settings, scope)
-    val hosts = HostsController(client, scope, ::toast)
+    val hosts = HostsController(client, scope, ::toastError)
     /** 远程升级被控端：完成后刷新设备列表（新版本号、可升级标记）。 */
     val upgrades = DeviceUpgradeController(client, scope, afterFinish = { hosts.refresh() })
     val connections = ConnectionManager(client, prompts)
     val terminals = TerminalController(scope, connections, appContext) { hosts.data.value.targetName(it) }
     val transfers = TransferManager(appContext, scope, connections)
-    val rdp = RdpController(client, scope, appContext, ::toast)
+    val rdp = RdpController(client, scope, appContext, ::toastError)
     val updates = UpdateController(client, scope, appContext, currentVersion = {
         appContext?.let { c -> runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() } ?: "0.0.0"
-    }, toast = ::toast)
+    }, toast = ::toast, toastError = ::toastError)
     val agents = AgentController(client, scope, defaultMode = { settings.prefs.value.defaultAiMode })
     /** 扫码登录：手机确认别的设备登录。 */
     val qr = QrLoginController(client, scope)
@@ -111,3 +114,6 @@ class AppContainer(
         }
     }
 }
+
+/** 顶部提示条的一条消息。 */
+data class ToastMessage(val text: String, val error: Boolean = false)

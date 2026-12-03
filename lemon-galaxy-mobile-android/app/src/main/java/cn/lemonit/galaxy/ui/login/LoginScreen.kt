@@ -1,7 +1,7 @@
 package cn.lemonit.galaxy.ui.login
 
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,24 +17,14 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,13 +32,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,23 +46,24 @@ import cn.lemonit.galaxy.R
 import cn.lemonit.galaxy.app.AccountController
 import cn.lemonit.galaxy.app.LoginStep
 import cn.lemonit.galaxy.app.LoginUiState
+import cn.lemonit.galaxy.ui.components.ButtonStyle
+import cn.lemonit.galaxy.ui.components.CircleIconButton
 import cn.lemonit.galaxy.ui.components.InfoButton
+import cn.lemonit.galaxy.ui.components.IosButton
+import cn.lemonit.galaxy.ui.components.IosTextField
 import cn.lemonit.galaxy.ui.components.Pill
+import cn.lemonit.galaxy.ui.components.SectionShape
 import cn.lemonit.galaxy.ui.icons.AppMark
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
+import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.icons.Lucide
+import cn.lemonit.galaxy.ui.qr.ServerScanDialog
+import cn.lemonit.galaxy.ui.theme.Galaxy
 
-/** 带扫码的登录页（连接到 AccountController）。 */
+/** 带扫码的登录页（连接到 AccountController）。扫服务器地址码用应用内的扫码页（与 iOS 端一致）。 */
 @Composable
 fun LoginRoute(account: AccountController, isMock: Boolean, onToast: (String) -> Unit) {
     val state by account.login.collectAsState()
-    val invalidQr = stringResource(R.string.login_scan_invalid)
-    val prompt = stringResource(R.string.login_scan_prompt)
-    val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
-        val text = r.contents ?: return@rememberLauncherForActivityResult
-        val parsed = AccountController.parseScanned(text)
-        if (parsed != null) account.edit { it.copy(server = parsed) } else onToast(invalidQr)
-    }
+    var scanning by remember { mutableStateOf(false) }
     LoginScreen(
         state = state,
         isMock = isMock,
@@ -81,15 +72,23 @@ fun LoginRoute(account: AccountController, isMock: Boolean, onToast: (String) ->
         onSubmitTotp = account::submitTotp,
         onSubmitNewPassword = account::submitNewPassword,
         onBack = account::backToCredentials,
-        onScan = {
-            scan.launch(
-                ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(prompt)
-                    .setBeepEnabled(false).setOrientationLocked(false),
-            )
-        },
+        onScan = { scanning = true },
     )
+    if (scanning) {
+        ServerScanDialog(
+            onScanned = { server ->
+                scanning = false
+                account.edit { it.copy(server = server) }
+            },
+            onDismiss = { scanning = false },
+        )
+    }
 }
 
+/**
+ * 登录（两端同一版式）：应用标志 + 名称 + 当前步骤，下面一张卡片放输入框与主按钮。
+ * 步骤：账号密码 → 需要时两步验证（输满 6 位自动提交）→ 首次登录设置新密码。
+ */
 @Composable
 fun LoginScreen(
     state: LoginUiState,
@@ -101,39 +100,57 @@ fun LoginScreen(
     onBack: () -> Unit,
     onScan: () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-        Box(
-            Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()),
-            contentAlignment = Alignment.TopCenter,
+    val c = Galaxy.colors
+    Box(
+        Modifier.fillMaxSize().background(c.groupedBackground).systemBarsPadding().imePadding().verticalScroll(rememberScrollState()),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(horizontal = 22.dp, vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
-                Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Spacer(Modifier.height(24.dp))
-                Image(AppMark, null, Modifier.size(56.dp))
-                Spacer(Modifier.height(12.dp))
+            Image(
+                AppMark, null,
+                Modifier.size(76.dp).shadow(14.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f)),
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(stringResource(R.string.app_name), style = Galaxy.type.largeTitle, color = c.label)
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    stringResource(
+                        when (state.step) {
+                            LoginStep.CREDENTIALS -> R.string.login_title
+                            LoginStep.TOTP -> R.string.login_totp_title
+                            LoginStep.CHANGE_PASSWORD -> R.string.login_change_title
+                        },
+                    ),
+                    style = Galaxy.type.headline,
+                    color = c.secondaryLabel,
                 )
-                Spacer(Modifier.height(32.dp))
+                when (state.step) {
+                    LoginStep.TOTP -> InfoButton(stringResource(R.string.login_totp_info))
+                    LoginStep.CHANGE_PASSWORD -> InfoButton(stringResource(R.string.login_change_info))
+                    else -> Unit
+                }
+            }
+            Spacer(Modifier.height(26.dp))
+            Column(
+                Modifier.fillMaxWidth().clip(SectionShape).background(c.cell).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 when (state.step) {
                     LoginStep.CREDENTIALS -> CredentialsStep(state, onEdit, onSubmitCredentials, onScan)
                     LoginStep.TOTP -> TotpStep(state, onEdit, onSubmitTotp, onBack)
                     LoginStep.CHANGE_PASSWORD -> ChangePasswordStep(state, onEdit, onSubmitNewPassword, onBack)
                 }
-                state.error?.takeIf { it.isNotEmpty() }?.let {
-                    Spacer(Modifier.height(12.dp))
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                }
-                if (isMock) {
-                    Spacer(Modifier.height(28.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Pill(stringResource(R.string.login_mock_badge), MaterialTheme.colorScheme.tertiary)
-                        InfoButton(stringResource(R.string.login_mock_info))
-                    }
+                state.error?.takeIf { it.isNotEmpty() }?.let { ErrorLine(it) }
+            }
+            if (isMock) {
+                Spacer(Modifier.height(26.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Pill(stringResource(R.string.login_mock_badge), c.orange)
+                    InfoButton(stringResource(R.string.login_mock_info))
                 }
             }
         }
@@ -141,52 +158,18 @@ fun LoginScreen(
 }
 
 @Composable
-private fun StepTitle(text: String, info: String?) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f, fill = false))
-        if (info != null) InfoButton(info)
-    }
-    Spacer(Modifier.height(16.dp))
-}
-
-@Composable
-private fun SubmitButton(text: String, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        enabled = enabled && !busy,
-        modifier = Modifier.fillMaxWidth().height(50.dp),
-    ) {
-        if (busy) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-        } else {
-            Text(text, fontSize = 16.sp)
-        }
+private fun ErrorLine(text: String) {
+    val c = Galaxy.colors
+    Row(verticalAlignment = Alignment.Top) {
+        Icon(Lucide.TriangleAlert, null, tint = c.red, modifier = Modifier.size(17.dp).padding(top = 1.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = Galaxy.type.callout, color = c.red)
     }
 }
 
 @Composable
-private fun PasswordField(value: String, label: String, onChange: (String) -> Unit, imeAction: ImeAction, onDone: () -> Unit, error: String? = null) {
-    var visible by remember { mutableStateOf(false) }
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = imeAction),
-        keyboardActions = KeyboardActions(onDone = { onDone() }, onGo = { onDone() }),
-        isError = error != null,
-        supportingText = error?.let { { Text(it) } },
-        trailingIcon = {
-            IconButton(onClick = { visible = !visible }) {
-                Icon(
-                    if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    stringResource(if (visible) R.string.login_hide_password else R.string.login_show_password),
-                )
-            }
-        },
-        modifier = Modifier.fillMaxWidth(),
-    )
+private fun SmallError(text: String) {
+    Text(text, style = Galaxy.type.caption1, color = Galaxy.colors.red, modifier = Modifier.padding(start = 4.dp))
 }
 
 @Composable
@@ -196,44 +179,46 @@ private fun CredentialsStep(
     onSubmit: () -> Unit,
     onScan: () -> Unit,
 ) {
+    val c = Galaxy.colors
     val serverInvalid = state.server.isNotBlank() && !AccountController.isValidServer(state.server)
     val canSubmit = AccountController.isValidServer(state.server) && state.username.isNotBlank() && state.password.isNotEmpty()
-    StepTitle(stringResource(R.string.login_title), null)
-    OutlinedTextField(
-        value = state.server,
-        onValueChange = { v -> onEdit { it.copy(server = v.trim()) } },
-        label = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.login_server))
-            }
-        },
-        placeholder = { Text(stringResource(R.string.login_server_placeholder), fontFamily = FontFamily.Monospace) },
-        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-        singleLine = true,
-        isError = serverInvalid,
-        supportingText = if (serverInvalid) ({ Text(stringResource(R.string.login_server_invalid)) }) else null,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-        trailingIcon = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        IosTextField(
+            value = state.server,
+            onValueChange = { v -> onEdit { it.copy(server = v.trim()) } },
+            placeholder = stringResource(R.string.login_server_placeholder),
+            leadingIcon = Lucide.Server,
+            isError = serverInvalid,
+            textStyle = Galaxy.type.callout.copy(fontFamily = FontFamily.Monospace),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
+            modifier = Modifier.fillMaxWidth(),
+            trailing = {
+                CircleIconButton(Lucide.ScanQrCode, stringResource(R.string.login_scan), onScan, size = 34.dp, iconSize = 21.dp, tint = c.accent, background = Color.Transparent)
                 InfoButton(stringResource(R.string.login_server_info))
-                IconButton(onClick = onScan) { Icon(Icons.Rounded.QrCodeScanner, stringResource(R.string.login_scan)) }
-            }
-        },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Spacer(Modifier.height(8.dp))
-    OutlinedTextField(
+            },
+        )
+        if (serverInvalid) SmallError(stringResource(R.string.login_server_invalid))
+    }
+    IosTextField(
         value = state.username,
         onValueChange = { v -> onEdit { it.copy(username = v) } },
-        label = { Text(stringResource(R.string.login_username)) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
+        placeholder = stringResource(R.string.login_username),
+        leadingIcon = Lucide.User,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth(),
     )
-    Spacer(Modifier.height(8.dp))
-    PasswordField(state.password, stringResource(R.string.login_password), { v -> onEdit { it.copy(password = v) } }, ImeAction.Go, { if (canSubmit) onSubmit() })
-    Spacer(Modifier.height(20.dp))
-    SubmitButton(stringResource(R.string.login_sign_in), state.busy, canSubmit, onSubmit)
+    IosTextField(
+        value = state.password,
+        onValueChange = { v -> onEdit { it.copy(password = v) } },
+        placeholder = stringResource(R.string.login_password),
+        leadingIcon = Lucide.Lock,
+        secure = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { if (canSubmit) onSubmit() }, onDone = { if (canSubmit) onSubmit() }),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(4.dp))
+    IosButton(stringResource(R.string.login_sign_in), onSubmit, enabled = canSubmit, loading = state.busy)
 }
 
 @Composable
@@ -243,19 +228,23 @@ private fun TotpStep(
     onSubmit: () -> Unit,
     onBack: () -> Unit,
 ) {
-    StepTitle(stringResource(R.string.login_totp_title), stringResource(R.string.login_totp_info))
-    OutlinedTextField(
+    // 输满 6 位自动提交（与 iOS 端一致）
+    LaunchedEffect(state.totp) {
+        if (state.totp.length == 6 && !state.busy) onSubmit()
+    }
+    IosTextField(
         value = state.totp,
         onValueChange = { v -> onEdit { it.copy(totp = v.filter(Char::isDigit).take(6)) } },
-        label = { Text(stringResource(R.string.login_totp_code)) },
-        singleLine = true,
-        textStyle = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Monospace, letterSpacing = 6.sp, textAlign = TextAlign.Center),
+        placeholder = stringResource(R.string.login_totp_code),
+        leadingIcon = Lucide.ShieldCheck,
+        textStyle = Galaxy.type.title2.copy(fontFamily = FontFamily.Monospace, letterSpacing = 6.sp),
+        textAlign = TextAlign.Center,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { if (state.totp.length == 6) onSubmit() }),
         modifier = Modifier.fillMaxWidth(),
     )
-    Spacer(Modifier.height(20.dp))
-    SubmitButton(stringResource(R.string.login_totp_verify), state.busy, state.totp.length == 6, onSubmit)
+    Spacer(Modifier.height(4.dp))
+    IosButton(stringResource(R.string.login_totp_verify), onSubmit, enabled = state.totp.length == 6, loading = state.busy)
     BackLink(onBack)
 }
 
@@ -269,30 +258,39 @@ private fun ChangePasswordStep(
     val tooShort = state.newPassword.isNotEmpty() && state.newPassword.length < 8
     val mismatch = state.confirmPassword.isNotEmpty() && state.confirmPassword != state.newPassword
     val ok = state.newPassword.length >= 8 && state.newPassword == state.confirmPassword
-    StepTitle(stringResource(R.string.login_change_title), stringResource(R.string.login_change_info))
-    PasswordField(
-        state.newPassword, stringResource(R.string.login_change_new), { v -> onEdit { it.copy(newPassword = v) } }, ImeAction.Next, {},
-        if (tooShort) stringResource(R.string.password_too_short) else null,
-    )
-    Spacer(Modifier.height(8.dp))
-    PasswordField(
-        state.confirmPassword, stringResource(R.string.login_change_confirm), { v -> onEdit { it.copy(confirmPassword = v) } }, ImeAction.Done,
-        { if (ok) onSubmit() },
-        if (mismatch) stringResource(R.string.password_mismatch) else null,
-    )
-    Spacer(Modifier.height(20.dp))
-    SubmitButton(stringResource(R.string.login_change_submit), state.busy, ok, onSubmit)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        IosTextField(
+            value = state.newPassword,
+            onValueChange = { v -> onEdit { it.copy(newPassword = v) } },
+            placeholder = stringResource(R.string.login_change_new),
+            leadingIcon = Lucide.Lock,
+            secure = true,
+            isError = tooShort,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (tooShort) SmallError(stringResource(R.string.password_too_short))
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        IosTextField(
+            value = state.confirmPassword,
+            onValueChange = { v -> onEdit { it.copy(confirmPassword = v) } },
+            placeholder = stringResource(R.string.login_change_confirm),
+            leadingIcon = Lucide.Lock,
+            secure = true,
+            isError = mismatch,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (ok) onSubmit() }),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (mismatch) SmallError(stringResource(R.string.password_mismatch))
+    }
+    Spacer(Modifier.height(4.dp))
+    IosButton(stringResource(R.string.login_change_submit), onSubmit, enabled = ok, loading = state.busy)
     BackLink(onBack)
 }
 
 @Composable
 private fun BackLink(onBack: () -> Unit) {
-    Spacer(Modifier.height(8.dp))
-    TextButton(onClick = onBack) {
-        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.back))
-        }
-    }
+    IosButton(stringResource(R.string.back), onBack, style = ButtonStyle.Plain, icon = Glyphs.ChevronLeft, fullWidth = true)
 }

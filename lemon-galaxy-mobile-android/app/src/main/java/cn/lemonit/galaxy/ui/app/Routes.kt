@@ -14,9 +14,6 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -82,6 +79,10 @@ import cn.lemonit.galaxy.ui.files.FileBrowserScreen
 import cn.lemonit.galaxy.ui.files.FileEditorScreen
 import cn.lemonit.galaxy.ui.files.FileMenuContent
 import cn.lemonit.galaxy.ui.files.SortKey
+import cn.lemonit.galaxy.ui.files.FileAction
+import cn.lemonit.galaxy.ui.files.shareLocalFile
+import cn.lemonit.galaxy.ui.components.IosSheet
+import androidx.activity.result.PickVisualMediaRequest
 import cn.lemonit.galaxy.ui.hosts.EntryEditorScreen
 import cn.lemonit.galaxy.ui.hosts.reachable
 import cn.lemonit.galaxy.ui.hosts.sshViaText
@@ -129,7 +130,6 @@ fun Context.findActivity(): Activity? {
 
 // ---------------- 终端 ----------------
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TerminalRoute(container: AppContainer, nav: Navigator, showBack: Boolean) {
     // 连接期间持有组播锁，内核的局域网发现才收得到回应
@@ -224,13 +224,18 @@ fun TerminalRoute(container: AppContainer, nav: Navigator, showBack: Boolean) {
             override fun onViewBound(id: Long, view: TerminalView?) {
                 tabs.firstOrNull { it.id == id }?.bindView(view)
             }
+
+            // 粘贴走仿真器（远端开了括号粘贴模式时会加上标记）
+            override fun onPaste() = active.onPasteTextFromClipboard(null)
+            override fun onSnippetInsert(snippet: VaultData.Snippet) = active.sendText(snippet.command)
+            override fun onOpenFiles() = nav.push(Route.Files(active.target))
+            override fun onOpenAi() = nav.push(Route.NewConversation(active.target))
         },
     )
 
     if (sessionsOpen) {
-        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val t = active.target
-        ModalBottomSheet(onDismissRequest = { sessionsOpen = false }, sheetState = sheet) {
+        IosSheet(onDismissRequest = { sessionsOpen = false }, title = stringResource(R.string.terminal_sessions)) {
             SessionsPanel(
                 tabs = uis,
                 activeId = active.id,
@@ -264,15 +269,28 @@ fun TerminalRoute(container: AppContainer, nav: Navigator, showBack: Boolean) {
 
 // ---------------- 文件 ----------------
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilesRoute(target: TargetRef, container: AppContainer, nav: Navigator, showBack: Boolean) {
     // 连接期间持有组播锁，内核的局域网发现才收得到回应
     HoldMulticastLock()
+    val context = LocalContext.current
     val data by container.hosts.data.collectAsState()
     val title = data.targetName(target)
-    val controller = remember(target) { FileBrowserController(target, container.connections, container.scope, container::toast).also { it.start() } }
+    val controller = remember(target) {
+        // 排序与显示隐藏文件沿用上次的选择
+        val p = container.settings.prefs.value
+        FileBrowserController(
+            target, container.connections, container.scope, container::toast,
+            SortKey.of(p.fileSort), p.fileSortDescending, p.showHiddenFiles,
+        ).also { it.start() }
+    }
     val state by controller.state.collectAsState()
+    LaunchedEffect(state.sort, state.descending, state.showHidden) {
+        val p = container.settings.prefs.value
+        if (p.fileSort != state.sort.key || p.fileSortDescending != state.descending || p.showHiddenFiles != state.showHidden) {
+            container.settings.update { it.copy(fileSort = state.sort.key, fileSortDescending = state.descending, showHiddenFiles = state.showHidden) }
+        }
+    }
     var menuFor by remember { mutableStateOf<FileEntry?>(null) }
     var renameFor by remember { mutableStateOf<FileEntry?>(null) }
     var chmodFor by remember { mutableStateOf<FileEntry?>(null) }
@@ -281,6 +299,9 @@ fun FilesRoute(target: TargetRef, container: AppContainer, nav: Navigator, showB
     var pendingDownload by remember { mutableStateOf<FileEntry?>(null) }
     val started = stringResource(R.string.files_download_started)
     val upStarted = stringResource(R.string.files_upload_started)
+    val copied = stringResource(R.string.copied)
+    val preparing = stringResource(R.string.files_share_preparing)
+    val shareTitle = stringResource(R.string.files_share)
 
     val createDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val e = pendingDownload
@@ -290,13 +311,37 @@ fun FilesRoute(target: TargetRef, container: AppContainer, nav: Navigator, showB
             container.toast(started)
         }
     }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+    val upload = { uris: List<android.net.Uri> ->
         uris.forEach { container.transfers.upload(target, title, it, state.path) { controller.refresh() } }
         if (uris.isNotEmpty()) container.toast(upStarted)
     }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { upload(it) }
+    // 上传照片：系统照片选择器（不需要存储权限）
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { upload(it) }
     val download = { e: FileEntry ->
         pendingDownload = e
         createDoc.launch(e.name)
+    }
+    // 分享：先下载到缓存（传输列表里能看到进度），完成后交给系统分享
+    val share = { e: FileEntry ->
+        container.toast(preparing)
+        container.transfers.shareFile(target, title, e.path, e.size.toLong()) { file ->
+            runCatching { shareLocalFile(context, file, shareTitle) }.onFailure { err -> container.toastError(err.userMessage()) }
+        }
+    }
+    val entryAction: (FileEntry, FileAction) -> Unit = { e, a ->
+        when (a) {
+            FileAction.EDIT -> nav.push(Route.FileEditor(target, e.path))
+            FileAction.DOWNLOAD -> download(e)
+            FileAction.SHARE -> share(e)
+            FileAction.COPY_PATH -> {
+                (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(ClipData.newPlainText("path", e.path))
+                container.toast(copied)
+            }
+            FileAction.RENAME -> renameFor = e
+            FileAction.PERMISSIONS -> chmodFor = e
+            FileAction.DELETE -> deleteFor = e
+        }
     }
 
     FileBrowserScreen(
@@ -333,34 +378,25 @@ fun FilesRoute(target: TargetRef, container: AppContainer, nav: Navigator, showB
 
             override fun onSort(key: SortKey) = controller.setSort(key)
             override fun onToggleHidden() = controller.toggleHidden()
+            override fun onDescending(on: Boolean) = controller.setDescending(on)
+            override fun onOpenPath(path: String) = controller.open(path)
+            override fun onSearch(query: String, content: Boolean) = controller.search(query, content)
+            override fun onClearSearch() = controller.clearSearch()
+            override fun onUploadPhotos() = pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            override fun onOpenTerminal() {
+                container.terminals.open(target)
+                nav.push(Route.Terminal(target))
+            }
+
+            override fun onEntryAction(entry: FileEntry, action: FileAction) = entryAction(entry, action)
         },
     )
     menuFor?.let { e ->
-        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(onDismissRequest = { menuFor = null }, sheetState = sheet) {
-            FileMenuContent(
-                e,
-                onEdit = if (e.kind == FileKind.FILE) ({
-                    menuFor = null
-                    nav.push(Route.FileEditor(target, e.path))
-                }) else null,
-                onDownload = if (e.kind == FileKind.FILE) ({
-                    menuFor = null
-                    download(e)
-                }) else null,
-                onRename = {
-                    menuFor = null
-                    renameFor = e
-                },
-                onChmod = {
-                    menuFor = null
-                    chmodFor = e
-                },
-                onDelete = {
-                    menuFor = null
-                    deleteFor = e
-                },
-            )
+        IosSheet(onDismissRequest = { menuFor = null }) {
+            FileMenuContent(e) { a ->
+                menuFor = null
+                entryAction(e, a)
+            }
         }
     }
     renameFor?.let { e ->
@@ -449,27 +485,31 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
     val data by container.hosts.data.collectAsState()
     val prefs = container.settings.prefs.value
     val device = data.device(deviceId)
-    // 刚停下的录像（手动停止或画面断开时弹保存提示）
-    var savedRecording by remember { mutableStateOf<RecordingInfo?>(null) }
-    val controller = remember(deviceId) {
+    // 远程桌面是「会话」：离开画面（返回、收起、去文件）不断开，在会话中枢里保持连接，回来接着看（与 iOS 端一致）
+    val hub = container.sessions
+    hub.uiContext = java.lang.ref.WeakReference(context)
+    // 刚停下的录像（手动停止或画面断开时弹保存提示）；放在中枢里，收起再回来也还在
+    val savedRecording = hub.savedRecordings[deviceId]
+    val controller = hub.remote(deviceId) {
+        val ctx = { hub.uiContext?.get() ?: context.applicationContext }
         RemoteDesktopController(
             deviceId, data.deviceName(deviceId), device?.platform ?: Platform.WINDOWS,
             container.connections, container.scope, prefs.defaultQuality, prefs.remoteMouseMode,
             audioWanted = prefs.remoteAudio,
-            onAudioError = { msg -> container.toast(context.getString(R.string.rd_sound_failed, msg)) },
-            recordingDir = { Recordings.dir(context) },
+            onAudioError = { msg -> container.toastError(ctx().getString(R.string.rd_sound_failed, msg)) },
+            recordingDir = { Recordings.dir(ctx()) },
             onRecordingSaved = { info, auto ->
                 if (auto) {
-                    // 离开界面或切后台时自动停的：界面已不在，只提示保存位置
+                    // 关掉会话时自动停的：界面已不在，只提示保存位置
                     val where = Recordings.displayPath(File(info.paths.first()).parent ?: info.paths.first())
-                    container.toast(context.getString(R.string.rd_record_auto_saved, where))
+                    container.toast(ctx().getString(R.string.rd_record_auto_saved, where))
                 } else {
-                    savedRecording = info
+                    hub.savedRecordings[deviceId] = info
                 }
             },
-            onRecordingError = { msg -> container.toast(context.getString(R.string.rd_record_failed, msg)) },
-            onVirtualAddFailed = { msg -> container.toast(context.getString(R.string.rd_vd_add_failed, msg)) },
-            onVirtualRemoveFailed = { msg -> container.toast(context.getString(R.string.rd_vd_remove_failed, msg)) },
+            onRecordingError = { msg -> container.toastError(ctx().getString(R.string.rd_record_failed, msg)) },
+            onVirtualAddFailed = { msg -> container.toastError(ctx().getString(R.string.rd_vd_add_failed, msg)) },
+            onVirtualRemoveFailed = { msg -> container.toastError(ctx().getString(R.string.rd_vd_remove_failed, msg)) },
         ).also {
             it.setMouseKeys(prefs.remoteMouseKeys)
             it.setMouseKeysPos(prefs.mouseKeysX, prefs.mouseKeysY)
@@ -498,7 +538,8 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
         onDispose {
             insets?.show(WindowInsetsCompat.Type.systemBars())
             if (oldOrientation != null) activity.requestedOrientation = oldOrientation
-            controller.stop()
+            // 不在这里断开：会话收起后照常连着，点「断开」或在会话列表里关掉才结束
+            controller.setSurface(null)
         }
     }
     // 在记下原方向之后再改
@@ -566,12 +607,11 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
             override fun onClipboardGet() {
                 scope.launch {
                     try {
-                        val text = controller.clipboardGet()
-                        if (text.isNullOrEmpty()) {
+                        // 文字或图片（图片先存到缓存再以 content:// 放进剪贴板）
+                        val data = controller.clipboardGet()
+                        if (data == null || !cn.lemonit.galaxy.ui.remote.RemoteClipboard.put(context, data)) {
                             container.toast(emptyText)
                         } else {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("remote", text))
                             container.toast(gotText)
                         }
                     } catch (e: Exception) {
@@ -581,6 +621,13 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
             }
 
             override fun onDisconnect() {
+                // 点「断开」才是真正结束会话：顺带删掉本界面加的虚拟屏
+                hub.closeRemote(deviceId)
+                nav.pop()
+            }
+
+            // 收起画面：会话在后台保持连接，标签栏上方的「会话」胶囊可以回来
+            override fun onMinimize() {
                 nav.pop()
             }
 
@@ -623,7 +670,7 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
             location = info.paths.joinToString("\n") { Recordings.displayPath(it) },
             canSaveToGallery = Recordings.canSaveToGallery,
             onShare = {
-                runCatching { Recordings.share(context, info.paths, shareTitle) }.onFailure { e -> container.toast(e.userMessage()) }
+                runCatching { Recordings.share(context, info.paths, shareTitle) }.onFailure { e -> container.toastError(e.userMessage()) }
             },
             onSaveToGallery = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -631,14 +678,14 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
                         try {
                             Recordings.saveToGallery(context, info.paths)
                             container.toast(galleryDone)
-                            savedRecording = null
+                            hub.savedRecordings.remove(deviceId)
                         } catch (e: Exception) {
-                            container.toast(context.getString(R.string.rd_record_gallery_failed, e.userMessage()))
+                            container.toastError(context.getString(R.string.rd_record_gallery_failed, e.userMessage()))
                         }
                     }
                 }
             },
-            onDismiss = { savedRecording = null },
+            onDismiss = { hub.savedRecordings.remove(deviceId) },
         )
     }
 }
@@ -860,7 +907,8 @@ fun EditorRoute(route: Route.EditEntry, container: AppContainer, nav: Navigator)
         onSave = { d, folder ->
             if (route.kind == EntryKind.DEVICE) {
                 val meta = d as VaultData.DeviceMeta
-                container.hosts.updateDeviceMeta(meta.deviceId, folder, moveFolder = true) { meta.copy(favorite = it.favorite) }
+                // 编辑页里能直接改收藏（与 iOS 端一致），表单给出的就是完整的新值
+                container.hosts.updateDeviceMeta(meta.deviceId, folder, moveFolder = true) { meta }
             } else {
                 container.hosts.saveData(entry?.id, folder, d)
             }

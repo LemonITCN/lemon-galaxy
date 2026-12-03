@@ -34,16 +34,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.NoPhotography
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -74,6 +65,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import cn.lemonit.galaxy.R
+import cn.lemonit.galaxy.ui.components.ActivityIndicator
+import cn.lemonit.galaxy.ui.components.CircleGlyph
+import cn.lemonit.galaxy.ui.components.GlassIconButton
+import cn.lemonit.galaxy.ui.components.GlassWeight
+import cn.lemonit.galaxy.ui.components.IosButton
+import cn.lemonit.galaxy.ui.components.glass
+import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.icons.Lucide
+import cn.lemonit.galaxy.ui.theme.Galaxy
 import java.util.concurrent.Executors
 
 /** 扫码页的相机权限状态。 */
@@ -85,9 +85,9 @@ enum class CameraAccess {
 }
 
 /**
- * 扫一扫：全屏相机 + 取景框 + 返回。相机画面由 [preview] 提供（截图测试里换成静态背景）。
+ * 扫一扫：全屏相机 + 取景框 + 玻璃返回键。相机画面由 [preview] 提供（截图测试里换成静态背景）。
  * [message] 为临时提示（不是登录二维码、过期、别的服务器、相机无法启动），显示在取景框下方；
- * [lookingUp] 时扫到了登录二维码、正在向服务器读取，取景框里转圈。
+ * [lookingUp] 时扫到了登录二维码、正在向服务器读取，取景框里转圈。[title] / [hint] 默认是扫码登录的文字。
  */
 @Composable
 fun QrScanScreen(
@@ -96,25 +96,26 @@ fun QrScanScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     lookingUp: Boolean = false,
+    title: String = stringResource(R.string.qr_scan_title),
+    hint: String = stringResource(R.string.qr_scan_hint),
     preview: @Composable () -> Unit,
 ) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (access) {
             CameraAccess.GRANTED -> {
                 preview()
-                Viewfinder(message, lookingUp)
+                Viewfinder(message, lookingUp, hint)
             }
             CameraAccess.DENIED -> CameraDenied(onOpenSettings)
             CameraAccess.PENDING -> Unit
         }
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back), tint = Color.White)
-            }
-            Text(stringResource(R.string.qr_scan_title), style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassIconButton(
+                Glyphs.ChevronLeft, stringResource(R.string.back), onBack,
+                tint = Color.White, weight = GlassWeight.Dark, state = null, iconSize = 20.dp,
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
+            Text(title, style = Galaxy.type.headline, color = Color.White, modifier = Modifier.align(Alignment.Center))
         }
     }
 }
@@ -123,8 +124,8 @@ fun QrScanScreen(
 private fun frameSide(w: Dp, h: Dp): Dp = (if (w > h) h * 0.55f else min(w, h) * 0.68f).coerceAtMost(280.dp)
 
 @Composable
-private fun Viewfinder(message: String?, lookingUp: Boolean) {
-    val accent = MaterialTheme.colorScheme.primary
+private fun Viewfinder(message: String?, lookingUp: Boolean, hint: String) {
+    val accent = Galaxy.colors.accentOnDark
     val transition = rememberInfiniteTransition(label = "scan")
     val sweep by transition.animateFloat(
         initialValue = 0f,
@@ -138,12 +139,12 @@ private fun Viewfinder(message: String?, lookingUp: Boolean) {
         val top = ((maxHeight - side) / 2 - 32.dp).coerceAtLeast(72.dp)
         Canvas(Modifier.fillMaxSize()) {
             val rect = Rect(Offset(left.toPx(), top.toPx()), androidx.compose.ui.geometry.Size(side.toPx(), side.toPx()))
-            val radius = 18.dp.toPx()
+            val radius = 28.dp.toPx()
             val hole = Path().apply { addRoundRect(RoundRect(rect, CornerRadius(radius))) }
-            clipPath(hole, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = 0.55f)) }
+            clipPath(hole, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = 0.5f)) }
             // 四角
-            val len = 30.dp.toPx()
-            val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+            val len = 34.dp.toPx()
+            val stroke = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
             fun corner(x: Float, y: Float, dx: Float, dy: Float) {
                 val p = Path().apply {
                     moveTo(x, y + dy * len)
@@ -162,7 +163,7 @@ private fun Viewfinder(message: String?, lookingUp: Boolean) {
                 return@Canvas
             }
             // 扫描线
-            val inset = 14.dp.toPx()
+            val inset = 16.dp.toPx()
             val y = rect.top + inset + (rect.height - inset * 2) * sweep
             drawLine(
                 Brush.horizontalGradient(
@@ -178,7 +179,7 @@ private fun Viewfinder(message: String?, lookingUp: Boolean) {
         }
         if (lookingUp) {
             Box(Modifier.offset(x = left, y = top).size(side), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White)
+                ActivityIndicator(size = 30.dp, color = Color.White)
             }
         }
         Column(
@@ -186,20 +187,24 @@ private fun Viewfinder(message: String?, lookingUp: Boolean) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                stringResource(if (lookingUp) R.string.qr_checking else R.string.qr_scan_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.85f),
+                if (lookingUp) stringResource(R.string.qr_checking) else hint,
+                style = Galaxy.type.subheadline,
+                color = Color.White.copy(alpha = 0.88f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.widthIn(max = 320.dp),
             )
             if (message != null) {
                 Spacer(Modifier.height(16.dp))
-                Surface(shape = RoundedCornerShape(20.dp), color = Color.Black.copy(alpha = 0.72f), contentColor = Color.White) {
-                    Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.ErrorOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
-                        Spacer(Modifier.width(8.dp))
-                        Text(message, style = MaterialTheme.typography.bodyMedium)
-                    }
+                Row(
+                    Modifier
+                        .widthIn(max = 340.dp)
+                        .glass(RoundedCornerShape(22.dp), GlassWeight.Dark, state = null)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircleGlyph(Glyphs.Exclamation, Color(0xFFFF4245), size = 20.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(message, style = Galaxy.type.subheadline, color = Color.White)
                 }
             }
         }
@@ -213,19 +218,19 @@ private fun CameraDenied(onOpenSettings: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Rounded.NoPhotography, null, Modifier.size(48.dp), tint = Color.White.copy(alpha = 0.7f))
-        Spacer(Modifier.height(16.dp))
-        Text(stringResource(R.string.qr_camera_denied_title), style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Icon(Lucide.CameraOff, null, Modifier.size(52.dp), tint = Color.White.copy(alpha = 0.7f))
+        Spacer(Modifier.height(18.dp))
+        Text(stringResource(R.string.qr_camera_denied_title), style = Galaxy.type.title3, color = Color.White, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text(
             stringResource(R.string.qr_camera_denied_body),
-            style = MaterialTheme.typography.bodyMedium,
+            style = Galaxy.type.subheadline,
             color = Color.White.copy(alpha = 0.75f),
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(max = 320.dp),
         )
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onOpenSettings) { Text(stringResource(R.string.qr_camera_open_settings)) }
+        Spacer(Modifier.height(26.dp))
+        IosButton(stringResource(R.string.qr_camera_open_settings), onOpenSettings, Modifier.widthIn(max = 280.dp))
     }
 }
 

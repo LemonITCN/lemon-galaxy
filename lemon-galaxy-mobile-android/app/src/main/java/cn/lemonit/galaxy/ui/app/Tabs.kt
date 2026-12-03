@@ -13,9 +13,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.biometric.BiometricManager
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,11 +43,14 @@ import cn.lemonit.galaxy.data.AppLanguage
 import cn.lemonit.galaxy.data.Prefs
 import cn.lemonit.galaxy.ui.ai.ConversationListScreen
 import cn.lemonit.galaxy.ui.components.ConfirmDialog
-import cn.lemonit.galaxy.ui.components.TextInputDialog
+import cn.lemonit.galaxy.ui.components.IosSheet
 import cn.lemonit.galaxy.ui.files.FilesHomeScreen
 import cn.lemonit.galaxy.ui.files.TransferActions
 import cn.lemonit.galaxy.ui.hosts.AddKind
-import cn.lemonit.galaxy.ui.hosts.AssistDialog
+import cn.lemonit.galaxy.ui.hosts.AssistSheet
+import cn.lemonit.galaxy.ui.hosts.AssistState
+import cn.lemonit.galaxy.ui.hosts.FolderDialog
+import cn.lemonit.galaxy.ui.hosts.hasDisplay
 import cn.lemonit.galaxy.ui.hosts.FolderAction
 import cn.lemonit.galaxy.ui.hosts.HostAction
 import cn.lemonit.galaxy.ui.hosts.HostActionsContent
@@ -97,10 +97,8 @@ fun openHostAction(container: AppContainer, nav: Navigator, item: HostItem, acti
             is HostItem.Rdp -> container.rdp.open(item.entry.id)
             is HostItem.Ssh -> Unit
         }
-        HostAction.TERMINAL -> target?.let {
-            container.terminals.open(it)
-            nav.push(Route.Terminal(it))
-        }
+        // 设备终端：按设置先问是否接续那台设备上保留的会话（与 iOS 端一致）
+        HostAction.TERMINAL -> target?.let { openTerminal(container, nav, it) }
         HostAction.FILES -> target?.let { nav.push(Route.Files(it)) }
         HostAction.AI -> nav.push(Route.NewConversation(target))
         HostAction.EDIT -> when (item) {
@@ -123,12 +121,11 @@ fun wakeDevice(container: AppContainer, deviceId: String, res: android.content.r
             container.toast(wakeSentMessage(res, container.hosts.wake(deviceId)))
         } catch (e: Exception) {
             val msg = e.userMessage()
-            if (msg.isNotEmpty()) container.toast(res.getString(R.string.wake_failed, msg))
+            if (msg.isNotEmpty()) container.toastError(res.getString(R.string.wake_failed, msg))
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HostsTab(container: AppContainer, nav: Navigator) {
     HoldMulticastLock(discovery = true)
@@ -136,15 +133,19 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
     val data by container.hosts.data.collectAsState()
     val refreshing by container.hosts.refreshing.collectAsState()
     val upgrades by container.upgrades.states.collectAsState()
+    val clientState by container.account.clientState.collectAsState()
+    val rdpForwards by container.rdp.forwards.collectAsState()
     var filter by remember { mutableStateOf(HostsFilter()) }
     var sheetItem by remember { mutableStateOf<HostItem?>(null) }
     var moveItem by remember { mutableStateOf<HostItem?>(null) }
     var moveFolder by remember { mutableStateOf<VaultEntry?>(null) }
     var deleteItem by remember { mutableStateOf<HostItem?>(null) }
     var deleteFolder by remember { mutableStateOf<VaultEntry?>(null) }
+    var deleteEntry by remember { mutableStateOf<VaultEntry?>(null) }
     var folderDialog by remember { mutableStateOf<Pair<VaultEntry?, String?>?>(null) } // (重命名的文件夹, 新建时的父文件夹)
-    var assist by remember { mutableStateOf(false) }
+    var assist by remember { mutableStateOf<AssistState?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val copied = stringResource(R.string.copied)
     val selectedKey = when (val t = nav.top) {
         is Route.Terminal -> when (val tg = t.target) {
             is TargetRef.Device -> "device:${tg.deviceId}"
@@ -158,6 +159,15 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
         is Route.Remote -> "device:${t.deviceId}"
         else -> null
     }
+    // 长按菜单、滑动操作、详情面板共用
+    val onItemAction: (HostItem, HostAction) -> Unit = { item, a ->
+        when (a) {
+            HostAction.MOVE -> moveItem = item
+            HostAction.DELETE -> deleteItem = item
+            HostAction.WAKE -> (item as? HostItem.Device)?.let { wakeDevice(container, it.device.id, context.resources) }
+            else -> openHostAction(container, nav, item, a)
+        }
+    }
 
     HostsScreen(
         data = data,
@@ -165,21 +175,32 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
         refreshing = refreshing,
         selectedKey = selectedKey,
         upgrades = upgrades,
+        clientState = clientState,
+        rdpForwards = rdpForwards,
         actions = object : HostsActions {
             override fun onFilter(f: HostsFilter) {
                 filter = f
             }
 
             override fun onRefresh() = container.hosts.refresh()
+
+            // 设备弹详情面板；SSH / RDP 一点即连（与 iOS 端一致）
             override fun onItem(item: HostItem) {
-                sheetItem = item
+                when (item) {
+                    is HostItem.Device -> sheetItem = item
+                    is HostItem.Ssh -> openHostAction(container, nav, item, HostAction.TERMINAL)
+                    is HostItem.Rdp -> openHostAction(container, nav, item, HostAction.REMOTE)
+                }
             }
+
+            override fun onItemAction(item: HostItem, action: HostAction) = onItemAction(item, action)
 
             override fun onFolderToggle(folder: VaultEntry, expanded: Boolean) = container.hosts.setFolderExpanded(folder, expanded)
             override fun onFolderMenu(folder: VaultEntry, action: FolderAction) {
                 when (action) {
                     FolderAction.RENAME -> folderDialog = folder to null
                     FolderAction.NEW_SUBFOLDER -> folderDialog = null to folder.id
+                    FolderAction.NEW_SSH -> nav.push(Route.EditEntry(EntryKind.SSH, null, folder.id))
                     FolderAction.MOVE -> moveFolder = folder
                     FolderAction.DELETE -> deleteFolder = folder
                 }
@@ -192,34 +213,40 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
                     AddKind.RDP -> nav.push(Route.EditEntry(EntryKind.RDP, null, null))
                     AddKind.CREDENTIAL -> nav.push(Route.EditEntry(EntryKind.CREDENTIAL, null, null))
                     AddKind.SNIPPET -> nav.push(Route.EditEntry(EntryKind.SNIPPET, null, null))
-                    AddKind.ASSIST -> assist = true
+                    AddKind.ASSIST -> assist = AssistState.Idle
                 }
             }
 
             override fun onCredential(entry: VaultEntry) = nav.push(Route.EditEntry(EntryKind.CREDENTIAL, entry.id, null))
             override fun onSnippet(entry: VaultEntry) = nav.push(Route.EditEntry(EntryKind.SNIPPET, entry.id, null))
             override fun onScan() = nav.push(Route.QrScan)
+            override fun onDeleteEntry(entry: VaultEntry) {
+                deleteEntry = entry
+            }
+
+            override fun onCopy(text: String) {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("snippet", text))
+                container.toast(copied)
+            }
+
+            override fun onRdpStop(id: String) = container.rdp.close(id)
+            override fun onRdpStopAll() = container.rdp.closeAll()
         },
     )
 
     sheetItem?.let { picked ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val liveVia by container.connections.sshVia.collectAsState()
         // 设备按最新列表显示（远程升级时在线状态与版本号会变）
         val item = (picked as? HostItem.Device)?.let { d -> data.device(d.device.id)?.let { HostItem.Device(it, data.metaFor(it.id)) } } ?: picked
         val via = (item as? HostItem.Ssh)?.let { sshViaText(data, it.host, liveVia[it.entry.id]) }
-        ModalBottomSheet(onDismissRequest = { sheetItem = null }, sheetState = sheetState) {
+        IosSheet(onDismissRequest = { sheetItem = null }) {
             val canWake = item is HostItem.Device && data.canWake(item.device.id)
             val upgrade = (item as? HostItem.Device)?.let { upgrades[it.device.id] }
             HostActionsContent(item, sshVia = via, sshConnected = item is HostItem.Ssh && item.entry.id in liveVia, canWake = canWake, upgrade = upgrade, onAction = { a ->
                 // 升级就地显示进度，面板不关
                 if (a != HostAction.UPGRADE) sheetItem = null
-                when (a) {
-                    HostAction.MOVE -> moveItem = item
-                    HostAction.DELETE -> deleteItem = item
-                    HostAction.WAKE -> (item as? HostItem.Device)?.let { wakeDevice(container, it.device.id, context.resources) }
-                    else -> openHostAction(container, nav, item, a)
-                }
+                onItemAction(item, a)
             })
         }
     }
@@ -263,40 +290,84 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
             onDismiss = { deleteFolder = null },
         )
     }
+    deleteEntry?.let { e ->
+        val known = e.data as? VaultData.KnownHost
+        val label = when (val d = e.data) {
+            is VaultData.Credential -> d.label
+            is VaultData.Snippet -> d.label
+            is VaultData.KnownHost -> d.host
+            else -> ""
+        }
+        ConfirmDialog(
+            title = stringResource(if (known != null) R.string.known_hosts_forget else R.string.delete),
+            message = if (known != null) stringResource(R.string.known_hosts_forget_message, label) else stringResource(R.string.delete_item_message, label),
+            confirmText = stringResource(if (known != null) R.string.known_hosts_forget else R.string.delete),
+            destructive = true,
+            onConfirm = { container.hosts.delete(e.id) },
+            onDismiss = { deleteEntry = null },
+        )
+    }
     folderDialog?.let { (renaming, parent) ->
-        TextInputDialog(
+        val old = renaming?.data as? VaultData.Folder
+        FolderDialog(
             title = stringResource(if (renaming != null) R.string.folder_rename else R.string.folder_new),
-            label = stringResource(R.string.folder_name),
-            initial = (renaming?.data as? VaultData.Folder)?.name.orEmpty(),
-            onConfirm = { name ->
-                if (renaming != null) {
-                    container.hosts.save(renaming.copy(data = (renaming.data as VaultData.Folder).copy(name = name)))
+            initialName = old?.name.orEmpty(),
+            initialColor = old?.color,
+            onConfirm = { name, color ->
+                if (renaming != null && old != null) {
+                    container.hosts.save(renaming.copy(data = old.copy(name = name, color = color)))
                 } else {
-                    container.hosts.saveData(null, parent, VaultData.Folder(name, null, true))
+                    container.hosts.saveData(null, parent, VaultData.Folder(name, color, true))
                 }
             },
             onDismiss = { folderDialog = null },
         )
     }
-    if (assist) {
-        AssistDialog(onConnect = { code, verify ->
-            scope.launch {
-                try {
-                    val session = container.client.connectAssist(code, verify)
-                    container.toast(session.info().hostname)
-                } catch (e: Exception) {
-                    container.toast(e.userMessage())
+    assist?.let { state ->
+        AssistSheet(
+            state = state,
+            onConnect = { code, verify ->
+                assist = AssistState.Waiting
+                scope.launch {
+                    assist = try {
+                        val session = container.client.connectAssist(code, verify)
+                        val id = container.connections.registerAssist(session)
+                        val d = data.device(id)
+                        AssistState.Connected(id, d?.hostname ?: id, d?.let { HostItem.Device(it, null).hasDisplay() } ?: true)
+                    } catch (e: Exception) {
+                        val msg = e.userMessage()
+                        if (msg.isEmpty()) AssistState.Idle else AssistState.Failed(msg)
+                    }
                 }
-            }
-        }, onDismiss = { assist = false })
+            },
+            onOpen = { a ->
+                val s = assist as? AssistState.Connected ?: return@AssistSheet
+                assist = null
+                val target = TargetRef.Device(s.deviceId)
+                when (a) {
+                    HostAction.REMOTE -> nav.push(Route.Remote(s.deviceId))
+                    HostAction.TERMINAL -> {
+                        container.terminals.open(target)
+                        nav.push(Route.Terminal(target))
+                    }
+                    HostAction.FILES -> nav.push(Route.Files(target))
+                    else -> Unit
+                }
+            },
+            onDismiss = { assist = null },
+        )
     }
 }
 
 @Composable
 fun AiTab(container: AppContainer, nav: Navigator) {
     val items by container.agents.items.collectAsState()
+    val modelsState by container.agents.state.collectAsState()
+    val user by container.account.user.collectAsState()
     val selected = (nav.top as? Route.Conversation)?.id
     val wide = isWideLayout()
+    val aiScope = androidx.compose.runtime.rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         container.agents.loadModels()
         container.agents.refreshList()
@@ -313,20 +384,41 @@ fun AiTab(container: AppContainer, nav: Navigator) {
             if (selected == id) nav.pop()
         },
         selectedId = selected,
+        // AI 不可用（没开通 / 没模型 / 加载失败）时在列表上方说明，可重试
+        availability = cn.lemonit.galaxy.app.aiAvailability(modelsState, user?.aiEnabled),
+        loadError = (modelsState as? cn.lemonit.galaxy.app.AiModelsState.Failed)?.message,
+        onRetry = { container.agents.loadModels() },
+        // 下拉刷新：重新取模型与对话列表
+        refreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            container.agents.loadModels()
+            container.agents.refreshList()
+            aiScope.launch {
+                kotlinx.coroutines.delay(700)
+                refreshing = false
+            }
+        },
     )
 }
 
 @Composable
 fun FilesTab(container: AppContainer, nav: Navigator) {
+    val context = LocalContext.current
     val data by container.hosts.data.collectAsState()
     val transfers by container.transfers.items.collectAsState()
-    val targets = HostTree.items(data).filter { (it is HostItem.Device && it.reachable()) || it is HostItem.Ssh }
-        .sortedWith(compareBy({ it !is HostItem.Device }, { it.title.lowercase() }))
+    val refreshing by container.hosts.refreshing.collectAsState()
+    val shareTitle = stringResource(R.string.files_share)
+    // 设备与 SSH 主机分组列出；离线设备也列出（置灰、不能点），能看到它还在
+    val targets = HostTree.items(data).filter { it is HostItem.Device || it is HostItem.Ssh }
+        .sortedWith(compareBy({ it !is HostItem.Device }, { !(it is HostItem.Device && it.reachable()) }, { it.title.lowercase() }))
     val selected = (nav.top as? Route.Files)?.target?.let { if (it is TargetRef.Device) "device:${it.deviceId}" else "ssh:${(it as TargetRef.Ssh).hostId}" }
     FilesHomeScreen(
         targets = targets,
         transfers = transfers,
         selectedKey = selected,
+        refreshing = refreshing,
+        onRefresh = container.hosts::refresh,
         onBrowse = { item ->
             val r = Route.Files(if (item is HostItem.Device) TargetRef.Device(item.device.id) else TargetRef.Ssh((item as HostItem.Ssh).entry.id))
             if (nav.top is Route.Files) nav.replace(r) else nav.push(r)
@@ -337,6 +429,12 @@ fun FilesTab(container: AppContainer, nav: Navigator) {
             override fun onCancel(id: Long) = container.transfers.cancel(id)
             override fun onRetry(id: Long) = container.transfers.retry(id)
             override fun onClearFinished() = container.transfers.clearFinished()
+            override fun onShare(id: Long) {
+                val t = container.transfers.items.value.firstOrNull { it.id == id } ?: return
+                val uri = t.localUri ?: return
+                runCatching { cn.lemonit.galaxy.ui.files.shareUri(context, android.net.Uri.parse(uri), t.name, shareTitle) }
+                    .onFailure { container.toastError(it.userMessage()) }
+            }
         },
     )
 }
@@ -360,6 +458,7 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
             BiometricManager.BIOMETRIC_SUCCESS
     }
     val pwDone = stringResource(R.string.cp_done)
+    val lockVerifyTitle = stringResource(R.string.app_lock_verify)
     val tfOn = stringResource(R.string.totp_enabled_toast)
     val tfOff = stringResource(R.string.totp_disabled_toast)
     // 系统权限：回到前台、申请完、申请记录变了都重新读
@@ -407,7 +506,41 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
                 logout = true
             }
 
-            override fun onAppLock(enabled: Boolean) = container.settings.update { it.copy(appLock = enabled) }
+            // 打开应用锁前先验证一次身份（与 iOS 端一致），防止把自己锁在外面
+            override fun onAppLock(enabled: Boolean) {
+                if (!enabled) {
+                    container.settings.update { it.copy(appLock = false) }
+                    return
+                }
+                val fa = activity as? androidx.fragment.app.FragmentActivity
+                if (fa == null) {
+                    container.settings.update { it.copy(appLock = true) }
+                    return
+                }
+                androidx.biometric.BiometricPrompt(
+                    fa,
+                    androidx.core.content.ContextCompat.getMainExecutor(fa),
+                    object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                            container.settings.update { it.copy(appLock = true) }
+                        }
+                    },
+                ).authenticate(
+                    androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                        .setTitle(lockVerifyTitle)
+                        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                        .build(),
+                )
+            }
+
+            override fun onExportLog() {
+                val path = container.core.logPath() ?: return
+                runCatching {
+                    val uri = FileProvider.getUriForFile(context, context.packageName + ".updates", File(path))
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    context.startActivity(Intent.createChooser(send, null))
+                }.onFailure { e -> container.toastError(e.userMessage()) }
+            }
             override fun onLicenses() = nav.push(Route.Licenses)
             override fun onSource() = openUrl("https://github.com/LemonITCN/lemon-galaxy")
             override fun onCheckUpdate() {
@@ -432,6 +565,7 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
         },
         update = updateState,
         permissions = permissions,
+        canExportLog = remember { container.core.logPath()?.let { File(it).isFile } == true },
     )
     if (updateDialog) {
         UpdateDialog(
@@ -483,6 +617,7 @@ fun SettingsTab(container: AppContainer, nav: Navigator, openUrl: (String) -> Un
             destructive = true,
             onConfirm = {
                 nav.reset()
+                container.sessions.closeAll()
                 container.signOut()
             },
             onDismiss = { logout = false },

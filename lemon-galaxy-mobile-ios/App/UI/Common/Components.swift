@@ -140,15 +140,45 @@ struct PlatformBadge: View {
 struct TagChip: View {
     let text: String
     var selected = false
+    var icon: String? = nil
     @Environment(\.palette) private var p
     var body: some View {
-        Text(text)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(selected ? p.accent : p.elevated))
-            .overlay(Capsule().stroke(selected ? Color.clear : p.border, lineWidth: 0.5))
-            .foregroundStyle(selected ? p.accentText : p.secondaryText)
+        HStack(spacing: 5) {
+            if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
+            Text(text).font(.subheadline.weight(.medium)).lineLimit(1)
+        }
+        .padding(.horizontal, 13)
+        .frame(height: 32)
+        .background(Capsule().fill(selected ? p.accent : p.elevated))
+        .foregroundStyle(selected ? p.accentText : p.text)
+    }
+}
+
+/// 设置页那种彩色圆角方块里的白色图标（与安卓 IconTile 同尺寸：30pt，圆角 26%）。
+struct IconTile: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 30
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+            .fill(color)
+            .frame(width: size, height: size)
+            .overlay(Image(systemName: symbol).font(.system(size: size * 0.52, weight: .medium)).foregroundStyle(.white))
+    }
+}
+
+/// 列表行标题前带彩色图标块（Label 的样式）。
+struct TileLabel: View {
+    let title: String
+    let symbol: String
+    let color: Color
+    var titleColor: Color? = nil
+    @Environment(\.palette) private var p
+    var body: some View {
+        HStack(spacing: 14) {
+            IconTile(symbol: symbol, color: color)
+            Text(title).foregroundStyle(titleColor ?? p.text)
+        }
     }
 }
 
@@ -222,15 +252,14 @@ struct ToastView: View {
     @Environment(\.palette) private var p
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: toast.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 18))
                 .foregroundStyle(toast.isError ? p.danger : p.success)
-            Text(toast.text).font(.subheadline).foregroundStyle(p.text).lineLimit(3)
+            Text(toast.text).font(.subheadline.weight(.medium)).foregroundStyle(p.text).lineLimit(3)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().stroke(p.border.opacity(0.6), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+        .galaxyGlass(in: Capsule(), elevated: true)
         .padding(.horizontal, 24)
     }
 }
@@ -255,16 +284,100 @@ extension View {
     func galaxyRow() -> some View { modifier(GalaxyRow()) }
 }
 
-/// 主按钮
+/// 主按钮：强调色胶囊；iOS 26 起叠一层液态玻璃（按下有回弹），老系统是实心胶囊。
 struct PrimaryButtonStyle: ButtonStyle {
+    var destructive = false
+    @Environment(\.palette) private var p
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        let fill = enabled ? (destructive ? p.danger : p.accent) : Color(uiColor: .tertiarySystemFill)
+        let label = configuration.label
+            .font(.body.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .foregroundStyle(enabled ? (destructive ? .white : p.accentText) : Color(uiColor: .tertiaryLabel))
+            .contentShape(Capsule())
+        if #available(iOS 26.0, *) {
+            label
+                .glassEffect(.regular.tint(fill).interactive(), in: Capsule())
+                .opacity(configuration.isPressed ? 0.85 : 1)
+        } else {
+            label
+                .background(Capsule().fill(fill.opacity(configuration.isPressed ? 0.8 : 1)))
+                .scaleEffect(configuration.isPressed ? 0.98 : 1)
+        }
+    }
+}
+
+/// 次要按钮：灰底胶囊，文字用强调色（[neutral] 为真时用正文色，[destructive] 为真时红字）。
+struct SecondaryButtonStyle: ButtonStyle {
+    var neutral = false
+    var destructive = false
+    var compact = false
+    @Environment(\.palette) private var p
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        let fg: Color = !enabled ? Color(uiColor: .tertiaryLabel) : destructive ? p.danger : neutral ? p.text : p.accent
+        let label = configuration.label
+            .font(compact ? .footnote.weight(.semibold) : .body.weight(.semibold))
+            .padding(.horizontal, compact ? 14 : 18)
+            .frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? 32 : 50)
+            .foregroundStyle(fg)
+            .contentShape(Capsule())
+        if #available(iOS 26.0, *) {
+            label.glassEffect(.regular.interactive(), in: Capsule())
+                .opacity(configuration.isPressed ? 0.8 : 1)
+        } else {
+            label.background(Capsule().fill(p.elevated))
+                .opacity(configuration.isPressed ? 0.7 : 1)
+        }
+    }
+}
+
+/// 小号强调色实心胶囊按钮（行尾的「允许」「升级」等）。
+struct CompactProminentButtonStyle: ButtonStyle {
     @Environment(\.palette) private var p
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(p.accent.opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)))
-            .foregroundStyle(p.accentText)
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 14)
+            .frame(minHeight: 32)
+            .foregroundStyle(enabled ? p.accentText : Color(uiColor: .tertiaryLabel))
+            .background(Capsule().fill(enabled ? p.accent : Color(uiColor: .tertiarySystemFill)))
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+// MARK: 液态玻璃
+
+extension View {
+    /// 玻璃背景：iOS 26 起是系统液态玻璃（可带颜色、可交互回弹），老系统退化为系统毛玻璃 + 细描边。
+    /// [elevated] 为真时老系统用更厚的材质（提示条、菜单）。[dark] 为真时强制深色玻璃（远程桌面浮层）。
+    @ViewBuilder
+    func galaxyGlass<S: Shape>(in shape: S, tint: Color? = nil, interactive: Bool = false, elevated: Bool = false, dark: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            let base: Glass = tint.map { Glass.regular.tint($0) } ?? .regular
+            if dark {
+                // 深色玻璃：这块自己按深色渲染（远程画面上不随系统浅色变白）
+                self.glassEffect(interactive ? base.interactive() : base, in: shape)
+                    .environment(\.colorScheme, .dark)
+            } else {
+                self.glassEffect(interactive ? base.interactive() : base, in: shape)
+            }
+        } else {
+            self.background {
+                ZStack {
+                    if dark {
+                        shape.fill(Color(white: 0.12).opacity(0.78))
+                    } else {
+                        shape.fill(elevated ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.regularMaterial))
+                    }
+                    if let tint { shape.fill(tint.opacity(0.85)) }
+                }
+            }
+            .overlay(shape.stroke(dark ? Color.white.opacity(0.16) : Color.primary.opacity(0.08), lineWidth: 0.6))
+            .shadow(color: .black.opacity(dark ? 0.3 : 0.12), radius: 10, y: 3)
+        }
     }
 }
 

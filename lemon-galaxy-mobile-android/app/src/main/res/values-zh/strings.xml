@@ -59,14 +59,14 @@
     <string name="session_revoked">登录已失效，请重新登录</string>
 
     <!-- 导航 -->
-    <string name="nav_hosts">设备</string>
+    <string name="nav_hosts">主机</string>
     <string name="nav_ai">AI</string>
     <string name="nav_files">文件</string>
     <string name="nav_settings">设置</string>
     <string name="select_item">选择左侧的一项</string>
 
     <!-- 设备与主机 -->
-    <string name="hosts_title">设备与主机</string>
+    <string name="hosts_title">主机</string>
     <string name="hosts_search">搜索名称、地址、标签</string>
     <string name="hosts_filter_all">全部</string>
     <string name="hosts_filter_favorites">收藏</string>
@@ -636,4 +636,79 @@
     <string name="perm_granted">已允许</string>
     <string name="perm_allow">允许</string>
     <string name="perm_open_settings">去设置</string>
+    <!-- 主机页（2026-12 两端对齐） -->
+    <string name="hosts_section_known">已知主机</string>
+    <string name="known_hosts_empty">还没有已知主机</string>
+    <string name="known_hosts_info">你确认过的 SSH 主机密钥。密钥变了可能意味着有人冒充服务器。</string>
+    <string name="known_hosts_forget">移除</string>
+    <string name="known_hosts_forget_message">移除 %1$s 的主机密钥？下次连接时会再次请你确认。</string>
+    <string name="credentials_empty">还没有凭据</string>
+    <string name="credentials_info">密码和私钥在本机加密后才同步，服务器只保存密文；你登录的任何设备都能使用。</string>
+    <string name="snippets_empty">还没有片段</string>
+    <string name="snippets_info">片段是常用命令。在终端里点片段键，可以直接执行，或只插入不回车。</string>
+    <string name="credential_has_key">私钥</string>
+    <string name="credential_has_password">密码</string>
+    <string name="state_online">在线</string>
+    <string name="state_connecting">连接中…</string>
+    <string name="state_offline">离线</string>
+    <string name="state_logged_out">未登录</string>
+    <string name="folder_new_ssh_here">在此新建 SSH 主机</string>
+    <string name="folder_color">颜色</string>
+    <string name="rdp_forwards">RDP 转发</string>
+    <string name="assist_connected">已连接 %1$s</string>
+    <string name="assist_waiting">等待对方点「允许」…</string>
+    <string name="about_export_log">导出内核日志</string>
+    <string name="settings_terminal">终端</string>
+    <string name="settings_ask_resume">有保留的会话时询问接续</string>
+    <string name="app_lock_verify">验证身份以开启应用锁</string>
+    <string name="totp_open_authenticator">在验证器中打开</string>
+    <string name="totp_disable_prompt">输入当前的验证码以关闭。</string>
+    <string name="editor_import_key">从文件导入私钥</string>
+    <string name="editor_label_auto">留空则用地址</string>
+    <string name="field_hostname">主机名</string>
+    <string name="field_arch">架构</string>
+    <string name="field_status">状态</string>
+    <string name="field_tags_short">标签</string>
+    <string name="session_title">会话</string>
+    <string name="session_none">没有打开的会话</string>
+    <string name="session_minimize">收起</string>
+    <string name="terminal_resume_title">接续会话</string>
+
+    <!-- 文件与终端（iOS 风格改版） -->
+    <string name="files_group_devices">设备</string>
+    <string name="files_group_ssh">SSH 主机</string>
+    <string name="files_search">在此文件夹中搜索</string>
+    <string name="files_search_content">搜文件内容</string>
+    <string name="files_search_results">搜索结果</string>
+    <string name="files_searching">正在搜索…</string>
+    <string name="files_upload_files">上传文件</string>
+    <string name="files_upload_photos">上传照片</string>
+    <string name="files_open_terminal">在此打开终端</string>
+    <string name="files_copy_path">复制路径</string>
+    <string name="files_share">分享</string>
+    <string name="files_share_preparing">正在下载以便分享…</string>
+    <string name="files_root">根目录</string>
+    <string name="editor_unsaved_message">这个文件的修改还没有保存。</string>
+    <string name="editor_keep_editing">继续编辑</string>
+    <string name="chmod_preview">预览</string>
+    <string name="terminal_font_bigger">放大字号</string>
+    <string name="terminal_font_smaller">缩小字号</string>
+    <string name="terminal_exited_code">会话已结束（退出码 %d）</string>
+    <string name="terminal_kill_title">结束这个会话？</string>
+    <string name="terminal_kill_message">会话里正在运行的程序会被终止。</string>
+    <string name="terminal_hide_keyboard">收起键盘</string>
+    <string name="snippets_title">片段</string>
+    <string name="snippets_search">搜索片段</string>
+    <string name="snippets_insert">插入</string>
+    <string name="snippets_run">执行</string>
+    <!-- 远程桌面（2026-12 改版） -->
+    <string name="combo_cut">剪切</string>
+    <string name="combo_mission_control">调度中心</string>
+    <string name="combo_close_window">关闭窗口（Cmd+W）</string>
+    <string name="combo_quit_app">退出应用（Cmd+Q）</string>
+    <string name="combo_force_quit">强制退出（Cmd+Opt+Esc）</string>
+    <string name="rd_minimize">收起画面</string>
+    <string name="rd_vd_local_size">本机屏幕：%1$d×%2$d</string>
+    <string name="rd_keyboard_hide">收起键盘</string>
+    <string name="rd_view_only">只能查看：你在这台设备上没有控制权限</string>
 </resources>

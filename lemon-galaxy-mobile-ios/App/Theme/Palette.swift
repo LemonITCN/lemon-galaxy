@@ -1,15 +1,20 @@
 import SwiftUI
 import UIKit
 
-/// 界面配色。每套配色有浅色、深色两个变体；界面主题（跟随系统 / 浅色 / 深色）决定用哪一个。
+/// 界面配色：底色、文字、分隔线一律用系统语义色（自动跟随深浅色与浮层层级，和 iOS 自带应用一致），
+/// 只有强调色按用户选的配色来。安卓端 GalaxyColors 用同一套取值。
 struct Palette: Equatable {
     var id: String
     var isDark: Bool
     var accent: Color
+    /// 强调色实心块上的文字
     var accentText: Color
-    var background: Color      // 页面底色
-    var card: Color            // 列表行、卡片
-    var elevated: Color        // 输入框、浮层
+    /// 分组页背景（systemGroupedBackground）
+    var background: Color
+    /// 分组里的卡片 / 行（secondarySystemGroupedBackground）
+    var card: Color
+    /// 灰色填充：输入框、小标签、代码块（tertiarySystemFill）
+    var elevated: Color
     var border: Color
     var text: Color
     var secondaryText: Color
@@ -27,35 +32,57 @@ struct PaletteFamily: Identifiable {
     let nameKey: String
     let accentLight: String
     let accentDark: String
-    let swatch: String
+    /// 深色模式下强调色太亮，上面的文字要用深色
+    let darkText: Bool
 }
 
 enum Palettes {
+    /// 与安卓 ui/theme/GalaxyTheme.kt 的 Palette 同值、同顺序
     static let families: [PaletteFamily] = [
-        PaletteFamily(id: "galaxy", nameKey: "palette.galaxy", accentLight: "#2F6BEE", accentDark: "#5B8CFF", swatch: "#3B76F2"),
-        PaletteFamily(id: "lemon", nameKey: "palette.lemon", accentLight: "#5E7A00", accentDark: "#C6E35A", swatch: "#A8C83A"),
-        PaletteFamily(id: "teal", nameKey: "palette.teal", accentLight: "#0E8F80", accentDark: "#2CC9B4", swatch: "#14B8A6"),
-        PaletteFamily(id: "violet", nameKey: "palette.violet", accentLight: "#6D4AE8", accentDark: "#9A82FF", swatch: "#7C5CFF"),
-        PaletteFamily(id: "rose", nameKey: "palette.rose", accentLight: "#D63C55", accentDark: "#FF7A90", swatch: "#E5484D"),
-        PaletteFamily(id: "graphite", nameKey: "palette.graphite", accentLight: "#3D4350", accentDark: "#C9CED8", swatch: "#6B7280"),
+        PaletteFamily(id: "galaxy", nameKey: "palette.galaxy", accentLight: "#0088FF", accentDark: "#0091FF", darkText: false),
+        PaletteFamily(id: "lemon", nameKey: "palette.lemon", accentLight: "#5E7A00", accentDark: "#C6E35A", darkText: true),
+        PaletteFamily(id: "ocean", nameKey: "palette.ocean", accentLight: "#0B8FA8", accentDark: "#40C8E0", darkText: false),
+        PaletteFamily(id: "graphite", nameKey: "palette.graphite", accentLight: "#5A5A60", accentDark: "#AEAEB2", darkText: true),
+        PaletteFamily(id: "rose", nameKey: "palette.rose", accentLight: "#FF2D55", accentDark: "#FF375F", darkText: false),
     ]
 
-    static func make(_ id: String, dark: Bool) -> Palette {
-        let f = families.first { $0.id == id } ?? families[0]
-        let accent = Color(hex: dark ? f.accentDark : f.accentLight)
-        let accentText: Color = (dark && (f.id == "lemon" || f.id == "graphite")) ? Color(hex: "#15171C") : .white
-        if dark {
-            return Palette(id: f.id, isDark: true, accent: accent, accentText: accentText,
-                           background: Color(hex: "#111318"), card: Color(hex: "#1B1E25"), elevated: Color(hex: "#252932"),
-                           border: Color(hex: "#30353F"), text: Color(hex: "#E8EAEE"), secondaryText: Color(hex: "#A3ABB8"),
-                           tertiaryText: Color(hex: "#6E7785"), success: Color(hex: "#34C77B"), warning: Color(hex: "#F0A43A"),
-                           danger: Color(hex: "#F2555A"), info: Color(hex: "#58A6FF"), lan: Color(hex: "#4FA3FF"), offline: Color(hex: "#5C6573"))
+    /// 旧版本存的配色名迁到现在的五套
+    static func migrate(_ id: String) -> String {
+        switch id {
+        case "teal": return "ocean"
+        case "violet": return "galaxy"
+        default: return families.contains { $0.id == id } ? id : "galaxy"
         }
-        return Palette(id: f.id, isDark: false, accent: accent, accentText: accentText,
-                       background: Color(hex: "#F2F3F6"), card: Color(hex: "#FFFFFF"), elevated: Color(hex: "#FFFFFF"),
-                       border: Color(hex: "#DDE1E7"), text: Color(hex: "#1A1E26"), secondaryText: Color(hex: "#5B6576"),
-                       tertiaryText: Color(hex: "#8A93A2"), success: Color(hex: "#1E9E5A"), warning: Color(hex: "#C77A0A"),
-                       danger: Color(hex: "#D93036"), info: Color(hex: "#1F6FEB"), lan: Color(hex: "#1F6FEB"), offline: Color(hex: "#A0A7B3"))
+    }
+
+    static func family(_ id: String) -> PaletteFamily { families.first { $0.id == migrate(id) } ?? families[0] }
+
+    static func make(_ id: String, dark: Bool) -> Palette {
+        let f = family(id)
+        let accent = Color(hex: dark ? f.accentDark : f.accentLight)
+        let accentText: Color = (dark && f.darkText) ? Color(hex: "#111114") : .white
+        return Palette(
+            id: f.id, isDark: dark, accent: accent, accentText: accentText,
+            background: Color(uiColor: .systemGroupedBackground),
+            card: Color(uiColor: .secondarySystemGroupedBackground),
+            elevated: Color(uiColor: .tertiarySystemFill),
+            border: Color(uiColor: .separator),
+            text: Color(uiColor: .label),
+            secondaryText: Color(uiColor: .secondaryLabel),
+            tertiaryText: Color(uiColor: .tertiaryLabel),
+            success: Color(uiColor: .systemGreen),
+            warning: Color(uiColor: .systemOrange),
+            danger: Color(uiColor: .systemRed),
+            info: Color(uiColor: .systemBlue),
+            lan: Color(uiColor: .systemBlue),
+            offline: Color(uiColor: .systemGray)
+        )
+    }
+
+    /// 远程桌面等永远深色的界面：强调色取深色值
+    static func accentOnDark(_ id: String) -> (accent: Color, text: Color) {
+        let f = family(id)
+        return (Color(hex: f.accentDark), f.darkText ? Color(hex: "#111114") : .white)
     }
 }
 

@@ -3,7 +3,6 @@ package cn.lemonit.galaxy.ui.hosts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,14 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.SystemUpdateAlt
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,7 +23,15 @@ import cn.lemonit.galaxy.R
 import cn.lemonit.galaxy.app.DeviceUpgrade
 import cn.lemonit.galaxy.app.RemoteUpgrade
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
+import cn.lemonit.galaxy.ui.components.ActivityIndicator
+import cn.lemonit.galaxy.ui.components.ButtonSize
+import cn.lemonit.galaxy.ui.components.ButtonStyle
+import cn.lemonit.galaxy.ui.components.CircleGlyph
+import cn.lemonit.galaxy.ui.components.IconTile
+import cn.lemonit.galaxy.ui.components.IosButton
 import cn.lemonit.galaxy.ui.components.Pill
+import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
 
 /** 设备列表里标题旁的小标记：可升级 / 升级中；都不是时不画。 */
@@ -43,7 +42,7 @@ fun UpgradeBadge(device: DeviceInfo, state: DeviceUpgrade?, modifier: Modifier =
         RemoteUpgrade.available(device) -> stringResource(R.string.upgrade_badge)
         else -> return
     }
-    Pill(text, MaterialTheme.colorScheme.primary, modifier)
+    Pill(text, Galaxy.colors.accent, modifier)
 }
 
 /** 详情里要不要显示升级这一块：能被控，且有新版本或有这台设备的升级记录。 */
@@ -58,53 +57,49 @@ fun showUpgradeCard(device: DeviceInfo, state: DeviceUpgrade?): Boolean =
 fun UpgradeCard(device: DeviceInfo, upgrade: DeviceUpgrade?, onUpgrade: () -> Unit, modifier: Modifier = Modifier) {
     val state = upgrade?.shownFor(device)
     val (title, detail) = upgradeTexts(device, state)
+    val c = Galaxy.colors
     Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(c.cell)
+            .padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)
             .testTag("upgrade_card"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
             when {
-                state?.running == true -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                state is DeviceUpgrade.Done -> Icon(Icons.Rounded.CheckCircle, null, tint = Galaxy.colors.success, modifier = Modifier.size(22.dp))
-                state is DeviceUpgrade.Failed -> Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(22.dp))
-                else -> Icon(Icons.Rounded.SystemUpdateAlt, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                state?.running == true -> ActivityIndicator(size = 20.dp)
+                state is DeviceUpgrade.Done -> CircleGlyph(Glyphs.Checkmark, c.green, size = 24.dp)
+                state is DeviceUpgrade.Failed -> CircleGlyph(Glyphs.Exclamation, c.red, size = 24.dp)
+                else -> IconTile(Lucide.CircleArrowDown, c.accent)
             }
         }
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+        Column(Modifier.weight(1f)) {
             Text(
                 title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (state is DeviceUpgrade.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                style = Galaxy.type.subheadlineEmphasized,
+                color = if (state is DeviceUpgrade.Failed) c.red else c.label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (detail.isNotEmpty()) {
-                Text(
-                    detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(detail, style = Galaxy.type.footnote, color = c.secondaryLabel, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         }
         if (state?.running != true && (device.updateVersion.isNotEmpty() || state is DeviceUpgrade.Failed)) {
             Spacer(Modifier.width(8.dp))
-            FilledTonalButton(
-                onClick = onUpgrade,
+            IosButton(
+                stringResource(if (state is DeviceUpgrade.Failed) R.string.retry else R.string.upgrade_action),
+                onUpgrade,
                 enabled = RemoteUpgrade.canStart(device, state),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                style = ButtonStyle.Filled,
+                size = ButtonSize.Small,
+                fullWidth = false,
                 modifier = Modifier.testTag("upgrade_button"),
-            ) {
-                Text(stringResource(if (state is DeviceUpgrade.Failed) R.string.retry else R.string.upgrade_action), maxLines = 1)
-            }
+            )
         }
     }
 }

@@ -18,7 +18,8 @@ data class HostsData(
     val wakeable: Set<String> = emptySet(),
 ) {
     fun entry(id: String) = vault.firstOrNull { it.id == id }
-    fun device(id: String) = devices.firstOrNull { it.id == id }
+    /** 设备：账号设备列表里没有时再看临时协助连上的设备（assist:…，不出现在列表里）。 */
+    fun device(id: String) = devices.firstOrNull { it.id == id } ?: AssistPeers.device(id)
 
     /** 设备离线（局域网里也没发现）且内核说能远程开机 */
     fun canWake(id: String): Boolean = id in wakeable && device(id)?.let { !it.online && !it.lanSeen } == true

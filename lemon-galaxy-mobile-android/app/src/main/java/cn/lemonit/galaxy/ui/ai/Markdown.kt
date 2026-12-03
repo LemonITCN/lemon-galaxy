@@ -20,13 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +50,9 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import cn.lemonit.galaxy.R
+import cn.lemonit.galaxy.ui.components.CircleIconButton
+import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
 import kotlinx.coroutines.delay
 
@@ -230,8 +227,8 @@ object Markdown {
 @Composable
 private fun inline(text: String, cursor: Color? = null): AnnotatedString {
     val codeBg = Galaxy.colors.codeBackground
-    val codeFg = MaterialTheme.colorScheme.primary
-    val linkStyle = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
+    val codeFg = Galaxy.colors.label
+    val linkStyle = TextLinkStyles(SpanStyle(color = Galaxy.colors.accent))
     return buildAnnotatedString {
         Markdown.spans(text).forEach { s ->
             when (s) {
@@ -250,7 +247,7 @@ private fun inline(text: String, cursor: Color? = null): AnnotatedString {
  * 按 Markdown 显示模型回复。[streaming] 为真时末尾一个闪烁的光标。
  */
 @Composable
-fun MarkdownText(md: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurface, streaming: Boolean = false) {
+fun MarkdownText(md: String, modifier: Modifier = Modifier, color: Color = Galaxy.colors.label, streaming: Boolean = false) {
     val blocks = remember(md) { Markdown.parse(md) }
     var blink by remember { mutableStateOf(true) }
     if (streaming) {
@@ -261,39 +258,38 @@ fun MarkdownText(md: String, modifier: Modifier = Modifier, color: Color = Mater
             }
         }
     }
-    val cursorColor = if (!streaming) null else if (blink) MaterialTheme.colorScheme.primary else Color.Transparent
+    val cursorColor = if (!streaming) null else if (blink) Galaxy.colors.accent else Color.Transparent
     val lastText = blocks.indexOfLast { it is MdBlock.Paragraph || it is MdBlock.ListItem || it is MdBlock.Heading || it is MdBlock.Quote }
     val cursorOnLast = streaming && lastText == blocks.lastIndex
-    val body = MaterialTheme.typography.bodyLarge.copy(lineHeight = MaterialTheme.typography.bodyLarge.lineHeight)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val body = Galaxy.type.body.copy(lineHeight = androidx.compose.ui.unit.TextUnit(24f, androidx.compose.ui.unit.TextUnitType.Sp))
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         blocks.forEachIndexed { idx, b ->
             val cur = if (cursorOnLast && idx == blocks.lastIndex) cursorColor else null
             when (b) {
                 is MdBlock.Heading -> Text(
                     inline(b.text, cur),
                     style = when (b.level) {
-                        1 -> MaterialTheme.typography.titleLarge
-                        2 -> MaterialTheme.typography.titleMedium
-                        else -> MaterialTheme.typography.titleSmall
+                        1 -> Galaxy.type.title2
+                        2 -> Galaxy.type.title3
+                        else -> Galaxy.type.headline
                     },
-                    fontWeight = FontWeight.SemiBold,
                     color = color,
                     modifier = Modifier.padding(top = 4.dp),
                 )
                 is MdBlock.Paragraph -> Text(inline(b.text, cur), style = body, color = color)
                 is MdBlock.ListItem -> Row(Modifier.padding(start = (b.depth * 16).dp)) {
                     Text(
-                        b.marker, style = body, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        b.marker, style = body, color = Galaxy.colors.secondaryLabel,
                         modifier = Modifier.width(if (b.marker == "•") 18.dp else 24.dp),
                     )
                     Text(inline(b.text, cur), style = body, color = color)
                 }
                 is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-                    Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.outlineVariant))
+                    Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(Galaxy.colors.fill))
                     Spacer(Modifier.width(10.dp))
-                    Text(inline(b.text, cur), style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(inline(b.text, cur), style = body, color = Galaxy.colors.secondaryLabel)
                 }
-                MdBlock.Rule -> HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MdBlock.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(Galaxy.colors.separator))
                 is MdBlock.Code -> CodeBlock(b)
                 is MdBlock.Table -> TableBlock(b, color)
             }
@@ -315,39 +311,35 @@ private fun CodeBlock(b: MdBlock.Code) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Galaxy.colors.codeBackground),
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 b.language.ifEmpty { "text" },
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = Galaxy.type.caption1Emphasized,
+                color = Galaxy.colors.secondaryLabel,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(
-                onClick = {
+            CircleIconButton(
+                if (copied) Glyphs.Checkmark else Lucide.Copy,
+                stringResource(if (copied) R.string.copied else R.string.copy),
+                {
                     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", b.text))
                     copied = true
                 },
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    stringResource(if (copied) R.string.copied else R.string.copy),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+                size = 32.dp,
+                iconSize = 15.dp,
+                tint = if (copied) Galaxy.colors.green else Galaxy.colors.secondaryLabel,
+                background = Color.Transparent,
+            )
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Text(
             b.text,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onSurface,
+            style = Galaxy.type.footnote.copy(fontFamily = FontFamily.Monospace, letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified),
+            color = Galaxy.colors.label,
             softWrap = false,
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 12.dp, top = 2.dp),
         )
     }
 }
@@ -356,8 +348,8 @@ private fun CodeBlock(b: MdBlock.Code) {
 private fun TableBlock(t: MdBlock.Table, color: Color) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val headStyle: TextStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-    val cellStyle: TextStyle = MaterialTheme.typography.bodyMedium
+    val headStyle: TextStyle = Galaxy.type.subheadlineEmphasized
+    val cellStyle: TextStyle = Galaxy.type.subheadline
     // 每列宽度取该列最长内容，限制在 56–240dp，内容更长时换行
     val widths = remember(t) {
         t.header.indices.map { c ->
@@ -368,19 +360,19 @@ private fun TableBlock(t: MdBlock.Table, color: Color) {
     }
     Box(
         Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .border(0.5.dp, Galaxy.colors.separator, RoundedCornerShape(14.dp))
             .horizontalScroll(rememberScrollState()),
     ) {
         Column {
-            Row(Modifier.height(IntrinsicSize.Min).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+            Row(Modifier.height(IntrinsicSize.Min).background(Galaxy.colors.codeBackground)) {
                 t.header.forEachIndexed { c, h ->
                     Text(inline(h), style = headStyle, color = color, modifier = Modifier.width(widths[c]).padding(horizontal = 12.dp, vertical = 8.dp))
                 }
             }
             val total = widths.fold(0.dp) { a, w -> a + w }
             t.rows.forEach { r ->
-                HorizontalDivider(Modifier.width(total), color = MaterialTheme.colorScheme.outlineVariant)
+                Box(Modifier.width(total).height(1.dp).background(Galaxy.colors.separator))
                 Row(Modifier.height(IntrinsicSize.Min)) {
                     r.forEachIndexed { c, v ->
                         Text(inline(v), style = cellStyle, color = color, modifier = Modifier.width(widths[c]).padding(horizontal = 12.dp, vertical = 8.dp))

@@ -296,6 +296,25 @@ class VirtualDisplayTest {
 
     private fun mock(conn: ConnectionManager) = conn.existingPeer(MockData.DEV_OFFICE_PC)!!.session as MockPeerSession
 
+    /** 点「断开」（close）：删掉本界面加的虚拟屏；只是离开（stop）的保留（上面的测试覆盖）。 */
+    @Test
+    fun closeRemovesOwnVirtualDisplays() {
+        val conn = connections()
+        val c = controller(conn)
+        onMain { c.start() }
+        waitFor("打开主屏") { c.ui.value.displayId == 1u && c.ui.value.virtualMax == 3 }
+        onMain { c.addVirtualDisplay(1920, 1080, 60) }
+        waitFor("加好") { c.ui.value.virtualAddedSeq == 1 && !c.ui.value.virtualAdding }
+        val added = c.ui.value.virtualAdded!!
+        val peer = conn.existingPeer(MockData.DEV_OFFICE_PC)!!
+        assertTrue(added.id in peer.myVirtualDisplays.value)
+        onMain { c.close() }
+        waitFor("断开后删掉自己加的屏") { added.id !in peer.myVirtualDisplays.value }
+        val left = runBlocking { mock(conn).listDisplays() }
+        assertFalse(left.any { it.id == added.id })
+        assertTrue(addErrors.toString(), addErrors.isEmpty())
+    }
+
     @Test
     fun addKeepsNewDisplayWhenHostListLags() {
         val conn = connections()

@@ -97,6 +97,7 @@ class UniffiCore() : GalaxyCore {
     }
 
     override fun coreVersion(): String = uniffi.galaxy_ffi.coreVersion()
+    override fun logPath(): String? = uniffi.galaxy_ffi.coreLogPath().takeIf { it.isNotEmpty() }
 
     override fun coreInit(config: CoreConfig) = uniffi.galaxy_ffi.coreInit(config.toFfi())
 

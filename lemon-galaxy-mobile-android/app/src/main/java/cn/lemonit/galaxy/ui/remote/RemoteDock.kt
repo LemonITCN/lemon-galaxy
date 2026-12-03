@@ -47,36 +47,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.FiberManualRecord
-import androidx.compose.material.icons.rounded.FitScreen
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.KeyboardCommandKey
-import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.Monitor
-import androidx.compose.material.icons.rounded.Mouse
-import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,7 +67,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -104,6 +78,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -132,7 +107,10 @@ import cn.lemonit.galaxy.core.bridge.PathInfo
 import cn.lemonit.galaxy.core.bridge.PathKind
 import cn.lemonit.galaxy.core.bridge.Platform
 import cn.lemonit.galaxy.data.VideoQuality
+import cn.lemonit.galaxy.ui.components.ActivityIndicator
 import cn.lemonit.galaxy.ui.components.InfoButton
+import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -140,17 +118,27 @@ import kotlin.math.roundToInt
 /** 右侧菜单的二级面板。 */
 enum class RemotePanel { DISPLAY, SHORTCUTS, TOOLS }
 
+/**
+ * 远程桌面浮层的配色：永远是深色玻璃（视频是 SurfaceView，不能对它做模糊，用半透明深色 + 上亮下暗的描边高光），
+ * 选中 / 开启态用应用强调色的深色值。
+ */
 internal object DockColors {
-    val Bg = Color(0xF21B1E2B)
-    val Handle = Color(0xE61B1E2B)
+    // 不能模糊，底色要够实，面板里的字才不被桌面内容干扰
+    val Bg = Color(0xD1202022)
+    val Handle = Color(0xD9202022)
     val Line = Color.White.copy(alpha = 0.14f)
-    val Chip = Color.White.copy(alpha = 0.08f)
-    val Accent = Color(0xFFC6E35A)
-    val OnAccent = Color(0xFF1B1E2B)
-    val Danger = Color(0xFFFF7A85)
-    val Record = Color(0xFFFF4D4F)
+    val Chip = Color.White.copy(alpha = 0.10f)
+    val Accent: Color @Composable get() = Galaxy.colors.accentOnDark
+    val OnAccent: Color @Composable get() = Galaxy.colors.onAccentOnDark
+    val Danger = Color(0xFFFF4245)
+    val Record = Color(0xFFFF4245)
     val Dim = Color.White.copy(alpha = 0.62f)
+    val Rim = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.12f)))
 }
+
+/** 深色玻璃底：裁剪 + 半透明深色 + 描边高光。 */
+internal fun Modifier.dockGlass(shape: Shape, bg: Color = DockColors.Bg): Modifier =
+    this.clip(shape).background(bg).border(0.8.dp, DockColors.Rim, shape)
 
 /** 连接路径的简称与颜色（局域网 / 直连为绿，中转为黄）。 */
 @Composable
@@ -179,6 +167,8 @@ internal class DockView(
     val canActualSize: Boolean,
     val atActualSize: Boolean,
     val portrait: Boolean,
+    /** 远程键盘弹出中：菜单里键盘项高亮 */
+    val keyboardOn: Boolean = false,
 )
 
 /**
@@ -189,6 +179,23 @@ internal class DockView(
  */
 @Composable
 internal fun RemoteDock(
+    ui: RemoteUi,
+    elapsed: String?,
+    expanded: Boolean,
+    panel: RemotePanel?,
+    addDisplayOpen: Boolean,
+    view: DockView,
+    actions: RemoteActions,
+    callbacks: DockCallbacks,
+    onExpanded: (Boolean) -> Unit,
+    onPanel: (RemotePanel?) -> Unit,
+    onAddDisplayOpen: (Boolean) -> Unit,
+) {
+    ProvideTextStyle(Galaxy.type.footnote) { DockBody(ui, elapsed, expanded, panel, addDisplayOpen, view, actions, callbacks, onExpanded, onPanel, onAddDisplayOpen) }
+}
+
+@Composable
+private fun DockBody(
     ui: RemoteUi,
     elapsed: String?,
     expanded: Boolean,
@@ -263,7 +270,7 @@ internal fun RemoteDock(
                     )
                 }
                 DockRail(
-                    ui, elapsed, panel, this@BoxWithConstraints.maxHeight - 12.dp, actions, callbacks,
+                    ui, elapsed, panel, view, this@BoxWithConstraints.maxHeight - 12.dp, actions, callbacks,
                     onPanel = { p -> onPanel(if (p == panel) null else p) },
                     onCollapse = { onExpanded(false) },
                 )
@@ -353,13 +360,11 @@ private fun DockHandle(
             },
         contentAlignment = Alignment.CenterEnd,
     ) {
-        val shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)
+        val shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
         Column(
             Modifier
                 .size(HandleW, HandleH)
-                .clip(shape)
-                .background(DockColors.Handle)
-                .border(1.dp, DockColors.Line, shape),
+                .dockGlass(shape, DockColors.Handle),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -372,7 +377,7 @@ private fun DockHandle(
                 Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
                 Spacer(Modifier.height(4.dp))
             }
-            Icon(Icons.Rounded.ChevronLeft, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Icon(Glyphs.ChevronLeft, null, tint = Color.White, modifier = Modifier.size(20.dp))
             if (ui.displays.size > 1) {
                 Spacer(Modifier.height(4.dp))
                 DisplayDots(ui)
@@ -398,6 +403,7 @@ private fun DockRail(
     ui: RemoteUi,
     elapsed: String?,
     panel: RemotePanel?,
+    view: DockView,
     maxHeight: Dp,
     actions: RemoteActions,
     callbacks: DockCallbacks,
@@ -411,7 +417,7 @@ private fun DockRail(
     // 固定部分：收起键 + 连接状态 + 显示器切换
     val fixed = 24.dp + 30.dp + (if (multi) 54.dp else 0.dp) + 21.dp
     val itemH = ((maxHeight - fixed) / 6).coerceIn(36.dp, 54.dp)
-    val shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
+    val shape = RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp)
     Column(
         Modifier
             .width(RailW)
@@ -441,51 +447,49 @@ private fun DockRail(
                     if (dragging && abs(dy) > swipePx) switch(if (dy < 0) 1 else -1)
                 }
             }
-            .clip(shape)
-            .background(DockColors.Bg)
-            .border(1.dp, DockColors.Line, shape)
-            .padding(vertical = 6.dp),
+            .dockGlass(shape)
+            .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             Modifier.fillMaxWidth().height(24.dp).clickable(onClick = onCollapse),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.ChevronRight, stringResource(R.string.rd_menu_collapse), tint = DockColors.Dim, modifier = Modifier.size(20.dp)) }
+        ) { Icon(Glyphs.ChevronRight, stringResource(R.string.rd_menu_collapse), tint = DockColors.Dim, modifier = Modifier.size(20.dp)) }
         RailStatus(ui)
         if (multi) {
             val idx = ui.displays.indexOfFirst { it.id == ui.displayId }.coerceAtLeast(0)
             Box(Modifier.fillMaxWidth().height(17.dp).clickable { callbacks.onSwitchDisplay(-1) }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.KeyboardArrowUp, stringResource(R.string.rd_prev_display), tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Glyphs.ChevronUp, stringResource(R.string.rd_prev_display), tint = Color.White, modifier = Modifier.size(18.dp))
             }
             Text(
                 "${idx + 1} / ${ui.displays.size}",
                 color = DockColors.Accent,
-                style = MaterialTheme.typography.labelMedium,
+                style = Galaxy.type.footnote,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.height(20.dp).padding(top = 2.dp),
             )
             Box(Modifier.fillMaxWidth().height(17.dp).clickable { callbacks.onSwitchDisplay(1) }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.rd_next_display), tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Glyphs.ChevronDown, stringResource(R.string.rd_next_display), tint = Color.White, modifier = Modifier.size(18.dp))
             }
         }
         Box(Modifier.padding(vertical = 4.dp).width(36.dp).height(1.dp).background(DockColors.Line))
-        RailItem(Icons.Rounded.Monitor, stringResource(R.string.rd_display), itemH, selected = panel == RemotePanel.DISPLAY) { onPanel(RemotePanel.DISPLAY) }
-        RailItem(Icons.Rounded.Keyboard, stringResource(R.string.rd_keyboard), itemH) { callbacks.onKeyboard() }
-        RailItem(Icons.Rounded.KeyboardCommandKey, stringResource(R.string.rd_shortcuts), itemH, selected = panel == RemotePanel.SHORTCUTS) { onPanel(RemotePanel.SHORTCUTS) }
+        RailItem(Lucide.Monitor, stringResource(R.string.rd_display), itemH, selected = panel == RemotePanel.DISPLAY) { onPanel(RemotePanel.DISPLAY) }
+        RailItem(Lucide.Keyboard, stringResource(R.string.rd_keyboard), itemH, active = view.keyboardOn) { callbacks.onKeyboard() }
+        RailItem(Lucide.Command, stringResource(R.string.rd_shortcuts), itemH, selected = panel == RemotePanel.SHORTCUTS) { onPanel(RemotePanel.SHORTCUTS) }
         RailItem(
-            if (ui.mouseMode) Icons.Rounded.Mouse else Icons.Rounded.TouchApp,
+            if (ui.mouseMode) Lucide.Mouse else Lucide.Pointer,
             stringResource(if (ui.mouseMode) R.string.rd_mode_mouse else R.string.rd_mode_touch),
             itemH,
             active = ui.mouseMode,
         ) { callbacks.onMouseMode() }
         RailItem(
-            Icons.Rounded.Apps,
+            Lucide.LayoutGrid,
             elapsed ?: stringResource(R.string.rd_tools),
             itemH,
             selected = panel == RemotePanel.TOOLS,
             badge = if (ui.recording) DockColors.Record else null,
         ) { onPanel(RemotePanel.TOOLS) }
-        RailItem(Icons.Rounded.LinkOff, stringResource(R.string.rd_disconnect), itemH, danger = true) { actions.onDisconnect() }
+        RailItem(Lucide.Unlink, stringResource(R.string.rd_disconnect), itemH, danger = true) { actions.onDisconnect() }
     }
 }
 
@@ -527,29 +531,27 @@ private fun RailItem(
             .padding(horizontal = 4.dp)
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Color.White.copy(alpha = 0.1f) else Color.Transparent)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent)
             .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Box {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(if (height >= 46.dp) 22.dp else 20.dp))
+            Icon(icon, null, tint = tint, modifier = Modifier.size(if (height >= 46.dp) 22.dp else 18.dp))
             if (badge != null) Box(Modifier.align(Alignment.TopEnd).offset(3.dp, (-2).dp).size(7.dp).clip(CircleShape).background(badge))
         }
-        // 极矮的屏幕（低于 40dp 一格）只留图标
-        if (height >= 40.dp) {
-            Spacer(Modifier.height(if (height >= 46.dp) 3.dp else 1.dp))
-            Text(
-                label,
-                color = tint.copy(alpha = 0.92f),
-                fontSize = 10.sp,
-                lineHeight = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-        }
+        // 格子再矮也显示文字（与 iOS 一致），只是图标与间距收小
+        Spacer(Modifier.height(if (height >= 46.dp) 3.dp else 1.dp))
+        Text(
+            label,
+            color = tint.copy(alpha = 0.92f),
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -568,14 +570,12 @@ private fun DockPanel(
     onClose: () -> Unit,
     modifier: Modifier,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(26.dp)
     // 加虚拟屏表单在显示器面板内展开（会话断开、入口消失时自动收起）
     val adding = addDisplayOpen && panel == RemotePanel.DISPLAY && ui.virtualMax > 0
     Column(
         modifier
-            .clip(shape)
-            .background(DockColors.Bg)
-            .border(1.dp, DockColors.Line, shape)
+            .dockGlass(shape)
             .testTag("remote-dock-panel")
             // 吃掉面板内空白处的点按，不穿透到下面的收起层
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
@@ -592,14 +592,14 @@ private fun DockPanel(
                     },
                 ),
                 color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
+                style = Galaxy.type.subheadlineEmphasized,
                 modifier = Modifier.weight(1f),
             )
             if (panel == RemotePanel.TOOLS) DarkInfo(stringResource(R.string.rd_mode_info))
             Box(
                 Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.Close, stringResource(R.string.close), tint = DockColors.Dim, modifier = Modifier.size(20.dp)) }
+            ) { Icon(Glyphs.XMark, stringResource(R.string.close), tint = DockColors.Dim, modifier = Modifier.size(20.dp)) }
         }
         // 面板内容按网格排，常规屏幕上一屏放得下；极矮的屏幕才需要滚动（面板不承担切换显示器手势）
         // 屏幕卡片与加屏表单各自从顶部开始
@@ -620,13 +620,13 @@ private fun DockPanel(
 
 @Composable
 private fun DarkInfo(text: String) {
-    // 深色面板上的说明按钮：图标改成浅色
-    MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurfaceVariant = DockColors.Dim)) { InfoButton(text) }
+    // 深色面板上的说明按钮：图标用浅色
+    InfoButton(text, tint = DockColors.Dim)
 }
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(text, color = DockColors.Dim, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+    Text(text, color = DockColors.Dim, style = Galaxy.type.footnote, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -674,11 +674,11 @@ private fun DisplayPanel(ui: RemoteUi, view: DockView, actions: RemoteActions, c
     }
     SectionTitle(stringResource(R.string.rd_view))
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Chip(stringResource(R.string.rd_fit), Icons.Rounded.FitScreen, selected = !view.zoomed, modifier = Modifier.weight(1f)) { callbacks.onFit() }
-        Chip(stringResource(R.string.rd_actual_size), Icons.Rounded.ZoomIn, selected = view.atActualSize, enabled = view.canActualSize, modifier = Modifier.weight(1f)) { callbacks.onActualSize() }
+        Chip(stringResource(R.string.rd_fit), Lucide.Scan, selected = !view.zoomed, modifier = Modifier.weight(1f)) { callbacks.onFit() }
+        Chip(stringResource(R.string.rd_actual_size), Lucide.ZoomIn, selected = view.atActualSize, enabled = view.canActualSize, modifier = Modifier.weight(1f)) { callbacks.onActualSize() }
         Chip(
             stringResource(if (view.portrait) R.string.rd_to_landscape else R.string.rd_to_portrait),
-            Icons.Rounded.ScreenRotation,
+            Lucide.RotateCcwSquare,
             modifier = Modifier.weight(1f),
         ) { callbacks.onRotate() }
     }
@@ -689,7 +689,8 @@ private fun DisplayPanel(ui: RemoteUi, view: DockView, actions: RemoteActions, c
             Spacer(Modifier.width(6.dp))
             val rtt = if (p.kind == PathKind.CONNECTING || p.kind == PathKind.CLOSED) "" else " · " + stringResource(R.string.path_rtt, p.rttMs.toInt())
             val res = ui.display?.let { " · ${it.width}×${it.height}" } ?: ""
-            Text(label + rtt + res, color = DockColors.Dim, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f, fill = false))
+            val fps = if (ui.status == RemoteStatus.STREAMING) " · ${ui.fps} fps" else ""
+            Text(label + rtt + res + fps, color = DockColors.Dim, style = Galaxy.type.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             DarkInfo(stringResource(R.string.path_info))
         }
     }
@@ -697,7 +698,7 @@ private fun DisplayPanel(ui: RemoteUi, view: DockView, actions: RemoteActions, c
 
 // ---------------- 虚拟屏 ----------------
 
-private val CardShape = RoundedCornerShape(10.dp)
+private val CardShape = RoundedCornerShape(16.dp)
 
 /** 屏幕卡片：序号 + 名字 + 分辨率与标识（主屏 / 虚拟屏 / 我加的）；自己加的虚拟屏右上角有删除按钮。 */
 @Composable
@@ -726,12 +727,12 @@ private fun DisplayCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(if (selected) DockColors.Accent else Color.White.copy(alpha = 0.14f)),
+                Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(if (selected) DockColors.Accent else Color.White.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) { Text("${index + 1}", color = if (selected) DockColors.OnAccent else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
             Spacer(Modifier.width(8.dp))
             Column {
-                Text(d.name, color = Color.White, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(d.name, color = Color.White, style = Galaxy.type.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // 放不下时只在标识之间换行，标识本身不拆开（「我加的」不会断成「我 / 加的」）
                 Text(
                     "${d.width}×${d.height}" +
@@ -762,10 +763,10 @@ private fun DisplayCard(
                 // 看得见的小圆贴着卡片右上角
                 val dot = Modifier.padding(top = 6.dp, end = 6.dp).size(18.dp)
                 if (removing) {
-                    CircularProgressIndicator(color = DockColors.Dim, strokeWidth = 1.5.dp, modifier = dot.padding(2.dp))
+                    ActivityIndicator(dot, size = 18.dp, color = DockColors.Dim)
                 } else {
                     Box(dot.clip(CircleShape).background(Color.White.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                        Icon(Glyphs.XMark, null, tint = Color.White, modifier = Modifier.size(12.dp))
                     }
                 }
             }
@@ -793,7 +794,7 @@ private fun AddDisplayCard(ui: RemoteUi, modifier: Modifier, onClick: () -> Unit
                     color = line,
                     topLeft = Offset(stroke / 2, stroke / 2),
                     size = Size(size.width - stroke, size.height - stroke),
-                    cornerRadius = CornerRadius(10.dp.toPx()),
+                    cornerRadius = CornerRadius(16.dp.toPx()),
                     style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx()))),
                 )
             }
@@ -802,12 +803,12 @@ private fun AddDisplayCard(ui: RemoteUi, modifier: Modifier, onClick: () -> Unit
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Add, null, tint = fg, modifier = Modifier.size(18.dp))
+        Box(Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+            Icon(Glyphs.Plus, null, tint = fg, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(8.dp))
         Column {
-            Text(stringResource(R.string.rd_vd_add), color = fg, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            Text(stringResource(R.string.rd_vd_add), color = fg, style = Galaxy.type.footnote, maxLines = 1)
             Text("${ui.myVirtualIds.size} / ${ui.virtualMax}", color = if (enabled) DockColors.Dim else fg, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
         }
     }
@@ -820,13 +821,13 @@ private fun AddDisplayHeader(ui: RemoteUi, onBack: () -> Unit) {
         Box(
             Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBack).testTag("vd-back"),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back), tint = DockColors.Dim, modifier = Modifier.size(20.dp)) }
-        Text(stringResource(R.string.rd_vd_title), color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        ) { Icon(Glyphs.ChevronLeft, stringResource(R.string.back), tint = DockColors.Dim, modifier = Modifier.size(20.dp)) }
+        Text(stringResource(R.string.rd_vd_title), color = Color.White, style = Galaxy.type.subheadlineEmphasized, maxLines = 1)
         Spacer(Modifier.width(8.dp))
         Text(
             stringResource(R.string.rd_vd_count, ui.myVirtualIds.size, ui.virtualMax),
             color = DockColors.Dim,
-            style = MaterialTheme.typography.labelMedium,
+            style = Galaxy.type.footnote,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
@@ -884,13 +885,23 @@ private fun AddDisplayForm(ui: RemoteUi, actions: RemoteActions) {
                 }
             }
         }
+        if (form.resolution == VdResolution.Local && local != null) {
+            Text(
+                stringResource(R.string.rd_vd_local_size, local.width, local.height),
+                color = DockColors.Dim,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                modifier = Modifier.padding(top = 6.dp).testTag("vd-local-size"),
+            )
+        }
         if (form.resolution == VdResolution.Custom) {
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 NumberField(form.width, { form = form.withWidth(it) }, stringResource(R.string.rd_vd_width), null, form.sizeInvalid, Modifier.weight(1f).testTag("vd-width"))
                 Text("×", color = DockColors.Dim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp))
                 NumberField(form.height, { form = form.withHeight(it) }, stringResource(R.string.rd_vd_height), null, form.sizeInvalid, Modifier.weight(1f).testTag("vd-height"))
             }
-            if (form.sizeInvalid) RangeHint()
+            // 范围说明含刷新率：自定义刷新率输错时这里也变红
+            RangeHint(form.sizeInvalid || (form.refresh == null && form.refreshInvalid))
         }
         SectionTitle(stringResource(R.string.rd_vd_refresh))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -908,7 +919,7 @@ private fun AddDisplayForm(ui: RemoteUi, actions: RemoteActions) {
                 Spacer(Modifier.weight(1f))
             }
             // 分辨率那里已写出范围（含刷新率）就不重复
-            if (form.refreshInvalid && !form.sizeInvalid) RangeHint()
+            if (form.resolution != VdResolution.Custom) RangeHint(form.refreshInvalid)
         }
         val full = ui.virtualFull
         val enabled = form.canSubmit(local, ui.myVirtualIds.size, ui.virtualMax, ui.virtualAdding)
@@ -916,8 +927,8 @@ private fun AddDisplayForm(ui: RemoteUi, actions: RemoteActions) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(42.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .height(44.dp)
+                .clip(CircleShape)
                 .background(if (enabled || ui.virtualAdding) DockColors.Accent else DockColors.Chip)
                 .clickable(enabled = enabled) {
                     val size = form.size(local) ?: return@clickable
@@ -929,12 +940,12 @@ private fun AddDisplayForm(ui: RemoteUi, actions: RemoteActions) {
             contentAlignment = Alignment.Center,
         ) {
             if (ui.virtualAdding) {
-                CircularProgressIndicator(color = DockColors.OnAccent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                ActivityIndicator(size = 18.dp, color = DockColors.OnAccent)
             } else {
                 Text(
                     if (full) stringResource(R.string.rd_vd_full, ui.virtualMax) else stringResource(R.string.rd_vd_add),
                     color = if (enabled) DockColors.OnAccent else Color.White.copy(alpha = 0.35f),
-                    style = MaterialTheme.typography.labelLarge,
+                    style = Galaxy.type.subheadlineEmphasized,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -942,12 +953,12 @@ private fun AddDisplayForm(ui: RemoteUi, actions: RemoteActions) {
     }
 }
 
-/** 自定义值不合法时输入框下方的范围说明（校验提示）。 */
+/** 自定义输入框下方的合法范围：还没输错时灰色提示，输错了变红（与 iOS 一致）。 */
 @Composable
-private fun RangeHint() {
+private fun RangeHint(invalid: Boolean) {
     Text(
         stringResource(R.string.rd_vd_range),
-        color = DockColors.Danger,
+        color = if (invalid) DockColors.Danger else DockColors.Dim,
         fontSize = 11.sp,
         lineHeight = 14.sp,
         modifier = Modifier.padding(top = 4.dp).testTag("vd-range-hint"),
@@ -958,14 +969,14 @@ private fun RangeHint() {
 @Composable
 private fun NumberField(value: String, onChange: (String) -> Unit, label: String?, suffix: String?, error: Boolean, modifier: Modifier) {
     val focus = LocalFocusManager.current
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(12.dp)
     BasicTextField(
         value = value,
         onValueChange = onChange,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done, autoCorrectEnabled = false),
         keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-        textStyle = TextStyle(color = Color.White, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+        textStyle = Galaxy.type.footnote.copy(color = Color.White, fontFamily = FontFamily.Monospace),
         cursorBrush = SolidColor(DockColors.Accent),
         modifier = modifier,
         decorationBox = { inner ->
@@ -1006,13 +1017,15 @@ private fun Chip(
         selected -> DockColors.OnAccent
         else -> Color.White
     }
+    // 圆角格子；说明较长的（如「强制退出（Cmd+Opt+Esc）」）字号小一号、可换成两行，短的保持一行
+    val long = label.length > 12 || label.contains('（') || label.contains('(')
     Row(
         modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(if (selected && enabled) DockColors.Accent else DockColors.Chip)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = if (long) 6.dp else 3.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1020,50 +1033,65 @@ private fun Chip(
             Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
         }
-        Text(label, color = fg, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            label,
+            color = fg,
+            fontSize = if (long) 11.sp else 12.sp,
+            lineHeight = if (long) 13.sp else 14.sp,
+            maxLines = if (long) 2 else 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
-private data class Shortcut(val label: Int, val events: () -> List<InputEvent>)
+private data class Shortcut(val label: Int, val group: Int, val events: () -> List<InputEvent>)
 
+/**
+ * 快捷键（两端同一份清单，见 iOS GalaxyKit RemoteShortcuts）：group 0 系统组合键，1 编辑常用键。
+ * mac 多一个单独的 Cmd 键（安卓原有）。
+ */
 private fun shortcutsFor(platform: Platform): List<Shortcut> {
     val mac = platform == Platform.MACOS
     val mod = if (mac) Hid.GUI else Hid.CTRL
-    val common = listOf(
-        Shortcut(R.string.combo_copy) { Hid.combo(mod, Hid.letter('c')) },
-        Shortcut(R.string.combo_paste) { Hid.combo(mod, Hid.letter('v')) },
-        Shortcut(R.string.combo_undo) { Hid.combo(mod, Hid.letter('z')) },
-        Shortcut(R.string.combo_select_all) { Hid.combo(mod, Hid.letter('a')) },
+    val edit = listOf(
+        Shortcut(R.string.combo_copy, 1) { Hid.combo(mod, Hid.letter('c')) },
+        Shortcut(R.string.combo_paste, 1) { Hid.combo(mod, Hid.letter('v')) },
+        Shortcut(R.string.combo_cut, 1) { Hid.combo(mod, Hid.letter('x')) },
+        Shortcut(R.string.combo_undo, 1) { Hid.combo(mod, Hid.letter('z')) },
+        Shortcut(R.string.combo_select_all, 1) { Hid.combo(mod, Hid.letter('a')) },
     )
     return if (mac) {
         listOf(
-            Shortcut(R.string.combo_cmd) { Hid.tap(Hid.GUI) },
-            Shortcut(R.string.combo_cmd_tab) { Hid.combo(Hid.GUI, Hid.TAB) },
-            Shortcut(R.string.combo_spotlight) { Hid.combo(Hid.GUI, Hid.SPACE) },
-            Shortcut(R.string.combo_lock) { listOf(InputEvent.SpecialCombo(ComboKey.LOCK_SCREEN)) },
-        ) + common
+            Shortcut(R.string.combo_cmd, 0) { Hid.tap(Hid.GUI) },
+            Shortcut(R.string.combo_cmd_tab, 0) { Hid.combo(Hid.GUI, Hid.TAB) },
+            Shortcut(R.string.combo_spotlight, 0) { Hid.combo(Hid.GUI, Hid.SPACE) },
+            Shortcut(R.string.combo_mission_control, 0) { Hid.combo(Hid.CTRL, Hid.UP) },
+            Shortcut(R.string.combo_close_window, 0) { Hid.combo(Hid.GUI, Hid.letter('w')) },
+            Shortcut(R.string.combo_quit_app, 0) { Hid.combo(Hid.GUI, Hid.letter('q')) },
+            Shortcut(R.string.combo_force_quit, 0) { Hid.combo(Hid.GUI, Hid.ALT, Hid.ESC) },
+            Shortcut(R.string.combo_lock, 0) { listOf(InputEvent.SpecialCombo(ComboKey.LOCK_SCREEN)) },
+        ) + edit
     } else {
         listOf(
-            Shortcut(R.string.combo_ctrl_alt_del) { listOf(InputEvent.SpecialCombo(ComboKey.CTRL_ALT_DEL)) },
-            Shortcut(R.string.combo_win) { listOf(InputEvent.SpecialCombo(ComboKey.WIN_KEY)) },
-            Shortcut(R.string.combo_alt_tab) { listOf(InputEvent.SpecialCombo(ComboKey.ALT_TAB)) },
-            Shortcut(R.string.combo_alt_f4) { Hid.combo(Hid.ALT, Hid.F4) },
-            Shortcut(R.string.combo_task_manager) { listOf(InputEvent.SpecialCombo(ComboKey.TASK_MANAGER)) },
-            Shortcut(R.string.combo_show_desktop) { listOf(InputEvent.SpecialCombo(ComboKey.SHOW_DESKTOP)) },
-            Shortcut(R.string.combo_lock) { listOf(InputEvent.SpecialCombo(ComboKey.LOCK_SCREEN)) },
-        ) + common
+            Shortcut(R.string.combo_ctrl_alt_del, 0) { listOf(InputEvent.SpecialCombo(ComboKey.CTRL_ALT_DEL)) },
+            Shortcut(R.string.combo_win, 0) { listOf(InputEvent.SpecialCombo(ComboKey.WIN_KEY)) },
+            Shortcut(R.string.combo_alt_tab, 0) { listOf(InputEvent.SpecialCombo(ComboKey.ALT_TAB)) },
+            Shortcut(R.string.combo_alt_f4, 0) { Hid.combo(Hid.ALT, Hid.F4) },
+            Shortcut(R.string.combo_task_manager, 0) { listOf(InputEvent.SpecialCombo(ComboKey.TASK_MANAGER)) },
+            Shortcut(R.string.combo_show_desktop, 0) { listOf(InputEvent.SpecialCombo(ComboKey.SHOW_DESKTOP)) },
+            Shortcut(R.string.combo_lock, 0) { listOf(InputEvent.SpecialCombo(ComboKey.LOCK_SCREEN)) },
+        ) + edit
     }
 }
 
-/** 快捷键：系统组合键一组、编辑常用键一组，三列网格。 */
+/** 快捷键：系统组合键一组、编辑常用键一组，都是三列网格，中间一条细线分开。 */
 @Composable
 private fun ShortcutsPanel(platform: Platform, actions: RemoteActions) {
     val all = shortcutsFor(platform)
-    val system = all.dropLast(4)
-    val edit = all.takeLast(4)
-    Grid(system, 3, Modifier.padding(top = 4.dp)) { s, m -> Chip(stringResource(s.label), modifier = m) { actions.onInput(s.events()) } }
-    Box(Modifier.padding(vertical = 10.dp).fillMaxWidth().height(1.dp).background(DockColors.Line))
-    Grid(edit, 4, Modifier) { s, m -> Chip(stringResource(s.label), modifier = m) { actions.onInput(s.events()) } }
+    Grid(all.filter { it.group == 0 }, 3, Modifier.padding(top = 4.dp)) { s, m -> Chip(stringResource(s.label), modifier = m) { actions.onInput(s.events()) } }
+    Box(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(1.dp).background(DockColors.Line))
+    Grid(all.filter { it.group == 1 }, 3, Modifier) { s, m -> Chip(stringResource(s.label), modifier = m) { actions.onInput(s.events()) } }
 }
 
 /** 固定列数的网格（不足一行的格子留空，保证每格等宽）。 */
@@ -1071,8 +1099,9 @@ private fun ShortcutsPanel(platform: Platform, actions: RemoteActions) {
 private fun <T> Grid(items: List<T>, columns: Int, modifier: Modifier, cell: @Composable (T, Modifier) -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         items.chunked(columns).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { cell(it, Modifier.weight(1f)) }
+            // 同一行等高（有格子换成两行时，其他格子跟着一样高）
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { cell(it, Modifier.weight(1f).fillMaxHeight()) }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -1096,7 +1125,7 @@ private fun ToolsPanel(ui: RemoteUi, elapsed: String?, actions: RemoteActions) {
         if (ui.audioSupported) {
             add(
                 Tool(
-                    if (ui.audioOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                    if (ui.audioOn) Lucide.Volume2 else Lucide.VolumeX,
                     stringResource(R.string.rd_sound),
                     active = ui.audioOn,
                     enabled = !ui.audioBusy,
@@ -1106,7 +1135,7 @@ private fun ToolsPanel(ui: RemoteUi, elapsed: String?, actions: RemoteActions) {
         if (ui.privacySupported) {
             add(
                 Tool(
-                    if (ui.privacyOn) Icons.Rounded.VisibilityOff else Icons.Outlined.VisibilityOff,
+                    if (ui.privacyOn) Lucide.EyeOff else Lucide.EyeOff,
                     stringResource(if (ui.privacyOn) R.string.rd_privacy_on else R.string.rd_privacy),
                     active = ui.privacyOn,
                     enabled = ui.privacyAllowed && !ui.privacyBusy,
@@ -1115,7 +1144,7 @@ private fun ToolsPanel(ui: RemoteUi, elapsed: String?, actions: RemoteActions) {
         }
         add(
             Tool(
-                if (ui.recording) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
+                if (ui.recording) Glyphs.StopSquare else Lucide.CircleDot,
                 elapsed ?: stringResource(R.string.rd_record),
                 danger = ui.recording,
                 enabled = ui.status == RemoteStatus.STREAMING && !ui.recordingBusy,
@@ -1124,15 +1153,19 @@ private fun ToolsPanel(ui: RemoteUi, elapsed: String?, actions: RemoteActions) {
         )
         add(
             Tool(
-                Icons.Rounded.Mouse,
+                Lucide.Mouse,
                 stringResource(R.string.rd_mouse_keys),
                 active = ui.mouseMode && ui.mouseKeys,
                 enabled = ui.mouseMode,
             ) { actions.onMouseKeys(!ui.mouseKeys) },
         )
-        add(Tool(Icons.Rounded.ContentPaste, stringResource(R.string.rd_send_clipboard)) { actions.onClipboardSend() })
-        add(Tool(Icons.Rounded.ContentCopy, stringResource(R.string.rd_get_clipboard)) { actions.onClipboardGet() })
-        add(Tool(Icons.Rounded.FolderOpen, stringResource(R.string.rd_files)) { actions.onFiles() })
+        add(Tool(Lucide.Clipboard, stringResource(R.string.rd_send_clipboard)) { actions.onClipboardSend() })
+        add(Tool(Lucide.Copy, stringResource(R.string.rd_get_clipboard)) { actions.onClipboardGet() })
+        add(Tool(Lucide.FolderOpen, stringResource(R.string.rd_files)) { actions.onFiles() })
+        // 手机上：收起画面回到主界面，会话在后台照常运行（平板上画面与列表并排，不需要）
+        if (LocalConfiguration.current.smallestScreenWidthDp < 600) {
+            add(Tool(Lucide.Minimize2, stringResource(R.string.rd_minimize)) { actions.onMinimize() })
+        }
     }
     Grid(tools, 3, Modifier.padding(top = 4.dp)) { t, m -> ToolTile(t, m) }
 }
@@ -1152,8 +1185,8 @@ private fun ToolTile(t: Tool, modifier: Modifier) {
     }
     Column(
         modifier
-            .height(68.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(70.dp)
+            .clip(RoundedCornerShape(18.dp))
             .background(bg)
             .clickable(enabled = t.enabled, onClick = t.onClick)
             .semantics { t.description?.let { contentDescription = it } }
@@ -1181,16 +1214,14 @@ private fun ToolTile(t: Tool, modifier: Modifier) {
 internal fun RemoteNotice(title: String, subtitle: String?, modifier: Modifier) {
     Column(
         modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xE61B1E2B))
-            .border(1.dp, DockColors.Line, RoundedCornerShape(14.dp))
+            .dockGlass(RoundedCornerShape(22.dp), Color(0xD9202022))
             .testTag("remote-notice")
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 20.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(title, color = Color.White, style = Galaxy.type.subheadlineEmphasized)
         if (!subtitle.isNullOrEmpty()) {
-            Text(subtitle, color = DockColors.Dim, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = DockColors.Dim, style = Galaxy.type.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

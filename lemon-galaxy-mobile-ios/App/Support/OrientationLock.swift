@@ -1,7 +1,7 @@
 import UIKit
 
 /// 远程桌面菜单里的「横屏 / 竖屏」：在 iPhone 上锁定界面方向（锁定后在两个横向或两个竖向之间仍跟随重力），离开远程画面时解除。
-/// 默认不锁，跟随设备方向。iPad 不提供（分屏、台前调度下请求方向不一定生效）。
+/// iPhone 进入远程画面时默认横屏（与安卓一致，桌面画面利用率高）。iPad 不提供（分屏、台前调度下请求方向不一定生效），跟随设备方向。
 @MainActor
 enum OrientationLock {
     private static var locked: UIInterfaceOrientationMask?
@@ -18,6 +18,12 @@ enum OrientationLock {
     /// 当前是竖屏就转到横屏，反之亦然
     static func toggle(portraitNow: Bool) {
         apply(portraitNow ? .landscape : .portrait)
+    }
+
+    /// 进入远程画面：iPhone 默认锁横屏（已经锁过方向的保持不变）
+    static func enterRemote() {
+        guard supported, locked == nil else { return }
+        apply(.landscape)
     }
 
     /// 解除锁定（离开远程画面）

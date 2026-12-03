@@ -6,4 +6,8 @@
     <!-- 远程桌面录像（Recordings.dir：应用专属的 Movies/LemonGalaxy，取不到外部存储时退回内部 Recordings/） -->
     <external-files-path name="recordings" path="Movies/LemonGalaxy/" />
     <files-path name="recordings_internal" path="Recordings/" />
+    <!-- 文件浏览器「分享」：先下载到缓存目录的 shared/ 再交给系统分享（TransferManager.shareFile） -->
+    <cache-path name="shared" path="shared/" />
+    <!-- 设置 - 关于 - 导出内核日志（CoreProvider 的数据目录 files/core 下 logs/core.log） -->
+    <files-path name="core_logs" path="core/logs/" />
 </paths>
