@@ -13,14 +13,33 @@ internal sealed class MainWindow : Window
     private readonly AppModel app;
     private readonly System.Windows.Controls.Border host = new();
 
+    private static byte[]? appIconBytes;
+    private static bool appIconRead;
+
+    /// <summary>
+    /// 窗口图标：文件只读一次进内存，每次从内存解码（各窗口可能在不同线程）。不能按地址加载（BitmapFrame.Create(Uri)）：那样 WPF 一直开着这个文件且不许删改、改名，
+    /// 自动更新就换不掉它（别的会话里还开着的本程序会挡住更新）。
+    /// </summary>
     public static ImageSource? AppIcon
     {
         get
         {
+            if (!appIconRead)
+            {
+                appIconRead = true;
+                try
+                {
+                    var path = IOPath.Combine(AppInfo.ResourcesDir, "LemonGalaxy.ico");
+                    if (System.IO.File.Exists(path)) appIconBytes = System.IO.File.ReadAllBytes(path);
+                }
+                catch { }
+            }
+            if (appIconBytes == null) return null;
             try
             {
-                var path = IOPath.Combine(AppInfo.ResourcesDir, "LemonGalaxy.ico");
-                return System.IO.File.Exists(path) ? BitmapFrame.Create(new Uri(path, UriKind.Absolute)) : null;
+                var frame = BitmapFrame.Create(new System.IO.MemoryStream(appIconBytes, false), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                if (frame.CanFreeze) frame.Freeze();
+                return frame;
             }
             catch { return null; }
         }

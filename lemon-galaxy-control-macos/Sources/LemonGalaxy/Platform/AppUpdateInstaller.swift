@@ -408,9 +408,13 @@ struct AppUpdateState {
         try? write(Array(list.suffix(20)), failedURL)
     }
 
-    /// 助手还在跑（同一时间只能有一次更新）
+    /// 助手还在跑（同一时间只能有一次更新）。助手最多跑几分钟：记录是 10 分钟前写的就不算（断电重启后进程号可能已被别的
+    /// 常驻进程用上，只看进程号还活着会一直以为有更新在装，再也装不了）
     var helperAlive: Bool {
         guard let s = try? String(contentsOf: helperPidURL, encoding: .utf8), let pid = Int32(s.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        if let m = (try? FileManager.default.attributesOfItem(atPath: helperPidURL.path))?[.modificationDate] as? Date, Date().timeIntervalSince(m) > 600 {
+            return false
+        }
         return AppUpdateProcess.alive(pid)
     }
 

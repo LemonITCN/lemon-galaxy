@@ -768,8 +768,10 @@ pub async fn run_host(os: Arc<dyn WorkerOs>, dir: &std::path::Path, stop: impl s
         let cur = current.clone();
         upgrade::watch_health(os.clone(), dir, move || cur.read().as_ref().is_some_and(|h| h.status().online));
     }
+    // 上次更新时被占用、稍后再换的文件（界面、资源）：隔一会再试
+    tokio::spawn(upgrade::retry_deferred_loop(dir.to_path_buf()));
     // 服务模式下定时自动更新：换好程序后退出，由服务管理器拉起新版本；有人在远程时先推迟
-    let supervised = std::env::var("LEMON_GALAXY_SUPERVISED").as_deref() == Ok("1");
+    let supervised =std::env::var("LEMON_GALAXY_SUPERVISED").as_deref() == Ok("1");
     if supervised {
         let cur = current.clone();
         let ctl2 = ctl.clone();

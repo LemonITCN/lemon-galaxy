@@ -50,6 +50,7 @@ internal static class SelfTest
                 foreach (var theme in new[] { "light", "dark" })
                     RenderAll(settings, lang, theme);
             CheckLocales();
+            CheckFilesNotHeld();
             if (Array.IndexOf(args, "--live") >= 0) Live();
         }
         catch (Exception e) { Problems.Add("自测异常：" + e); }
@@ -67,6 +68,31 @@ internal static class SelfTest
     {
         if (ok) Report.AppendLine("通过：" + what);
         else Problems.Add(what);
+    }
+
+    /// <summary>
+    /// 界面开着时，安装目录 Resources 里的每个文件都要能改名：被控服务自动更新靠改名换文件，界面占着不放（比如按地址加载图标）
+    /// 就整次换不上。各页都画过、窗口图标也取过之后逐个改名再改回来。
+    /// </summary>
+    private static void CheckFilesNotHeld()
+    {
+        var icon = MainWindow.AppIcon;
+        Check(icon != null, "窗口图标 Resources\\AppIcon.ico 能读到");
+        var w = new Window { Icon = icon, Width = 200, Height = 100, ShowInTaskbar = false };
+        var held = new List<string>();
+        var files = Directory.GetFiles(AppInfo.ResourcesDir, "*", SearchOption.AllDirectories);
+        foreach (var f in files)
+        {
+            var moved = f + ".heldcheck";
+            try
+            {
+                File.Move(f, moved);
+                File.Move(moved, f);
+            }
+            catch (Exception e) { held.Add(f.Substring(AppInfo.BaseDir.Length).TrimStart('\\') + "：" + e.Message); }
+        }
+        GC.KeepAlive(w);
+        Check(held.Count == 0, held.Count == 0 ? $"界面开着时 Resources 里 {files.Length} 个文件都能改名（自动更新换得掉）" : "界面占着文件，自动更新换不掉：" + string.Join("；", held));
     }
 
     // ---------------- 协议 ----------------

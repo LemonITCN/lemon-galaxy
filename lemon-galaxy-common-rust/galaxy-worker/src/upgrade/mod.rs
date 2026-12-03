@@ -7,11 +7,13 @@
 //! 2. 下载到数据目录 `update/staging`（galaxy-client 验发布签名与 SHA-256），解开，先跑一下新程序的 `version`：起不来的不装。
 //! 3. 备份要换掉的文件（`update/backup`），把当前（旧）程序复制成更新守护进程（`update/guard`），写 `state.json`
 //!    （试运行、截止时间），在独立的进程里启动守护进程（Linux 放进单独的 systemd 单元，Windows 是脱离的子进程）。
-//! 4. 换文件（Windows 上运行中的程序改名挪开）后以退出码 75 退出，由服务管理器拉起新版本；
+//! 4. 换文件（内容没变的不动；Windows 上运行中的程序改名挪开；被别的程序开着且不许改名的非核心文件等约 10 秒，
+//!    还不放就先留着旧的、稍后再换，不挡整次更新，见 [`deferred`]）后以退出码 75 退出，由服务管理器拉起新版本；
 //!    Linux 安装包则由守护进程调用 dpkg / rpm 装，包脚本重启服务。
 //! 5. 新版本在启动最早的时候把启动次数加一；连上服务器并稳定运行一段时间后确认，删掉备份。
 //! 6. 守护进程看着：启动了 4 次还没确认、或到了截止时间还没确认，就停服务、按备份换回、记下坏版本、再启动服务。
 
+pub(crate) mod deferred;
 pub mod files;
 pub mod pkg;
 pub(crate) mod state;
@@ -46,6 +48,14 @@ const BUSY_RETRY: Duration = Duration::from_secs(600);
 const MAX_DEFER: Duration = Duration::from_secs(24 * 3600);
 /// 退出后让服务管理器拉起新版本的退出码
 pub const EXIT_RESTART: i32 = 75;
+/// 稍后再换的文件：头半小时每分钟试一次，之后每 10 分钟（环境变量 LEMON_GALAXY_UPDATE_RETRY_SECS 可改头半小时的间隔，测试用）
+const DEFERRED_FAST: Duration = Duration::from_secs(60);
+const DEFERRED_FAST_FOR: Duration = Duration::from_secs(1800);
+const DEFERRED_SLOW: Duration = Duration::from_secs(600);
+/// Windows 桌面端以前的版本装过、新版本不再要的文件（相对安装目录）：确认后删掉。
+/// `Resources\LemonGalaxyWorker.ico`：0.1.0.94 及以前的界面按地址加载它、开着不许改名，旧版本的更新程序换不掉它就整次失败；
+/// 新版本改用 `Resources\AppIcon.ico`，旧版本的更新程序也就不会再碰这个被占着的文件。
+const OBSOLETE_DESKTOP_FILES: &[&str] = &["Resources/LemonGalaxyWorker.ico"];
 
 fn env_secs(name: &str, default: u64, min: u64, max: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).map(|v: u64| v.clamp(min, max)).unwrap_or(default)
@@ -499,6 +509,48 @@ fn restore(files: &[Replaced]) -> Vec<String> {
     errs
 }
 
+/// 这个文件换不上时能不能先留着旧的、稍后再换：Windows 桌面端里除被控服务以外的文件（界面、资源、许可证）。
+/// 被控服务必须换上（不然重启后还是旧版本）；界面一时没换上，旧界面照样能连新服务，下次换上后自己接替。
+fn deferrable(plan: &Plan, target: &Path) -> bool {
+    matches!(plan, Plan::WindowsDesktop { .. }) && target.file_name() != Some(std::ffi::OsStr::new(DESKTOP_CORE_EXE))
+}
+
+/// 逐个换文件（被占用时等一会再试）。返回换不上、留到稍后的 (新文件, 目标)；不能留的换不上就返回它与原因。
+fn replace_all(pairs: &[(PathBuf, PathBuf)], plan: &Plan) -> Result<Vec<(PathBuf, PathBuf)>, (PathBuf, std::io::Error)> {
+    let mut later = vec![];
+    for (src, t) in pairs {
+        if let Err(e) = files::install_file_patient(src, t, 0o755) {
+            if !deferrable(plan, t) {
+                return Err((t.clone(), e));
+            }
+            tracing::warn!("{} 现在换不了，先用旧的、稍后再换：{e}", t.display());
+            later.push((src.clone(), t.clone()));
+        }
+    }
+    Ok(later)
+}
+
+/// 把换不上的文件记下来，由新版本的被控服务稍后再换
+fn defer(dir: &Path, version: &str, later: &[(PathBuf, PathBuf)]) {
+    if later.is_empty() {
+        return;
+    }
+    if let Err(e) = deferred::stash(dir, version, later) {
+        tracing::warn!("记不下稍后再换的文件（下次更新时会再换）：{e}");
+    }
+}
+
+/// 被控服务运行期间：有稍后再换的文件就隔一会再试，直到都换上（或记录作废）；确认新版本时新记下的要删的旧文件也由它接着删。
+pub(crate) async fn retry_deferred_loop(dir: PathBuf) {
+    let fast = Duration::from_secs(env_secs("LEMON_GALAXY_UPDATE_RETRY_SECS", DEFERRED_FAST.as_secs(), 1, 3600));
+    let t0 = Instant::now();
+    loop {
+        let d = dir.clone();
+        let left = tokio::task::spawn_blocking(move || deferred::retry(&d)).await.unwrap_or(0);
+        tokio::time::sleep(if left > 0 && t0.elapsed() < DEFERRED_FAST_FOR { fast } else { DEFERRED_SLOW }).await;
+    }
+}
+
 /// 备份、写进度、启动守护进程、换文件。在阻塞线程里跑。
 fn apply(dir: &Path, found: &Found, staged: &Path, supervised: bool) -> Result<Applied, String> {
     let upd = update_dir(dir);
@@ -516,7 +568,8 @@ fn apply(dir: &Path, found: &Found, staged: &Path, supervised: bool) -> Result<A
                 let p = (staged.join(&rel), inst.join(&rel));
                 if rel == Path::new(DESKTOP_CORE_EXE) {
                     core = Some(p);
-                } else {
+                } else if !files::same_content(&p.0, &p.1) {
+                    // 内容没变的不动（少换一个就少一个被占用的机会）
                     pairs.push(p);
                 }
             }
@@ -530,6 +583,8 @@ fn apply(dir: &Path, found: &Found, staged: &Path, supervised: bool) -> Result<A
             (Kind::LinuxPackage, pkg::BINARIES.iter().map(PathBuf::from).filter(|p| p.exists()).collect(), Some((*format, staged.to_path_buf())))
         }
     };
+    // 上一次没换完的文件作废（这次的包会重新带上）
+    deferred::clear(dir);
     // 备份（按序号放，避免同名）
     let backup_root = upd.join("backup");
     files::remove_dir_best_effort(&backup_root);
@@ -547,12 +602,14 @@ fn apply(dir: &Path, found: &Found, staged: &Path, supervised: bool) -> Result<A
 
     if !supervised {
         // 前台运行：没有服务管理器拉起新版本，也没有人看着回滚。只换文件，重启由用户自己来
-        for (src, t) in &pairs {
-            if let Err(e) = files::install_file(src, t, 0o755) {
+        let later = match replace_all(&pairs, &found.plan) {
+            Ok(later) => later,
+            Err((t, e)) => {
                 restore(&replaced);
                 return Err(format!("{} {}：{e}", t!("替换程序失败", "Cannot replace program"), t.display()));
             }
-        }
+        };
+        defer(dir, &version, &later);
         files::remove_dir_best_effort(&backup_root);
         return Ok(Applied { version, exit: false, restarting: false });
     }
@@ -594,8 +651,17 @@ fn apply(dir: &Path, found: &Found, staged: &Path, supervised: bool) -> Result<A
     if let Err(e) = spawn_guard(dir, &guard) {
         return Err(fail(e));
     }
-    for (src, t) in &pairs {
-        if let Err(e) = files::install_file(src, t, 0o755) {
+    match replace_all(&pairs, &found.plan) {
+        Ok(later) if !later.is_empty() => {
+            // 没换的文件不在回滚要换回的名单里（它们还是旧的）
+            State::update(dir, |s| {
+                s.files.retain(|r| !later.iter().any(|(_, t)| *t == r.target));
+                true
+            });
+            defer(dir, &version, &later);
+        }
+        Ok(_) => {}
+        Err((t, e)) => {
             let errs = restore(&replaced);
             if !errs.is_empty() {
                 tracing::error!("换回旧文件时出错：{}", errs.join("；"));
@@ -712,6 +778,16 @@ fn commit(os: &dyn WorkerOs, dir: &Path) {
     }
     if done.kind == Kind::WindowsDesktop {
         os.desktop_updated(VERSION);
+        if let Some(DesktopInstall::WindowsDir { dir: inst, .. }) = os.desktop_install() {
+            let gone: Vec<PathBuf> = OBSOLETE_DESKTOP_FILES.iter().map(|rel| inst.join(rel)).collect();
+            if let Err(e) = deferred::remove_later(dir, VERSION, &gone) {
+                tracing::warn!("记不下要删的旧文件：{e}");
+            }
+        }
+    }
+    let left = deferred::retry(dir);
+    if left > 0 {
+        tracing::info!("还有 {left} 个文件被占用，稍后再换");
     }
 }
 
@@ -841,6 +917,7 @@ fn rollback(os: &dyn WorkerOs, dir: &Path, reason: &str, bad: bool) -> bool {
         return false;
     }
     tracing::warn!("{reason}：换回 {}", st.from);
+    deferred::clear(dir);
     if !os.stop_service() {
         tracing::warn!("停止服务失败，照样换回文件");
     }
@@ -1231,6 +1308,21 @@ mod tests {
         assert_eq!(std::fs::read(inst.join(DESKTOP_CORE_EXE)).unwrap(), b"new-core");
         assert_eq!(std::fs::read(inst.join("Resources").join("Locales").join("en.json")).unwrap(), b"{}");
         assert_eq!(std::fs::read(inst.join("keep.txt")).unwrap(), b"keep");
+        // 内容没变的文件不动（换的话是复制出新文件再改名，文件号会变）
+        #[cfg(unix)]
+        let same = inst.join("Resources").join("Locales").join("en.json");
+        #[cfg(unix)]
+        let ino = |p: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(p).unwrap());
+        #[cfg(unix)]
+        let (same_before, gui_before) = (ino(&same), ino(&inst.join(DESKTOP_GUI_EXE)));
+        std::fs::write(root.join(DESKTOP_GUI_EXE), b"newer-gui").unwrap();
+        apply(&d, &found(Plan::WindowsDesktop { dir: inst.clone() }, "9.9.9.10"), &root, false).unwrap();
+        assert_eq!(std::fs::read(inst.join(DESKTOP_GUI_EXE)).unwrap(), b"newer-gui");
+        #[cfg(unix)]
+        {
+            assert_eq!(ino(&same), same_before, "内容没变的文件被换了");
+            assert_ne!(ino(&inst.join(DESKTOP_GUI_EXE)), gui_before);
+        }
         // 安装包只能由系统服务装
         assert!(apply(&d, &found(Plan::LinuxPackage { format: pkg::Format::Deb }, "9.9.9.9"), &staged, false).is_err());
         let _ = std::fs::remove_dir_all(&d);

@@ -55,14 +55,33 @@ internal sealed class MainWindow : Window
     private readonly Border host = new();
     public bool ReallyClose;
 
+    private static byte[]? appIconBytes;
+    private static bool appIconRead;
+
+    /// <summary>
+    /// 窗口图标：文件只读一次进内存，每次从内存解码（各窗口可能在不同线程）。不能按地址加载（BitmapFrame.Create(Uri)）：那样 WPF 一直开着这个文件且不许删改、改名，
+    /// 自动更新就换不掉它（0.1.0.94 及以前的界面就是这样占着 Resources\LemonGalaxyWorker.ico，被控服务更新到一半整次失败、一直停在旧版本；所以新版本的图标也换了文件名，见 galaxy-worker upgrade 的 OBSOLETE_DESKTOP_FILES）。
+    /// </summary>
     public static ImageSource? AppIcon
     {
         get
         {
+            if (!appIconRead)
+            {
+                appIconRead = true;
+                try
+                {
+                    var path = IOPath.Combine(AppInfo.ResourcesDir, "AppIcon.ico");
+                    if (System.IO.File.Exists(path)) appIconBytes = System.IO.File.ReadAllBytes(path);
+                }
+                catch { }
+            }
+            if (appIconBytes == null) return null;
             try
             {
-                var path = IOPath.Combine(AppInfo.ResourcesDir, "LemonGalaxyWorker.ico");
-                return System.IO.File.Exists(path) ? BitmapFrame.Create(new Uri(path, UriKind.Absolute)) : null;
+                var frame = BitmapFrame.Create(new System.IO.MemoryStream(appIconBytes, false), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                if (frame.CanFreeze) frame.Freeze();
+                return frame;
             }
             catch { return null; }
         }

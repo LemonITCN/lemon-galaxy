@@ -42,16 +42,45 @@ fn set_mode(p: &Path, mode: u32) -> io::Result<()> {
     }
 }
 
-/// 把 `src` 的内容换到 `target`（`mode` 是 Unix 权限，如 0o755）。
-pub fn install_file(src: &Path, target: &Path, mode: u32) -> io::Result<()> {
+/// 两个文件内容完全一样（先比大小，再逐块比）。读不了的算不一样。
+pub fn same_content(a: &Path, b: &Path) -> bool {
+    use std::io::Read;
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
+    if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
+        return false;
+    }
+    let (Ok(mut fa), Ok(mut fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    let (mut ba, mut bb) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let Ok(n) = fa.read(&mut ba) else { return false };
+        if n == 0 {
+            return fb.read(&mut bb[..1]).is_ok_and(|m| m == 0);
+        }
+        if fb.read_exact(&mut bb[..n]).is_err() || ba[..n] != bb[..n] {
+            return false;
+        }
+    }
+}
+
+/// 这个错误是不是「文件正被别的程序开着」（Windows：拒绝访问、共享冲突、锁冲突）：等一会可能就好了
+fn in_use(e: &io::Error) -> bool {
+    if cfg!(windows) {
+        matches!(e.raw_os_error(), Some(5 | 32 | 33))
+    } else {
+        false
+    }
+}
+
+/// 换一次。失败时返回（是不是被占用，错误）。
+fn try_install(src: &Path, target: &Path, mode: u32) -> Result<(), (bool, io::Error)> {
     if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir)?;
+        std::fs::create_dir_all(dir).map_err(|e| (false, e))?;
     }
     let tmp = with_suffix(target, ".lgnew");
     let _ = std::fs::remove_file(&tmp);
     if let Err(e) = std::fs::copy(src, &tmp).and_then(|_| set_mode(&tmp, mode)) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+        return Err((false, e));
     }
     let first = match std::fs::rename(&tmp, target) {
         Ok(()) => return Ok(()),
@@ -59,23 +88,138 @@ pub fn install_file(src: &Path, target: &Path, mode: u32) -> io::Result<()> {
     };
     if !target.exists() {
         let _ = std::fs::remove_file(&tmp);
-        return Err(first);
+        return Err((false, first));
     }
     // 被占用（Windows 上正在运行的程序）：把旧的改名挪开，再换上
-    let old = (0..50)
-        .map(|n| old_name(target, n))
-        .find(|o| !o.exists() || std::fs::remove_file(o).is_ok())
-        .ok_or_else(|| io::Error::other(format!("{}：挪不开旧文件", target.display())))?;
+    let Some(old) = (0..50).map(|n| old_name(target, n)).find(|o| !o.exists() || std::fs::remove_file(o).is_ok()) else {
+        let _ = std::fs::remove_file(&tmp);
+        return Err((false, io::Error::other(format!("{}：挪不开旧文件", target.display()))));
+    };
     if let Err(e) = std::fs::rename(target, &old) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(io::Error::new(e.kind(), format!("{}：{first}；改名也失败：{e}", target.display())));
+        // 运行中的程序能改名；改名也不行说明有程序开着它且不许删改（如 WPF 按地址加载的图片）
+        let busy = in_use(&e);
+        return Err((busy, io::Error::new(e.kind(), format!("{}：{first}；改名也失败：{e}", target.display()))));
     }
     if let Err(e) = std::fs::rename(&tmp, target) {
         let _ = std::fs::rename(&old, target);
         let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+        return Err((in_use(&e), e));
     }
     Ok(())
+}
+
+/// 把 `src` 的内容换到 `target`（`mode` 是 Unix 权限，如 0o755）。只试一次。
+pub fn install_file(src: &Path, target: &Path, mode: u32) -> io::Result<()> {
+    try_install(src, target, mode).map_err(|(_, e)| e)
+}
+
+/// 被占用时多等几次的间隔（毫秒，合计约 10 秒）：杀毒软件扫描、资源管理器读图标等很快就放开
+const BUSY_WAITS_MS: [u64; 7] = [250, 500, 1000, 2000, 2000, 2000, 2000];
+
+/// 同 [`install_file`]，但文件被别的程序开着时等一会再试；最后还不行就在错误里写上占用它的程序（Windows 能查到时）。
+pub fn install_file_patient(src: &Path, target: &Path, mode: u32) -> io::Result<()> {
+    install_file_waiting(src, target, mode, &BUSY_WAITS_MS)
+}
+
+fn install_file_waiting(src: &Path, target: &Path, mode: u32, waits: &[u64]) -> io::Result<()> {
+    let mut waits = waits.iter();
+    loop {
+        match try_install(src, target, mode) {
+            Ok(()) => return Ok(()),
+            Err((true, e)) => match waits.next() {
+                Some(ms) => std::thread::sleep(std::time::Duration::from_millis(*ms)),
+                None => {
+                    let who = holders(target);
+                    if who.is_empty() {
+                        return Err(e);
+                    }
+                    return Err(io::Error::new(e.kind(), format!("{e}（{}：{}）", crate::t!("占用它的程序", "held open by"), who.join("、"))));
+                }
+            },
+            Err((false, e)) => return Err(e),
+        }
+    }
+}
+
+/// 现在开着这个文件的程序（「名字（进程 号）」）。Windows 用重启管理器查（Vista 起才有，动态加载，XP 上返回空）；别的系统返回空。
+#[cfg(windows)]
+pub fn holders(path: &Path) -> Vec<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    #[repr(C)]
+    struct UniqueProcess {
+        pid: u32,
+        start_low: u32,
+        start_high: u32,
+    }
+    #[repr(C)]
+    struct ProcessInfo {
+        process: UniqueProcess,
+        app_name: [u16; 256],
+        service: [u16; 64],
+        app_type: i32,
+        status: u32,
+        session: u32,
+        restartable: i32,
+    }
+    type Start = unsafe extern "system" fn(*mut u32, u32, *mut u16) -> u32;
+    type Register = unsafe extern "system" fn(u32, u32, *const *const u16, u32, *const UniqueProcess, u32, *const *const u16) -> u32;
+    type GetList = unsafe extern "system" fn(u32, *mut u32, *mut u32, *mut ProcessInfo, *mut u32) -> u32;
+    type End = unsafe extern "system" fn(u32) -> u32;
+    const ERROR_MORE_DATA: u32 = 234;
+    fn text(w: &[u16]) -> String {
+        String::from_utf16_lossy(&w[..w.iter().position(|&c| c == 0).unwrap_or(w.len())])
+    }
+    unsafe {
+        let lib: Vec<u16> = "rstrtmgr.dll\0".encode_utf16().collect();
+        let m = LoadLibraryW(lib.as_ptr());
+        if m.is_null() {
+            return vec![];
+        }
+        let (Some(s), Some(r), Some(g), Some(e)) = (
+            GetProcAddress(m, b"RmStartSession\0".as_ptr()),
+            GetProcAddress(m, b"RmRegisterResources\0".as_ptr()),
+            GetProcAddress(m, b"RmGetList\0".as_ptr()),
+            GetProcAddress(m, b"RmEndSession\0".as_ptr()),
+        ) else {
+            return vec![];
+        };
+        let (start, register, get_list, end): (Start, Register, GetList, End) =
+            (std::mem::transmute(s), std::mem::transmute(r), std::mem::transmute(g), std::mem::transmute(e));
+        let mut session = 0u32;
+        let mut key = [0u16; 33];
+        if start(&mut session, 0, key.as_mut_ptr()) != 0 {
+            return vec![];
+        }
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let files = [wide.as_ptr()];
+        let mut out = vec![];
+        if register(session, 1, files.as_ptr(), 0, std::ptr::null(), 0, std::ptr::null()) == 0 {
+            let (mut needed, mut count, mut reasons) = (0u32, 0u32, 0u32);
+            let mut infos: Vec<ProcessInfo> = vec![];
+            let mut rc = get_list(session, &mut needed, &mut count, std::ptr::null_mut(), &mut reasons);
+            if rc == ERROR_MORE_DATA && needed > 0 {
+                infos = (0..needed).map(|_| std::mem::zeroed()).collect();
+                count = needed;
+                rc = get_list(session, &mut needed, &mut count, infos.as_mut_ptr(), &mut reasons);
+            }
+            if rc == 0 {
+                for i in infos.iter().take(count as usize) {
+                    let name = text(&i.app_name);
+                    let name = if name.is_empty() { text(&i.service) } else { name };
+                    out.push(format!("{name}（{} {}）", crate::t!("进程", "PID"), i.process.pid));
+                }
+            }
+        }
+        end(session);
+        out
+    }
+}
+
+#[cfg(not(windows))]
+pub fn holders(_path: &Path) -> Vec<String> {
+    vec![]
 }
 
 /// 删掉一个文件；正在运行删不掉时改名挪开（回滚时删新版本新加的文件用）。

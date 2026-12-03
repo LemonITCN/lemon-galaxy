@@ -45,7 +45,15 @@ internal static class Program
         {
             // 程序目录里有换到一半的文件（断电、辅助程序被结束）：换回旧文件后重新打开
             var recoverLog = new UpdateLog(updateEnv.LogFile);
-            if (FileSwap.RecoverAll(AppInfo.BaseDir, recoverLog))
+            bool recovered;
+            // 换回时文件一直被别的程序占着会抛异常：记下来照常启动（下次启动再换回），不能每次一启动就崩
+            try { recovered = FileSwap.RecoverAll(AppInfo.BaseDir, recoverLog); }
+            catch (Exception e)
+            {
+                recovered = false;
+                Log.Error("换回上次没换完的更新失败（下次启动再试）：" + e.Message);
+            }
+            if (recovered)
             {
                 ProcessLauncher.Instance.Start(UpdateEnv.CurrentExe, UpdateStartup.JoinArgs(args), AppInfo.BaseDir, recoverLog);
                 return 0;

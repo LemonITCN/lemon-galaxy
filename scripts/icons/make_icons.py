@@ -235,7 +235,7 @@ def main():
         make_icns('lemon-galaxy-worker-macos/Packaging/AppIcon.icns', tmp)
         print('Windows')
         make_ico('lemon-galaxy-control-windows/LemonGalaxy/Resources/LemonGalaxy.ico', tmp)
-        make_ico('lemon-galaxy-worker-windows/gui/Resources/LemonGalaxyWorker.ico', tmp)
+        make_ico('lemon-galaxy-worker-windows/gui/Resources/AppIcon.ico', tmp)
         print('Linux')
         base = 'lemon-galaxy-worker-linux/packaging/icons/'
         for px in (16, 22, 24, 32, 48, 64, 96, 128, 256, 512):

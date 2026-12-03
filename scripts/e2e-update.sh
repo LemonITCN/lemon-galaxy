@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 被控端自动更新端到端测试：本机起服务器，被控端装成系统服务，发布新版本后经本机控制接口「立即更新」（与界面按钮同一条路），验证
 #   1. 好版本：服务下载、换上（Windows 装了桌面端时整套换：界面、被控服务、资源）、自己重启、以新版本连回服务器、确认；
+#      Windows 还测：更新时有个资源文件被别的程序开着且不许改名（与 0.1.0.94 及以前的界面占着图标一样），整次更新照常完成，
+#      那个文件放开后由新版本稍后换上；新版本不再要的旧图标确认后删掉；
 #   2. 起不来的版本（文件坏了）：装之前试跑就发现，不换、服务照常；
 #   3. 起来就崩的版本：服务管理器一次次拉起，更新守护进程换回旧版本、记成坏版本，之后不再装它；
 #   4. 一直连不上服务器的版本（只在 Linux 测，等试运行超时）：同样换回；
@@ -96,11 +98,14 @@ svc_install() {
       ;;
     windows)
       "$BIN/lemon-galaxy-worker" --data-dir "$SVC" install-service >/dev/null || fail "安装服务失败"
-      powershell -NoProfile -Command "New-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LemonGalaxyWorker' -Name Environment -PropertyType MultiString -Value @('LEMON_GALAXY_UPDATE_TRIAL_SECS=$TRIAL','LEMON_GALAXY_UPDATE_HEALTHY_SECS=10') -Force | Out-Null"
+      powershell -NoProfile -Command "New-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LemonGalaxyWorker' -Name Environment -PropertyType MultiString -Value @('LEMON_GALAXY_UPDATE_TRIAL_SECS=$TRIAL','LEMON_GALAXY_UPDATE_HEALTHY_SECS=10','LEMON_GALAXY_UPDATE_RETRY_SECS=5') -Force | Out-Null"
       # 装了桌面端：安装目录里有界面程序（测试用一个别的程序代替，只核对文件被换掉）
       cp "$BIN/galaxy-dev.exe" "$INST/LemonGalaxyWorker.exe"
       mkdir -p "$INST/Resources/Locales"
       echo '{"v":"old"}' >"$INST/Resources/Locales/en.json"
+      # 更新时会被占着的资源，与 0.1.0.94 及以前的图标（新版本不再带，确认后删）
+      echo 'held old' >"$INST/Resources/held.bin"
+      echo 'old icon' >"$INST/Resources/LemonGalaxyWorker.ico"
       net stop LemonGalaxyWorker >/dev/null 2>&1 || true
       net start LemonGalaxyWorker >/dev/null || fail "启动服务失败"
       ;;
@@ -233,6 +238,7 @@ release() {
     cp "$d/$core" "$top/lemon-galaxy-worker.exe"
     echo "license $v" >"$top/LICENSE.txt"
     echo "{\"v\":\"$v\"}" >"$top/Resources/Locales/en.json"
+    echo "held $v" >"$top/Resources/held.bin"
     "${TOOL[@]}" zip "$d/LemonGalaxyWorker-$v-windows-$ZARCH.zip" "$top"
     files+=("$d/LemonGalaxyWorker-$v-windows-$ZARCH.zip")
   fi
@@ -271,6 +277,16 @@ wait_version "$V0" 60
 V1=9.8.7.6001
 step "好版本 $V1：立即更新 → 换上 → 自己重启 → 连回服务器 → 确认"
 release "$V1" none
+HOLD_PID=""
+if [ "$MODE" = windows ]; then
+  # 别的程序开着一个资源文件且只许读共享（不许删改、改名），开 75 秒：更新不该被它挡住
+  HELD="$(cygpath -w "$INST/Resources/held.bin")"
+  READY="$(cygpath -w "$WORK/held.ready")"
+  powershell -NoProfile -Command "\$f = [IO.File]::Open('$HELD', 'Open', 'Read', 'Read'); Set-Content -Path '$READY' -Value ok; Start-Sleep 75; \$f.Close()" &
+  HOLD_PID=$!
+  for _ in $(seq 1 60); do [ -f "$WORK/held.ready" ] && break; sleep 0.5; done
+  [ -f "$WORK/held.ready" ] || fail "占用文件的测试程序没起来"
+fi
 apply "\"version\":\"$V1\""
 wait_version "$V1" 180
 wait_phase committed 90
@@ -282,6 +298,15 @@ if [ "$MODE" = windows ]; then
   grep -q "$V1" "$INST/Resources/Locales/en.json" || fail "资源没有换成新版本"
   grep -q "$V1" "$INST/LICENSE.txt" || fail "许可证没有换成新版本"
   echo "桌面端整套换好：界面、被控服务、资源、许可证"
+  if kill -0 "$HOLD_PID" 2>/dev/null; then
+    grep -q 'held old' "$INST/Resources/held.bin" || fail "被占着的文件怎么换掉了"
+    echo "被占着的资源先留着旧的，没挡住更新"
+  fi
+  wait "$HOLD_PID" 2>/dev/null || true
+  for _ in $(seq 1 30); do grep -q "held $V1" "$INST/Resources/held.bin" 2>/dev/null && break; sleep 2; done
+  grep -q "held $V1" "$INST/Resources/held.bin" || fail "被占着的资源放开后没有换成新版本"
+  [ -f "$INST/Resources/LemonGalaxyWorker.ico" ] && fail "新版本不再用的旧图标没有删"
+  echo "放开后稍后换上；旧图标已删"
 fi
 if [ "$DEB" = 1 ]; then
   [ "$(dpkg-query -W -f='${Version}' lemon-galaxy-worker)" = "$V1" ] || fail "包管理器里的版本不是 $V1"

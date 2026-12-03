@@ -845,6 +845,21 @@ jobs:
         run: |
           VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           if [ "$GITHUB_REF_TYPE" = tag ]; then TAG="$GITHUB_REF_NAME"; V="${TAG#v}"; else V="$VERSION.$GITHUB_RUN_NUMBER"; TAG="v$V"; fi
+          # 版本号只能往上走：各端按版本号判断有没有新版本，安卓 versionCode 取构建序号也只能变大（变小系统拒绝覆盖安装）。
+          # 比已发布的最新版本旧或一样（工作流重建后构建序号从头算、打了更高的标签等）就不发，免得装了新版本的机器再也收不到更新
+          LATEST="$(gh release view --json tagName -q .tagName 2>/dev/null || true)"
+          if [ -n "$LATEST" ] && [ "$LATEST" != "$TAG" ]; then
+            python3 - "${LATEST#v}" "$V" <<'PY'
+          import sys
+          def key(v):
+              return [int(x) if x.isdigit() else 0 for x in v.split(".")]
+          old, new = sys.argv[1], sys.argv[2]
+          if key(new) <= key(old):
+              print(f"要发布的 {new} 不比已发布的最新版本 {old} 新：各端会把它当成旧版本、安卓无法覆盖安装，不发布")
+              sys.exit(1)
+          print(f"版本号检查通过：{old} → {new}")
+          PY
+          fi
           mkdir -p out
           cp art/macos/LemonGalaxy-macOS.dmg "out/LemonGalaxy-$V-macOS.dmg"
           [ -f art/macos/LemonGalaxyWorker-macOS.dmg ] && cp art/macos/LemonGalaxyWorker-macOS.dmg "out/LemonGalaxyWorker-$V-macOS.dmg"

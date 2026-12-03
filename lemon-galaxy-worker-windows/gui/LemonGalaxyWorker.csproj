@@ -18,7 +18,7 @@
     <RootNamespace>LemonGalaxy</RootNamespace>
     <AssemblyName>LemonGalaxyWorker</AssemblyName>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <ApplicationIcon>Resources\LemonGalaxyWorker.ico</ApplicationIcon>
+    <ApplicationIcon>Resources\AppIcon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- 老系统版：多报 Vista；DPI 只按系统缩放（WPF 4.0 不会按显示器换 DPI） -->
     <ApplicationManifest Condition="'$(TargetFramework)' == 'net40'">app.legacy.manifest</ApplicationManifest>

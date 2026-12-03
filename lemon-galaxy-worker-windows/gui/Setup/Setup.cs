@@ -104,6 +104,8 @@ internal static class Installer
             }
             var res = IOPath.Combine(src, "Resources");
             if (Directory.Exists(res)) CopyDir(res, IOPath.Combine(dst, "Resources"));
+            // 0.1.0.94 及以前的图标（旧界面开着时删不掉，留着也不碍事；被控服务确认新版本后也会删）
+            try { File.Delete(IOPath.Combine(dst, "Resources", "LemonGalaxyWorker.ico")); } catch { }
         }
         // 服务：install-service 发现程序已在 Program Files 时不再复制，只建 / 改服务并启动
         var worker = IOPath.Combine(dst, "lemon-galaxy-worker.exe");
@@ -207,20 +209,74 @@ internal static class Installer
         catch (System.ServiceProcess.TimeoutException) { }
     }
 
-    /// <summary>目标文件正被运行（旧版界面开着、会话代理还没退）时先改名挪开，运行中的程序照常跑完</summary>
+    /// <summary>
+    /// 内容没变的不动；目标文件正被运行（旧版界面开着、会话代理还没退）时先改名挪开，运行中的程序照常跑完。
+    /// 被别的程序开着且不许改名（杀毒软件正在扫等）时等一会再试，约 10 秒后还不行才报错。
+    /// </summary>
     private static void CopyReplacing(string from, string to)
+    {
+        if (SameContent(from, to)) return;
+        int[] waits = { 250, 500, 1000, 2000, 2000, 2000, 2000 };
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                CopyOnce(from, to);
+                return;
+            }
+            catch (Exception e) when ((e is IOException || e is UnauthorizedAccessException) && i < waits.Length)
+            {
+                System.Threading.Thread.Sleep(waits[i]);
+            }
+        }
+    }
+
+    private static void CopyOnce(string from, string to)
     {
         try
         {
             File.Copy(from, to, true);
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
         {
+            if (!File.Exists(to)) throw;
             var old = to.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? to.Substring(0, to.Length - 4) + ".old.exe" : to + ".old";
             try { File.Delete(old); } catch { }
             File.Move(to, old);
-            File.Copy(from, to, true);
+            try { File.Copy(from, to, true); }
+            catch
+            {
+                try { File.Move(old, to); } catch { }
+                throw;
+            }
         }
+    }
+
+    private static bool SameContent(string a, string b)
+    {
+        try
+        {
+            var fa = new FileInfo(a);
+            var fb = new FileInfo(b);
+            if (!fa.Exists || !fb.Exists || fa.Length != fb.Length) return false;
+            using var sa = new FileStream(a, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sb = new FileStream(b, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var (ba, bb) = (new byte[64 * 1024], new byte[64 * 1024]);
+            while (true)
+            {
+                var n = sa.Read(ba, 0, ba.Length);
+                if (n == 0) return true;
+                var m = 0;
+                while (m < n)
+                {
+                    var r = sb.Read(bb, m, n - m);
+                    if (r == 0) return false;
+                    m += r;
+                }
+                for (var i = 0; i < n; i++) if (ba[i] != bb[i]) return false;
+            }
+        }
+        catch { return false; }
     }
 
     private static void CopyDir(string from, string to)
@@ -230,12 +286,12 @@ internal static class Installer
         foreach (var d in Directory.GetDirectories(from)) CopyDir(d, IOPath.Combine(to, IOPath.GetFileName(d)));
     }
 
-    /// <summary>上次升级挪开的旧文件（启动时顺手删）</summary>
+    /// <summary>上次升级挪开的旧文件（启动时顺手删，包括 Resources 里的）</summary>
     public static void CleanOldFiles()
     {
         try
         {
-            foreach (var f in Directory.GetFiles(AppInfo.BaseDir, "*.old*")) { try { File.Delete(f); } catch { } }
+            foreach (var f in Directory.GetFiles(AppInfo.BaseDir, "*.old*", SearchOption.AllDirectories)) { try { File.Delete(f); } catch { } }
         }
         catch { }
     }

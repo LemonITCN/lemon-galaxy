@@ -3,13 +3,13 @@
 // 不用资源编译器（rc.exe / windres）：这里直接写出二进制的 .res 文件交给链接器。MSVC 的 link.exe 与 llvm-mingw 的
 // lld 都把 .res 当普通输入（按文件头认出来转成 .rsrc 节），两套工具链同一份做法，也不要多装工具。
 //
-// 图标用 WPF 版的 gui/Resources/LemonGalaxyWorker.ico。里面的条目都是 PNG 压缩的，XP 不认（Vista 起才认）：
+// 图标用 WPF 版的 gui/Resources/AppIcon.ico。里面的条目都是 PNG 压缩的，XP 不认（Vista 起才认）：
 // 256 以下的解成 32 位带 Alpha 的位图条目，256 的保留 PNG（XP 会跳过它，Vista 起大图标用它）。
 // 另外把 16–48 的像素导出给托盘（运行时在标志上画状态点，见 src/tray.rs）。
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-const ICON: &str = "../gui/Resources/LemonGalaxyWorker.ico";
+const ICON: &str = "../gui/Resources/AppIcon.ico";
 const MANIFEST: &str = "app.manifest";
 
 fn main() {

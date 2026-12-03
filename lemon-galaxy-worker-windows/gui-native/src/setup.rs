@@ -548,8 +548,25 @@ fn dir_size(dir: &Path) -> u64 {
     files.iter().filter_map(|f| std::fs::metadata(f).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
 }
 
-/// 目标文件正被运行（旧版界面开着、会话代理还没退）时先改名挪开，运行中的程序照常跑完；下次启动时删（`clean_old_files`）
+/// 内容没变的不动；目标文件正被运行（旧版界面开着、会话代理还没退）时先改名挪开，运行中的程序照常跑完，下次启动时删
+/// （`clean_old_files`）。被别的程序开着且不许改名（杀毒软件正在扫等）时等一会再试，约 10 秒后还不行才报错。
 fn copy_replacing(from: &Path, to: &Path) -> Result<(), String> {
+    if same_content(from, to) {
+        return Ok(());
+    }
+    let mut waits = [250u64, 500, 1000, 2000, 2000, 2000, 2000].into_iter();
+    loop {
+        match copy_once(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) => match waits.next() {
+                Some(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+                None => return Err(e),
+            },
+        }
+    }
+}
+
+fn copy_once(from: &Path, to: &Path) -> Result<(), String> {
     if std::fs::copy(from, to).is_ok() {
         return Ok(());
     }
@@ -557,7 +574,18 @@ fn copy_replacing(from: &Path, to: &Path) -> Result<(), String> {
     let old = if name.to_ascii_lowercase().ends_with(".exe") { to.with_file_name(format!("{}.old.exe", &name[..name.len() - 4])) } else { to.with_file_name(format!("{name}.old")) };
     let _ = std::fs::remove_file(&old);
     std::fs::rename(to, &old).map_err(|e| format!("{}: {e}", to.display()))?;
-    std::fs::copy(from, to).map(|_| ()).map_err(|e| format!("{}: {e}", to.display()))
+    std::fs::copy(from, to).map(|_| ()).map_err(|e| {
+        let _ = std::fs::rename(&old, to);
+        format!("{}: {e}", to.display())
+    })
+}
+
+/// 两个文件内容完全一样
+fn same_content(a: &Path, b: &Path) -> bool {
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(ma), Ok(mb)) if ma.is_file() && mb.is_file() && ma.len() == mb.len() => matches!((std::fs::read(a), std::fs::read(b)), (Ok(x), Ok(y)) if x == y),
+        _ => false,
+    }
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
