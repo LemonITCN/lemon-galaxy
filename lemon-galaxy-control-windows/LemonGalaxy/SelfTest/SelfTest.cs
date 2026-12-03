@@ -1778,7 +1778,8 @@ internal static class SelfTest
         app.SettingsPage = SettingsPage.Account;
         app.SelectHome(NavSection.Settings);
         Wait("两步验证：读列表", () => Section().Contains(Count(2)));
-        Expect(Section().Contains("iPhone") && Section().Contains(L.T("account.totp.neverUsed")), "列表里没有示例验证器：" + string.Join(" / ", Section()));
+        // 「还没用来登录过」和添加日期在同一行里，按包含查
+        Expect(Section().Contains("iPhone") && Section().Any(t => t.Contains(L.T("account.totp.neverUsed"))), "列表里没有示例验证器：" + string.Join(" / ", Section()));
         Expect(CodeRowShown(), "开着两步验证时改密码一节没有验证码一行");
         Scroll();
         Capture($"{prefix}-86a-settings-totp-list", root);

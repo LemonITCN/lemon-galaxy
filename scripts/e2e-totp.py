@@ -107,7 +107,8 @@ def dev_login(dev, addr, user, password, code, work, tag):
     env = dict(os.environ)
     if code:
         env["GALAXY_DEV_TOTP"] = code
-    p = subprocess.run([dev, "--data", d, "login", addr, user, password], env=env, capture_output=True, text=True, timeout=120)
+    # galaxy-dev 输出 UTF-8；Windows 上默认按系统代码页解码会出错，明确按 UTF-8 读
+    p = subprocess.run([dev, "--data", d, "login", addr, user, password], env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=120)
     return p.returncode == 0, (p.stdout + p.stderr).strip().splitlines()[-1:] or [""]
 
 
