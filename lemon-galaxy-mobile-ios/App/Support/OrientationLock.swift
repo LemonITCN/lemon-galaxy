@@ -23,16 +23,20 @@ enum OrientationLock {
     /// 进入远程画面：iPhone 默认锁横屏（已经锁过方向的保持不变）
     static func enterRemote() {
         guard supported, locked == nil else { return }
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         apply(.landscape)
     }
 
-    /// 解除锁定（离开远程画面）
+    /// 解除锁定（离开远程画面）。只放开限制时界面会停在横屏，直到用户再转一下手机；
+    /// 这里按手机实际朝向转回去（竖着拿就立刻回竖屏），与安卓恢复跟随传感器一致
     static func release() {
         guard locked != nil else { return }
-        apply(nil)
+        let o = UIDevice.current.orientation
+        UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        apply(nil, settle: o.isLandscape ? .landscape : .portrait)
     }
 
-    private static func apply(_ m: UIInterfaceOrientationMask?) {
+    private static func apply(_ m: UIInterfaceOrientationMask?, settle: UIInterfaceOrientationMask? = nil) {
         locked = m
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for scene in scenes {
@@ -44,7 +48,7 @@ enum OrientationLock {
                     vc = c.presentedViewController
                 }
             }
-            if let m { scene.requestGeometryUpdate(.iOS(interfaceOrientations: m)) { _ in } }
+            if let target = m ?? settle { scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { _ in } }
         }
     }
 }

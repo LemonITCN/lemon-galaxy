@@ -141,10 +141,15 @@ struct TagChip: View {
     let text: String
     var selected = false
     var icon: String? = nil
+    /// 没选中时图标的颜色（如收藏的橙色星）；选中时跟文字同色
+    var iconColor: Color? = nil
     @Environment(\.palette) private var p
     var body: some View {
         HStack(spacing: 5) {
-            if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
+            if let icon {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(selected ? p.accentText : (iconColor ?? p.text))
+            }
             Text(text).font(.subheadline.weight(.medium)).lineLimit(1)
         }
         .padding(.horizontal, 13)
@@ -282,6 +287,18 @@ struct GalaxyRow: ViewModifier {
 extension View {
     func galaxyList() -> some View { modifier(GalaxyList()) }
     func galaxyRow() -> some View { modifier(GalaxyRow()) }
+
+    /// 列表顶部的控件组（分段、筛选胶囊）和下面内容之间只留小间距；iOS 17 以下保持系统默认
+    @ViewBuilder func tightSectionSpacing(_ spacing: CGFloat = 8) -> some View {
+        if #available(iOS 17.0, *) { listSectionSpacing(spacing) } else { self }
+    }
+
+    /// 弹层里的列表：分组间距收紧、顶部不留大段空白（导航栏下面直接是内容）
+    @ViewBuilder func compactSheetList() -> some View {
+        if #available(iOS 17.0, *) {
+            listSectionSpacing(.compact).contentMargins(.top, 4, for: .scrollContent)
+        } else { self }
+    }
 }
 
 /// 主按钮：强调色胶囊；iOS 26 起叠一层液态玻璃（按下有回弹），老系统是实心胶囊。

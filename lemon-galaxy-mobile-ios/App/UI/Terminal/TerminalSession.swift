@@ -9,6 +9,21 @@ final class GalaxyTerminalView: TerminalView {
     var ctrl = false
     var alt = false
     var onModifiersConsumed: (() -> Void)?
+    /// 是否处于输入状态：此时 inputAccessoryView（键盘上方那份特殊键栏）在显示，
+    /// 接外接键盘时软键盘不弹、也不发 keyboardWillShow，但这份键栏照样贴在屏幕底部
+    var onFocusChange: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange?(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { onFocusChange?(false) }
+        return ok
+    }
 
     override func insertText(_ text: String) {
         if ctrl || alt {
@@ -49,6 +64,8 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     let baseTitle: String
     @Published private(set) var title: String
     @Published private(set) var status: Status = .connecting
+    /// 终端视图是否是第一响应者（键盘上方的特殊键栏正在显示）
+    @Published private(set) var editing = false
     @Published private(set) var remoteSessionId: String?
     @Published var fontSize: Double
     /// 输入框开关：改了写回设置，下次打开终端还在（与安卓一致）
@@ -87,6 +104,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         applyTheme()
         keyBar = makeKeyBar()
         view.inputAccessoryView = keyBar
+        view.onFocusChange = { [weak self] on in self?.editing = on }
         view.onModifiersConsumed = { [weak self] in
             self?.keyBar.clearToggles()
             self?.dockedKeyBar.clearToggles()

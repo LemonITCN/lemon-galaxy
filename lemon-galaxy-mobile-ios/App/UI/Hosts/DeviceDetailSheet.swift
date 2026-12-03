@@ -96,6 +96,7 @@ struct DeviceDetailSheet: View {
         }
         .listStyle(.insetGrouped)
         .galaxyList()
+        .compactSheetList()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -123,11 +124,12 @@ struct DeviceDetailSheet: View {
     private func tile(_ symbol: String, _ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
+                // 图标统一放在同样大小的框里：各符号自带高度不同（sparkles 偏高），否则四块高低不齐
                 Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(p.accent)
+                    .frame(width: 30, height: 26)
                 Text(title).font(.caption.weight(.medium)).foregroundStyle(p.text).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 74)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(p.card))
         }
         .buttonStyle(.plain)

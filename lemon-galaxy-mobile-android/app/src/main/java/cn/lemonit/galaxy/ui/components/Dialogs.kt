@@ -274,7 +274,8 @@ fun IosSheet(
                         if (title != null) {
                             Text(title, style = Galaxy.type.headline, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 52.dp))
                         }
-                        // 表单面板（iOS 26）：左上关闭、右上强调色的确认勾；普通面板只有右上关闭
+                        // 表单面板（iOS 26）：左上关闭、右上强调色的确认勾；普通面板只有左上关闭
+                        // （与 iOS 端 toolbar 的 cancellationAction 位置一致）
                         if (onConfirm != null) {
                             CircleIconButton(
                                 Glyphs.XMark, stringResource(R.string.cancel), onDismissRequest,
@@ -298,7 +299,7 @@ fun IosSheet(
                         } else if (showClose) {
                             CircleIconButton(
                                 Glyphs.XMark, stringResource(R.string.close), onDismissRequest,
-                                modifier = Modifier.align(Alignment.CenterEnd), size = 32.dp, iconSize = 14.dp,
+                                modifier = Modifier.align(Alignment.CenterStart), size = 36.dp, iconSize = 14.dp,
                             )
                         }
                     }

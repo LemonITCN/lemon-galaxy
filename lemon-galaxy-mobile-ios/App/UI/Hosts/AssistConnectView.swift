@@ -99,6 +99,7 @@ struct SecretPromptSheet: View {
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
     @State private var value = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         NavigationStack {
@@ -109,8 +110,10 @@ struct SecretPromptSheet: View {
                         Text(prompt).font(.callout).foregroundStyle(p.text)
                         if echo {
                             TextField(loc("secret.answer"), text: $value).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .focused($focused).onSubmit { app.answerSecret(value) }
                         } else {
                             SecureField(loc("secret.hint"), text: $value).textContentType(.password)
+                                .focused($focused).onSubmit { app.answerSecret(value) }
                         }
                     } header: {
                         Text(title)
@@ -164,7 +167,11 @@ struct SecretPromptSheet: View {
                 }
             }
         }
+        // 内容只有几行：半屏弹出，和安卓底部弹层一致；需要时可上拉
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         .interactiveDismissDisabled()
+        .onAppear { if case .ask = request { focused = true } }
     }
 
     private var hostKeyChanged: Bool {

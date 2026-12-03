@@ -43,8 +43,9 @@ struct TerminalScreen: View {
                 statusOverlay
             }
             if session.inputBox { inputBox }
-            // 键盘收起时底部也有快捷键条（键盘弹出时它挂在键盘上方）
-            if !keyboardShown {
+            // 键盘收起时底部也有快捷键条（键盘弹出时它挂在键盘上方）。
+            // 终端在输入状态时键盘上方那份已经在显示（接外接键盘时它就贴在底部），不再重复一份
+            if !keyboardShown && !session.editing {
                 KeyBarHost(bar: session.dockedKeyBar).frame(height: 46)
             }
         }

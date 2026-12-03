@@ -187,9 +187,9 @@ fun FileBrowserScreen(
     InlinePage(
         title = title,
         onBack = if (showBack) actions::onBack else null,
-        // 右侧是三个按钮的按钮组，比导航栏留给按钮的宽度宽：标题再往里收，长名字截断而不是压到按钮上
+        // 导航栏按两侧按钮组的实际宽度给标题留位置，长名字截断而不是压到按钮上
         titleContent = {
-            Text(title, style = Galaxy.type.headline, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 44.dp))
+            Text(title, style = Galaxy.type.headline, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         actions = {
             GlassGroup {

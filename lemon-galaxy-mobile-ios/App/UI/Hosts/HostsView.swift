@@ -65,8 +65,17 @@ struct HostsView: View {
                 }
                 .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                // 筛选胶囊（与安卓一致）：全部、收藏、#标签；和分段放在同一组，中间不留分组间距
+                if page == .hosts {
+                    filterChips
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 2, trailing: 0))
+                }
             }
+            .tightSectionSpacing()
             switch page {
             case .hosts: hostsSection
             case .credentials: CredentialsSection(query: query, editor: $editor, confirm: $confirm)
@@ -136,6 +145,20 @@ struct HostsView: View {
         }
     }
 
+    private var filterChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button { favoritesOnly = false; tag = nil } label: { TagChip(text: loc("hosts.filter.all"), selected: !favoritesOnly && tag == nil) }
+                Button { favoritesOnly.toggle() } label: { TagChip(text: loc("hosts.filter.favorites"), selected: favoritesOnly, icon: "star.fill", iconColor: p.warning) }
+                ForEach(HostTree.allTags(account.hosts), id: \.self) { t in
+                    Button { tag = tag == t ? nil : t } label: { TagChip(text: "#" + t, selected: tag == t) }
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 2)
+        }
+    }
+
     private var addMenu: some View {
         Menu {
             Button { editor = .ssh(nil, folder: nil) } label: { Label(loc("add.ssh"), systemImage: "terminal") }
@@ -171,22 +194,6 @@ struct HostsView: View {
             } footer: {
                 HStack { Spacer(); InfoButton(text: loc("rdp.suspendInfo"), size: 13) }
             }
-        }
-        // 筛选芯片（与安卓一致）：全部、收藏、#标签
-        Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    Button { favoritesOnly = false; tag = nil } label: { TagChip(text: loc("hosts.filter.all"), selected: !favoritesOnly && tag == nil) }
-                    Button { favoritesOnly.toggle() } label: { TagChip(text: loc("hosts.filter.favorites"), selected: favoritesOnly, icon: "star.fill") }
-                    ForEach(HostTree.allTags(account.hosts), id: \.self) { t in
-                        Button { tag = tag == t ? nil : t } label: { TagChip(text: "#" + t, selected: tag == t) }
-                    }
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 2)
-            }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
         }
         if rows.isEmpty {
             EmptyState(icon: query.isEmpty ? "server.rack" : "magnifyingglass",
@@ -378,10 +385,18 @@ struct HostRow: View {
                     Text(subtitle).font(.caption).foregroundStyle(p.secondaryText).lineLimit(1)
                 }
                 if case .ssh(let e) = item, let via = SshVia.text(e.data, hosts: account.hosts, loc: loc) {
-                    Label(via, systemImage: "point.topleft.down.to.point.bottomright.curvepath").font(.caption2).foregroundStyle(p.tertiaryText).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.branch").font(.caption2)
+                        Text(via).font(.caption2).lineLimit(1)
+                    }
+                    .foregroundStyle(p.tertiaryText)
                 }
                 if let path {
-                    Label(path, systemImage: "folder").font(.caption2).foregroundStyle(p.tertiaryText).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Image(systemName: "folder").font(.caption2)
+                        Text(path).font(.caption2).lineLimit(1)
+                    }
+                    .foregroundStyle(p.tertiaryText)
                 }
             }
             Spacer(minLength: 4)
