@@ -61,13 +61,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -721,9 +719,8 @@ fun RecordingSavedDialog(
 private fun RemoteKeyboard(platform: Platform, actions: RemoteActions, modifier: Modifier, onClose: () -> Unit) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    // 输入框里常驻一个占位字符，用来识别退格
-    val sentinel = "\u200B"
-    var value by remember { mutableStateOf(TextFieldValue(sentinel, TextRange(1))) }
+    // 输入框里常驻一个占位字符，用来识别退格；输入法组字时先留在输入框里，确定了再发（RemoteImeBuffer）
+    var value by remember { mutableStateOf(RemoteImeBuffer.EMPTY) }
     var ctrl by remember { mutableStateOf(false) }
     var alt by remember { mutableStateOf(false) }
     var gui by remember { mutableStateOf(false) }
@@ -751,6 +748,22 @@ private fun RemoteKeyboard(platform: Platform, actions: RemoteActions, modifier:
             Hid.combo(*keys.toUIntArray())
         }
     }
+    fun deliver(outs: List<RemoteImeBuffer.Out>) {
+        for (o in outs) {
+            when (o) {
+                RemoteImeBuffer.Out.Backspace -> actions.onInput(withMods(Hid.BACKSPACE))
+                is RemoteImeBuffer.Out.Text ->
+                    if (ctrl || alt || gui || shift) actions.onInput(typedWithMods(o.text)) else actions.onInput(listOf(InputEvent.Text(o.text)))
+            }
+        }
+    }
+    // 工具条上的键：还在组字的文字先发出去，再发这个键
+    fun key(k: UInt) {
+        val (v, outs) = RemoteImeBuffer.flush(value)
+        value = v
+        deliver(outs)
+        actions.onInput(withMods(k))
+    }
     LaunchedEffect(Unit) {
         runCatching { focus.requestFocus() }
         keyboard?.show()
@@ -770,45 +783,35 @@ private fun RemoteKeyboard(platform: Platform, actions: RemoteActions, modifier:
                 keyboard?.hide()
                 onClose()
             }
-            RKey("esc") { actions.onInput(withMods(Hid.ESC)) }
-            RKey("tab") { actions.onInput(withMods(Hid.TAB)) }
+            RKey("esc") { key(Hid.ESC) }
+            RKey("tab") { key(Hid.TAB) }
             RKey(if (mac) "⌃" else "ctrl", ctrl) { ctrl = !ctrl }
             RKey(if (mac) "⌥" else "alt", alt) { alt = !alt }
             RKey(if (mac) "⌘" else "win", gui) { gui = !gui }
             RKey("⇧", shift) { shift = !shift }
-            RIcon(Lucide.ArrowLeft, null) { actions.onInput(withMods(Hid.LEFT)) }
-            RIcon(Lucide.ArrowUp, null) { actions.onInput(withMods(Hid.UP)) }
-            RIcon(Lucide.ArrowDown, null) { actions.onInput(withMods(Hid.DOWN)) }
-            RIcon(Lucide.ArrowRight, null) { actions.onInput(withMods(Hid.RIGHT)) }
-            RKey("del") { actions.onInput(withMods(Hid.DELETE)) }
-            RIcon(Lucide.Delete, null) { actions.onInput(withMods(Hid.BACKSPACE)) }
-            RIcon(Lucide.CornerDownLeft, null) { actions.onInput(withMods(Hid.ENTER)) }
+            RIcon(Lucide.ArrowLeft, null) { key(Hid.LEFT) }
+            RIcon(Lucide.ArrowUp, null) { key(Hid.UP) }
+            RIcon(Lucide.ArrowDown, null) { key(Hid.DOWN) }
+            RIcon(Lucide.ArrowRight, null) { key(Hid.RIGHT) }
+            RKey("del") { key(Hid.DELETE) }
+            RIcon(Lucide.Delete, null) { key(Hid.BACKSPACE) }
+            RIcon(Lucide.CornerDownLeft, null) { key(Hid.ENTER) }
             Box(Modifier.width(1.dp).height(22.dp).background(DockColors.Line))
-            RKey("home") { actions.onInput(withMods(Hid.HOME)) }
-            RKey("end") { actions.onInput(withMods(Hid.END)) }
-            RKey("pgup") { actions.onInput(withMods(Hid.PAGE_UP)) }
-            RKey("pgdn") { actions.onInput(withMods(Hid.PAGE_DOWN)) }
-            (1..12).forEach { n -> RKey("F$n") { actions.onInput(withMods(Hid.f(n))) } }
+            RKey("home") { key(Hid.HOME) }
+            RKey("end") { key(Hid.END) }
+            RKey("pgup") { key(Hid.PAGE_UP) }
+            RKey("pgdn") { key(Hid.PAGE_DOWN) }
+            (1..12).forEach { n -> RKey("F$n") { key(Hid.f(n)) } }
         }
         BasicTextField(
             value = value,
             onValueChange = { nv ->
-                val t = nv.text
-                when {
-                    !t.startsWith(sentinel) -> actions.onInput(withMods(Hid.BACKSPACE))
-                    t.length > 1 -> {
-                        val typed = t.removePrefix(sentinel)
-                        if (ctrl || alt || gui || shift) {
-                            actions.onInput(typedWithMods(typed))
-                        } else {
-                            actions.onInput(listOf(InputEvent.Text(typed)))
-                        }
-                    }
-                }
-                value = TextFieldValue(sentinel, TextRange(1))
+                val (v, outs) = RemoteImeBuffer.onChange(nv)
+                value = v
+                deliver(outs)
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Send, autoCorrectEnabled = false),
-            keyboardActions = KeyboardActions(onSend = { actions.onInput(withMods(Hid.ENTER)) }),
+            keyboardActions = KeyboardActions(onSend = { key(Hid.ENTER) }),
             textStyle = Galaxy.type.footnote.copy(color = Color.Transparent),
             modifier = Modifier.size(1.dp).focusRequester(focus),
         )
