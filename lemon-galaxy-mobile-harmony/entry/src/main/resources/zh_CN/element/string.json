@@ -1,0 +1,3004 @@
+{
+  "string": [
+    {
+      "name": "EntryAbility_desc",
+      "value": "设备、远程桌面与终端"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "LemonGalaxy"
+    },
+    {
+      "name": "about_core",
+      "value": "内核"
+    },
+    {
+      "name": "about_core_mock",
+      "value": "模拟 %s"
+    },
+    {
+      "name": "about_export_log",
+      "value": "导出内核日志"
+    },
+    {
+      "name": "about_licenses",
+      "value": "开源许可"
+    },
+    {
+      "name": "about_source",
+      "value": "源代码"
+    },
+    {
+      "name": "about_version",
+      "value": "版本"
+    },
+    {
+      "name": "action_ai",
+      "value": "AI 助手"
+    },
+    {
+      "name": "action_favorite",
+      "value": "收藏"
+    },
+    {
+      "name": "action_files",
+      "value": "文件"
+    },
+    {
+      "name": "action_move",
+      "value": "移动到…"
+    },
+    {
+      "name": "action_remote_desktop",
+      "value": "远程桌面"
+    },
+    {
+      "name": "action_remove_device",
+      "value": "移除设备"
+    },
+    {
+      "name": "action_run_snippet",
+      "value": "在终端中执行"
+    },
+    {
+      "name": "action_terminal",
+      "value": "终端"
+    },
+    {
+      "name": "action_unfavorite",
+      "value": "取消收藏"
+    },
+    {
+      "name": "action_wake",
+      "value": "远程开机"
+    },
+    {
+      "name": "add_assist",
+      "value": "用设备码连接"
+    },
+    {
+      "name": "add_credential",
+      "value": "凭据"
+    },
+    {
+      "name": "add_folder",
+      "value": "文件夹"
+    },
+    {
+      "name": "add_rdp",
+      "value": "RDP 主机"
+    },
+    {
+      "name": "add_snippet",
+      "value": "片段"
+    },
+    {
+      "name": "add_ssh",
+      "value": "SSH 主机"
+    },
+    {
+      "name": "ai_add_context",
+      "value": "添加引用"
+    },
+    {
+      "name": "ai_background_info",
+      "value": "应用在后台时任务暂停，回到前台后继续。"
+    },
+    {
+      "name": "ai_change_mode",
+      "value": "权限档位"
+    },
+    {
+      "name": "ai_context",
+      "value": "%dK 上下文"
+    },
+    {
+      "name": "ai_continue",
+      "value": "继续"
+    },
+    {
+      "name": "ai_ctx_activity",
+      "value": "连接记录"
+    },
+    {
+      "name": "ai_ctx_files",
+      "value": "文件或文件夹"
+    },
+    {
+      "name": "ai_ctx_forwards",
+      "value": "端口映射"
+    },
+    {
+      "name": "ai_ctx_snippets",
+      "value": "命令片段"
+    },
+    {
+      "name": "ai_ctx_targets",
+      "value": "设备或主机"
+    },
+    {
+      "name": "ai_delete",
+      "value": "删除对话"
+    },
+    {
+      "name": "ai_delete_message",
+      "value": "从这台手机上删除这段对话及其截图？"
+    },
+    {
+      "name": "ai_disabled",
+      "value": "你的账号没有开通 AI 功能，请联系管理员开通。"
+    },
+    {
+      "name": "ai_empty",
+      "value": "还没有对话"
+    },
+    {
+      "name": "ai_greeting",
+      "value": "有什么可以帮你？"
+    },
+    {
+      "name": "ai_group_earlier",
+      "value": "更早"
+    },
+    {
+      "name": "ai_group_today",
+      "value": "今天"
+    },
+    {
+      "name": "ai_group_week",
+      "value": "最近 7 天"
+    },
+    {
+      "name": "ai_group_yesterday",
+      "value": "昨天"
+    },
+    {
+      "name": "ai_idle",
+      "value": "空闲"
+    },
+    {
+      "name": "ai_input_hint",
+      "value": "发消息"
+    },
+    {
+      "name": "ai_jump_bottom",
+      "value": "回到底部"
+    },
+    {
+      "name": "ai_mode",
+      "value": "权限档位"
+    },
+    {
+      "name": "ai_mode_info",
+      "value": "只读：只读文件、列目录、截图和执行只读命令。\n每步确认：每个会改变状态的操作都等你确认。\n危险操作确认（默认）：安全和常规操作自动执行，危险或看不懂的操作等你确认。\n完全信任：除绝对禁止清单外全部自动执行，可设时限。\n实际档位取这里的选择、管理员上限、被控端机主上限三者中最严的。"
+    },
+    {
+      "name": "ai_model",
+      "value": "模型"
+    },
+    {
+      "name": "ai_models_failed",
+      "value": "模型列表加载失败"
+    },
+    {
+      "name": "ai_new",
+      "value": "新对话"
+    },
+    {
+      "name": "ai_no_models",
+      "value": "管理员还没有为你的账号开通任何模型。请联系管理员在管理后台的「用户」页为你开通模型。"
+    },
+    {
+      "name": "ai_pick_add",
+      "value": "添加"
+    },
+    {
+      "name": "ai_pick_empty",
+      "value": "没有可选的条目"
+    },
+    {
+      "name": "ai_pick_file",
+      "value": "选择这个文件"
+    },
+    {
+      "name": "ai_pick_folder",
+      "value": "选择当前文件夹"
+    },
+    {
+      "name": "ai_pick_place",
+      "value": "选择设备或主机"
+    },
+    {
+      "name": "ai_plan_first",
+      "value": "先出计划"
+    },
+    {
+      "name": "ai_plan_first_info",
+      "value": "开启后，模型第一步只给出计划，你同意后才开始执行。"
+    },
+    {
+      "name": "ai_plan_first_locked_info",
+      "value": "「先出计划」只在新建对话时生效，这段对话已经开始，不能再改。"
+    },
+    {
+      "name": "ai_ref_activity",
+      "value": "最近连接记录"
+    },
+    {
+      "name": "ai_ref_remove",
+      "value": "移除引用"
+    },
+    {
+      "name": "ai_running",
+      "value": "执行中"
+    },
+    {
+      "name": "ai_send",
+      "value": "发送"
+    },
+    {
+      "name": "ai_start",
+      "value": "开始"
+    },
+    {
+      "name": "ai_step",
+      "value": "第 %d 步"
+    },
+    {
+      "name": "ai_stop",
+      "value": "停止"
+    },
+    {
+      "name": "ai_targets",
+      "value": "目标"
+    },
+    {
+      "name": "ai_targets_required",
+      "value": "至少选择一个目标"
+    },
+    {
+      "name": "ai_text_only",
+      "value": "仅文字"
+    },
+    {
+      "name": "ai_thinking",
+      "value": "思考过程"
+    },
+    {
+      "name": "ai_thinking_now",
+      "value": "正在思考"
+    },
+    {
+      "name": "ai_title",
+      "value": "AI 助手"
+    },
+    {
+      "name": "ai_tokens",
+      "value": "输入 %1$s · 输出 %2$s"
+    },
+    {
+      "name": "ai_trust_for",
+      "value": "完全信任时限"
+    },
+    {
+      "name": "ai_vision",
+      "value": "看图"
+    },
+    {
+      "name": "ai_vision_info",
+      "value": "不能看图的模型无法截图识屏，只能通过控件树操作图形界面；控件树不够用时请换一个可看图的模型。"
+    },
+    {
+      "name": "ai_waiting",
+      "value": "等你决定"
+    },
+    {
+      "name": "ai_wants_connect",
+      "value": "AI 想连接 %s"
+    },
+    {
+      "name": "app_lock_info",
+      "value": "打开应用或从后台回来时，需要指纹、面容或锁屏密码解锁。"
+    },
+    {
+      "name": "app_lock_unavailable",
+      "value": "请先在手机上设置锁屏"
+    },
+    {
+      "name": "app_lock_verify",
+      "value": "验证身份以开启应用锁"
+    },
+    {
+      "name": "app_name",
+      "value": "LemonGalaxy"
+    },
+    {
+      "name": "approve_allow",
+      "value": "允许"
+    },
+    {
+      "name": "approve_deny",
+      "value": "拒绝"
+    },
+    {
+      "name": "approve_edit",
+      "value": "修改后执行"
+    },
+    {
+      "name": "approve_once",
+      "value": "允许一次"
+    },
+    {
+      "name": "approve_similar",
+      "value": "本对话内同类都允许"
+    },
+    {
+      "name": "approve_similar_info",
+      "value": "同类都允许：本对话之后同一类、同一风险级别的操作不再询问。"
+    },
+    {
+      "name": "ask_answer_hint",
+      "value": "输入回答"
+    },
+    {
+      "name": "assist_connect",
+      "value": "连接"
+    },
+    {
+      "name": "assist_connected",
+      "value": "已连接 %1$s"
+    },
+    {
+      "name": "assist_device_code",
+      "value": "设备码"
+    },
+    {
+      "name": "assist_info",
+      "value": "未登录账号的设备会显示设备码和验证码。验证码只显示在对方屏幕上，不经过服务器。连接时需要对方点「允许」。"
+    },
+    {
+      "name": "assist_title",
+      "value": "临时协助"
+    },
+    {
+      "name": "assist_verification",
+      "value": "验证码"
+    },
+    {
+      "name": "assist_waiting",
+      "value": "等待对方点「允许」…"
+    },
+    {
+      "name": "auth_agent",
+      "value": "代理"
+    },
+    {
+      "name": "auth_interactive",
+      "value": "键盘交互"
+    },
+    {
+      "name": "auth_key",
+      "value": "私钥"
+    },
+    {
+      "name": "auth_password",
+      "value": "密码"
+    },
+    {
+      "name": "back",
+      "value": "返回"
+    },
+    {
+      "name": "cancel",
+      "value": "取消"
+    },
+    {
+      "name": "chmod_exec",
+      "value": "执行"
+    },
+    {
+      "name": "chmod_group",
+      "value": "组"
+    },
+    {
+      "name": "chmod_octal",
+      "value": "八进制"
+    },
+    {
+      "name": "chmod_others",
+      "value": "其他"
+    },
+    {
+      "name": "chmod_owner",
+      "value": "所有者"
+    },
+    {
+      "name": "chmod_preview",
+      "value": "预览"
+    },
+    {
+      "name": "chmod_read",
+      "value": "读"
+    },
+    {
+      "name": "chmod_title",
+      "value": "权限"
+    },
+    {
+      "name": "chmod_write",
+      "value": "写"
+    },
+    {
+      "name": "clear",
+      "value": "清除"
+    },
+    {
+      "name": "close",
+      "value": "关闭"
+    },
+    {
+      "name": "combo_alt_f4",
+      "value": "Alt+F4"
+    },
+    {
+      "name": "combo_alt_tab",
+      "value": "Alt+Tab"
+    },
+    {
+      "name": "combo_close_window",
+      "value": "关闭窗口（Cmd+W）"
+    },
+    {
+      "name": "combo_cmd",
+      "value": "Cmd"
+    },
+    {
+      "name": "combo_cmd_tab",
+      "value": "Cmd+Tab"
+    },
+    {
+      "name": "combo_copy",
+      "value": "复制"
+    },
+    {
+      "name": "combo_ctrl_alt_del",
+      "value": "Ctrl+Alt+Del"
+    },
+    {
+      "name": "combo_cut",
+      "value": "剪切"
+    },
+    {
+      "name": "combo_force_quit",
+      "value": "强制退出（Cmd+Opt+Esc）"
+    },
+    {
+      "name": "combo_lock",
+      "value": "锁屏"
+    },
+    {
+      "name": "combo_mission_control",
+      "value": "调度中心"
+    },
+    {
+      "name": "combo_paste",
+      "value": "粘贴"
+    },
+    {
+      "name": "combo_quit_app",
+      "value": "退出应用（Cmd+Q）"
+    },
+    {
+      "name": "combo_select_all",
+      "value": "全选"
+    },
+    {
+      "name": "combo_show_desktop",
+      "value": "显示桌面"
+    },
+    {
+      "name": "combo_spotlight",
+      "value": "Cmd+空格"
+    },
+    {
+      "name": "combo_task_manager",
+      "value": "任务管理器"
+    },
+    {
+      "name": "combo_undo",
+      "value": "撤销"
+    },
+    {
+      "name": "combo_win",
+      "value": "Win"
+    },
+    {
+      "name": "copied",
+      "value": "已复制"
+    },
+    {
+      "name": "copy",
+      "value": "复制"
+    },
+    {
+      "name": "cp_confirm",
+      "value": "确认新密码"
+    },
+    {
+      "name": "cp_current",
+      "value": "当前密码"
+    },
+    {
+      "name": "cp_done",
+      "value": "密码已修改"
+    },
+    {
+      "name": "cp_new",
+      "value": "新密码"
+    },
+    {
+      "name": "create",
+      "value": "新建"
+    },
+    {
+      "name": "credential_has_key",
+      "value": "私钥"
+    },
+    {
+      "name": "credential_has_password",
+      "value": "密码"
+    },
+    {
+      "name": "credentials_empty",
+      "value": "还没有凭据"
+    },
+    {
+      "name": "credentials_info",
+      "value": "密码和私钥在本机加密后才同步，服务器只保存密文；你登录的任何设备都能使用。"
+    },
+    {
+      "name": "delete",
+      "value": "删除"
+    },
+    {
+      "name": "delete_item_message",
+      "value": "删除「%s」？删除后无法恢复。"
+    },
+    {
+      "name": "deny_reason_hint",
+      "value": "理由（可选，会告诉 AI）"
+    },
+    {
+      "name": "device_offline",
+      "value": "设备离线"
+    },
+    {
+      "name": "done",
+      "value": "完成"
+    },
+    {
+      "name": "edit",
+      "value": "编辑"
+    },
+    {
+      "name": "edit_command_title",
+      "value": "修改命令"
+    },
+    {
+      "name": "editor_discard",
+      "value": "放弃"
+    },
+    {
+      "name": "editor_discard_title",
+      "value": "放弃修改？"
+    },
+    {
+      "name": "editor_edit_credential",
+      "value": "编辑凭据"
+    },
+    {
+      "name": "editor_edit_device",
+      "value": "编辑设备"
+    },
+    {
+      "name": "editor_edit_rdp",
+      "value": "编辑 RDP 主机"
+    },
+    {
+      "name": "editor_edit_snippet",
+      "value": "编辑片段"
+    },
+    {
+      "name": "editor_edit_ssh",
+      "value": "编辑 SSH 主机"
+    },
+    {
+      "name": "editor_import_key",
+      "value": "从文件导入私钥"
+    },
+    {
+      "name": "editor_keep_editing",
+      "value": "继续编辑"
+    },
+    {
+      "name": "editor_label_auto",
+      "value": "留空则用地址"
+    },
+    {
+      "name": "editor_new_credential",
+      "value": "新建凭据"
+    },
+    {
+      "name": "editor_new_rdp",
+      "value": "新建 RDP 主机"
+    },
+    {
+      "name": "editor_new_snippet",
+      "value": "新建片段"
+    },
+    {
+      "name": "editor_new_ssh",
+      "value": "新建 SSH 主机"
+    },
+    {
+      "name": "editor_saved",
+      "value": "已保存"
+    },
+    {
+      "name": "editor_unsaved_message",
+      "value": "这个文件的修改还没有保存。"
+    },
+    {
+      "name": "error_generic",
+      "value": "出错了"
+    },
+    {
+      "name": "field_alias",
+      "value": "别名"
+    },
+    {
+      "name": "field_arch",
+      "value": "架构"
+    },
+    {
+      "name": "field_auth",
+      "value": "认证方式"
+    },
+    {
+      "name": "field_command",
+      "value": "命令"
+    },
+    {
+      "name": "field_credential",
+      "value": "凭据"
+    },
+    {
+      "name": "field_domain",
+      "value": "域"
+    },
+    {
+      "name": "field_folder",
+      "value": "文件夹"
+    },
+    {
+      "name": "field_host",
+      "value": "地址"
+    },
+    {
+      "name": "field_hostname",
+      "value": "主机名"
+    },
+    {
+      "name": "field_jump",
+      "value": "连接方式"
+    },
+    {
+      "name": "field_label",
+      "value": "名称"
+    },
+    {
+      "name": "field_note",
+      "value": "备注"
+    },
+    {
+      "name": "field_passphrase",
+      "value": "私钥口令"
+    },
+    {
+      "name": "field_password",
+      "value": "密码"
+    },
+    {
+      "name": "field_password_optional",
+      "value": "密码（留空则每次询问）"
+    },
+    {
+      "name": "field_port",
+      "value": "端口"
+    },
+    {
+      "name": "field_private_key",
+      "value": "私钥"
+    },
+    {
+      "name": "field_required",
+      "value": "必填"
+    },
+    {
+      "name": "field_status",
+      "value": "状态"
+    },
+    {
+      "name": "field_tags",
+      "value": "标签（逗号分隔）"
+    },
+    {
+      "name": "field_tags_short",
+      "value": "标签"
+    },
+    {
+      "name": "field_terminal_theme",
+      "value": "终端配色"
+    },
+    {
+      "name": "field_username",
+      "value": "用户名"
+    },
+    {
+      "name": "files_copy_path",
+      "value": "复制路径"
+    },
+    {
+      "name": "files_delete_dir_message",
+      "value": "将删除这个文件夹及其中的全部内容，无法撤销。"
+    },
+    {
+      "name": "files_delete_file_message",
+      "value": "删除后无法撤销。"
+    },
+    {
+      "name": "files_delete_title",
+      "value": "删除「%s」？"
+    },
+    {
+      "name": "files_download",
+      "value": "下载"
+    },
+    {
+      "name": "files_download_started",
+      "value": "已加入传输队列"
+    },
+    {
+      "name": "files_edit",
+      "value": "编辑"
+    },
+    {
+      "name": "files_empty",
+      "value": "文件夹是空的"
+    },
+    {
+      "name": "files_group_devices",
+      "value": "设备"
+    },
+    {
+      "name": "files_group_ssh",
+      "value": "SSH 主机"
+    },
+    {
+      "name": "files_home",
+      "value": "主目录"
+    },
+    {
+      "name": "files_items",
+      "value": "%d 项"
+    },
+    {
+      "name": "files_new_folder",
+      "value": "新建文件夹"
+    },
+    {
+      "name": "files_new_name",
+      "value": "名称"
+    },
+    {
+      "name": "files_open_on",
+      "value": "浏览"
+    },
+    {
+      "name": "files_open_terminal",
+      "value": "在此打开终端"
+    },
+    {
+      "name": "files_permissions",
+      "value": "权限"
+    },
+    {
+      "name": "files_root",
+      "value": "根目录"
+    },
+    {
+      "name": "files_search",
+      "value": "在此文件夹中搜索"
+    },
+    {
+      "name": "files_search_content",
+      "value": "搜文件内容"
+    },
+    {
+      "name": "files_search_results",
+      "value": "搜索结果"
+    },
+    {
+      "name": "files_searching",
+      "value": "正在搜索…"
+    },
+    {
+      "name": "files_selected",
+      "value": "已选 %d 项"
+    },
+    {
+      "name": "files_share",
+      "value": "分享"
+    },
+    {
+      "name": "files_share_preparing",
+      "value": "正在下载以便分享…"
+    },
+    {
+      "name": "files_show_hidden",
+      "value": "显示隐藏文件"
+    },
+    {
+      "name": "files_sort",
+      "value": "排序"
+    },
+    {
+      "name": "files_tab_title",
+      "value": "文件与传输"
+    },
+    {
+      "name": "files_targets_empty",
+      "value": "没有在线的设备或 SSH 主机"
+    },
+    {
+      "name": "files_title",
+      "value": "文件"
+    },
+    {
+      "name": "files_transfers",
+      "value": "传输"
+    },
+    {
+      "name": "files_up",
+      "value": "上一级"
+    },
+    {
+      "name": "files_upload",
+      "value": "上传"
+    },
+    {
+      "name": "files_upload_files",
+      "value": "上传文件"
+    },
+    {
+      "name": "files_upload_photos",
+      "value": "上传照片"
+    },
+    {
+      "name": "files_upload_started",
+      "value": "已加入传输队列"
+    },
+    {
+      "name": "folder_color",
+      "value": "颜色"
+    },
+    {
+      "name": "folder_delete_message",
+      "value": "删除文件夹「%s」？里面的条目会移到上一级。"
+    },
+    {
+      "name": "folder_name",
+      "value": "文件夹名称"
+    },
+    {
+      "name": "folder_new",
+      "value": "新建文件夹"
+    },
+    {
+      "name": "folder_new_ssh_here",
+      "value": "在此新建 SSH 主机"
+    },
+    {
+      "name": "folder_rename",
+      "value": "重命名文件夹"
+    },
+    {
+      "name": "host_key_changed_hint",
+      "value": "除非确认是正常变更，否则不要继续连接。"
+    },
+    {
+      "name": "host_key_changed_message",
+      "value": "%1$s 的主机密钥与加密库里记录的不一致。可能是服务器重装或换了密钥，也可能有人在冒充这台主机。"
+    },
+    {
+      "name": "host_key_changed_title",
+      "value": "主机密钥变了"
+    },
+    {
+      "name": "host_key_fingerprint",
+      "value": "指纹（SHA256）"
+    },
+    {
+      "name": "host_key_host",
+      "value": "主机"
+    },
+    {
+      "name": "host_key_new_message",
+      "value": "还没有记录过 %1$s 的主机密钥。请核对下面的指纹与服务器上的一致，信任后会保存到加密库，以后连接自动比对。"
+    },
+    {
+      "name": "host_key_new_title",
+      "value": "首次连接这台主机"
+    },
+    {
+      "name": "host_key_trust",
+      "value": "信任并连接"
+    },
+    {
+      "name": "host_key_trust_anyway",
+      "value": "仍然信任"
+    },
+    {
+      "name": "host_key_type",
+      "value": "密钥类型"
+    },
+    {
+      "name": "hosts_add",
+      "value": "新建"
+    },
+    {
+      "name": "hosts_empty",
+      "value": "还没有设备"
+    },
+    {
+      "name": "hosts_filter_all",
+      "value": "全部"
+    },
+    {
+      "name": "hosts_filter_favorites",
+      "value": "收藏"
+    },
+    {
+      "name": "hosts_search",
+      "value": "搜索名称、地址、标签"
+    },
+    {
+      "name": "hosts_section_credentials",
+      "value": "凭据"
+    },
+    {
+      "name": "hosts_section_favorites",
+      "value": "收藏"
+    },
+    {
+      "name": "hosts_section_known",
+      "value": "已知主机"
+    },
+    {
+      "name": "hosts_section_snippets",
+      "value": "片段"
+    },
+    {
+      "name": "hosts_title",
+      "value": "主机"
+    },
+    {
+      "name": "image_viewer",
+      "value": "图片"
+    },
+    {
+      "name": "info",
+      "value": "说明"
+    },
+    {
+      "name": "jump_device",
+      "value": "经设备：%s"
+    },
+    {
+      "name": "jump_host",
+      "value": "经 SSH 主机：%s"
+    },
+    {
+      "name": "jump_info",
+      "value": "内网里的主机可以经由一台运行 LemonGalaxy 的设备转过去，也可以经由另一台 SSH 主机（跳板机）。"
+    },
+    {
+      "name": "jump_none",
+      "value": "直接连接"
+    },
+    {
+      "name": "kind_device",
+      "value": "设备"
+    },
+    {
+      "name": "kind_rdp",
+      "value": "RDP"
+    },
+    {
+      "name": "kind_ssh",
+      "value": "SSH"
+    },
+    {
+      "name": "known_hosts_empty",
+      "value": "还没有已知主机"
+    },
+    {
+      "name": "known_hosts_forget",
+      "value": "移除"
+    },
+    {
+      "name": "known_hosts_forget_message",
+      "value": "移除 %1$s 的主机密钥？下次连接时会再次请你确认。"
+    },
+    {
+      "name": "known_hosts_info",
+      "value": "你确认过的 SSH 主机密钥。密钥变了可能意味着有人冒充服务器。"
+    },
+    {
+      "name": "lang_en",
+      "value": "English"
+    },
+    {
+      "name": "lang_system",
+      "value": "跟随系统"
+    },
+    {
+      "name": "lang_zh",
+      "value": "简体中文"
+    },
+    {
+      "name": "licenses_harmony_core",
+      "value": "LemonGalaxy 内核（Rust）：tokio、rustls、quinn、ring、russh、vt100 等"
+    },
+    {
+      "name": "licenses_title",
+      "value": "开源许可"
+    },
+    {
+      "name": "list_separator",
+      "value": "、"
+    },
+    {
+      "name": "loading",
+      "value": "正在加载…"
+    },
+    {
+      "name": "lock_prompt",
+      "value": "解锁 LemonGalaxy"
+    },
+    {
+      "name": "lock_title",
+      "value": "LemonGalaxy 已锁定"
+    },
+    {
+      "name": "lock_unlock",
+      "value": "解锁"
+    },
+    {
+      "name": "login_change_confirm",
+      "value": "确认新密码"
+    },
+    {
+      "name": "login_change_info",
+      "value": "这是你第一次登录。设置新密码后，管理员和服务器都无法得知你的密码；忘记后只能请管理员重置。"
+    },
+    {
+      "name": "login_change_new",
+      "value": "新密码"
+    },
+    {
+      "name": "login_change_submit",
+      "value": "保存并登录"
+    },
+    {
+      "name": "login_change_title",
+      "value": "设置新密码"
+    },
+    {
+      "name": "login_hide_password",
+      "value": "隐藏密码"
+    },
+    {
+      "name": "login_mock_badge",
+      "value": "模拟内核"
+    },
+    {
+      "name": "login_mock_info",
+      "value": "当前构建使用模拟内核，不会连接任何服务器。\n• 任意用户名和密码都能登录\n• 用户名以 totp 开头需要验证码 123456\n• 用户名以 new 开头需要先改密码\n• 密码填 wrong 模拟密码错误"
+    },
+    {
+      "name": "login_password",
+      "value": "密码"
+    },
+    {
+      "name": "login_scan",
+      "value": "扫描二维码"
+    },
+    {
+      "name": "login_scan_invalid",
+      "value": "这个二维码不是 LemonGalaxy 服务器地址"
+    },
+    {
+      "name": "login_scan_prompt",
+      "value": "扫描管理后台显示的服务器二维码"
+    },
+    {
+      "name": "login_server",
+      "value": "服务器地址"
+    },
+    {
+      "name": "login_server_info",
+      "value": "服务器地址由管理员在后台「概览」页复制给你，里面带有服务器证书指纹，用来确认连接的是你们自己的服务器。也可以直接扫描后台显示的二维码。"
+    },
+    {
+      "name": "login_server_invalid",
+      "value": "格式应为 主机:端口#sha256-指纹"
+    },
+    {
+      "name": "login_server_placeholder",
+      "value": "主机:7443#sha256-…"
+    },
+    {
+      "name": "login_show_password",
+      "value": "显示密码"
+    },
+    {
+      "name": "login_sign_in",
+      "value": "登录"
+    },
+    {
+      "name": "login_title",
+      "value": "登录"
+    },
+    {
+      "name": "login_totp_code",
+      "value": "6 位验证码"
+    },
+    {
+      "name": "login_totp_info",
+      "value": "打开身份验证器应用（如 Google Authenticator、1Password），输入 LemonGalaxy 当前显示的 6 位数字。"
+    },
+    {
+      "name": "login_totp_title",
+      "value": "两步验证"
+    },
+    {
+      "name": "login_totp_verify",
+      "value": "验证"
+    },
+    {
+      "name": "login_username",
+      "value": "用户名"
+    },
+    {
+      "name": "logout_message",
+      "value": "在这台手机上退出登录？本机保存的会话会被清除。"
+    },
+    {
+      "name": "mode_confirm_all",
+      "value": "每步确认"
+    },
+    {
+      "name": "mode_confirm_dangerous",
+      "value": "危险操作确认"
+    },
+    {
+      "name": "mode_full_trust",
+      "value": "完全信任"
+    },
+    {
+      "name": "mode_off",
+      "value": "关闭"
+    },
+    {
+      "name": "mode_read_only",
+      "value": "只读"
+    },
+    {
+      "name": "module_desc",
+      "value": "LemonGalaxy 远程控制"
+    },
+    {
+      "name": "more",
+      "value": "更多"
+    },
+    {
+      "name": "move_root",
+      "value": "根目录"
+    },
+    {
+      "name": "move_title",
+      "value": "移动到"
+    },
+    {
+      "name": "nav_ai",
+      "value": "AI"
+    },
+    {
+      "name": "nav_files",
+      "value": "文件"
+    },
+    {
+      "name": "nav_hosts",
+      "value": "主机"
+    },
+    {
+      "name": "nav_settings",
+      "value": "设置"
+    },
+    {
+      "name": "none",
+      "value": "无"
+    },
+    {
+      "name": "ok",
+      "value": "确定"
+    },
+    {
+      "name": "palette_galaxy",
+      "value": "星河"
+    },
+    {
+      "name": "palette_graphite",
+      "value": "石墨"
+    },
+    {
+      "name": "palette_lemon",
+      "value": "柠檬"
+    },
+    {
+      "name": "palette_ocean",
+      "value": "海湾"
+    },
+    {
+      "name": "palette_rose",
+      "value": "玫瑰"
+    },
+    {
+      "name": "password_mismatch",
+      "value": "两次输入不一致"
+    },
+    {
+      "name": "password_too_short",
+      "value": "至少 8 位"
+    },
+    {
+      "name": "paste",
+      "value": "粘贴"
+    },
+    {
+      "name": "path_direct",
+      "value": "直连"
+    },
+    {
+      "name": "path_info",
+      "value": "局域网：同一网络内直接连接。\n直连：经公网点对点连接（IPv6 或打洞）。\n中转：经你们的服务器转发，内容仍端到端加密。\n连接期间持续探测，找到更好的路径会无缝切换，不会断开。"
+    },
+    {
+      "name": "path_lan",
+      "value": "局域网"
+    },
+    {
+      "name": "path_relay_tcp",
+      "value": "中转 TCP"
+    },
+    {
+      "name": "path_relay_udp",
+      "value": "中转"
+    },
+    {
+      "name": "path_rtt",
+      "value": "%d 毫秒"
+    },
+    {
+      "name": "path_ssh",
+      "value": "SSH"
+    },
+    {
+      "name": "perm_allow",
+      "value": "允许"
+    },
+    {
+      "name": "perm_camera",
+      "value": "相机"
+    },
+    {
+      "name": "perm_camera_info",
+      "value": "扫描其他设备上的登录二维码、扫描服务器地址二维码时使用。"
+    },
+    {
+      "name": "perm_camera_reason",
+      "value": "扫描登录二维码与服务器地址二维码"
+    },
+    {
+      "name": "perm_granted",
+      "value": "已允许"
+    },
+    {
+      "name": "perm_install",
+      "value": "安装未知应用"
+    },
+    {
+      "name": "perm_install_info",
+      "value": "「检查更新」下载好新版本后安装时使用。"
+    },
+    {
+      "name": "perm_open_settings",
+      "value": "去设置"
+    },
+    {
+      "name": "plan_title",
+      "value": "任务清单"
+    },
+    {
+      "name": "port_invalid",
+      "value": "端口应为 1–65535"
+    },
+    {
+      "name": "qr_account_format",
+      "value": "%1$s（%2$s）"
+    },
+    {
+      "name": "qr_approve",
+      "value": "确认登录"
+    },
+    {
+      "name": "qr_approved",
+      "value": "已确认登录"
+    },
+    {
+      "name": "qr_camera_denied_body",
+      "value": "扫码需要相机权限，请在系统设置里允许 LemonGalaxy 使用相机。"
+    },
+    {
+      "name": "qr_camera_denied_title",
+      "value": "无法使用相机"
+    },
+    {
+      "name": "qr_camera_failed",
+      "value": "相机无法启动"
+    },
+    {
+      "name": "qr_camera_open_settings",
+      "value": "去设置开启"
+    },
+    {
+      "name": "qr_cancelled",
+      "value": "已取消登录"
+    },
+    {
+      "name": "qr_checking",
+      "value": "正在读取登录请求…"
+    },
+    {
+      "name": "qr_confirm_title",
+      "value": "确认登录"
+    },
+    {
+      "name": "qr_expired",
+      "value": "二维码已过期，请在那台设备上刷新后重新扫码"
+    },
+    {
+      "name": "qr_failed_title",
+      "value": "无法确认登录"
+    },
+    {
+      "name": "qr_field_account",
+      "value": "登录账号"
+    },
+    {
+      "name": "qr_field_app_version",
+      "value": "应用版本"
+    },
+    {
+      "name": "qr_field_ip",
+      "value": "IP 地址"
+    },
+    {
+      "name": "qr_field_system",
+      "value": "系统"
+    },
+    {
+      "name": "qr_grants_control",
+      "value": "确认后，这台设备会登录你的账号，你的账号可以远程控制它"
+    },
+    {
+      "name": "qr_grants_login",
+      "value": "确认后，这台设备会登录你的账号"
+    },
+    {
+      "name": "qr_kind_control",
+      "value": "主控端"
+    },
+    {
+      "name": "qr_kind_mobile",
+      "value": "手机"
+    },
+    {
+      "name": "qr_kind_worker",
+      "value": "被控端"
+    },
+    {
+      "name": "qr_other_server",
+      "value": "这个二维码来自服务器 %1$s，这台手机登录的是 %2$s"
+    },
+    {
+      "name": "qr_rescan",
+      "value": "重新扫码"
+    },
+    {
+      "name": "qr_scan_hint",
+      "value": "对准另一台设备上的登录二维码"
+    },
+    {
+      "name": "qr_scan_not_ours",
+      "value": "不是 LemonGalaxy 的登录二维码"
+    },
+    {
+      "name": "qr_scan_title",
+      "value": "扫一扫"
+    },
+    {
+      "name": "qr_sign_in_first",
+      "value": "请先登录 LemonGalaxy，再扫码确认登录"
+    },
+    {
+      "name": "quality_auto",
+      "value": "自动"
+    },
+    {
+      "name": "quality_balanced",
+      "value": "均衡"
+    },
+    {
+      "name": "quality_hd",
+      "value": "高清"
+    },
+    {
+      "name": "quality_smooth",
+      "value": "流畅"
+    },
+    {
+      "name": "quality_ultra",
+      "value": "超清"
+    },
+    {
+      "name": "rd_actual_size",
+      "value": "原始像素"
+    },
+    {
+      "name": "rd_clipboard",
+      "value": "剪贴板"
+    },
+    {
+      "name": "rd_clipboard_empty",
+      "value": "剪贴板是空的"
+    },
+    {
+      "name": "rd_clipboard_received",
+      "value": "已复制远端剪贴板"
+    },
+    {
+      "name": "rd_clipboard_sent",
+      "value": "已发送到远端剪贴板"
+    },
+    {
+      "name": "rd_connecting",
+      "value": "正在连接画面…"
+    },
+    {
+      "name": "rd_disconnect",
+      "value": "断开"
+    },
+    {
+      "name": "rd_display",
+      "value": "显示器"
+    },
+    {
+      "name": "rd_display_n",
+      "value": "显示器 %1$d / %2$d"
+    },
+    {
+      "name": "rd_failed",
+      "value": "无法打开远程画面"
+    },
+    {
+      "name": "rd_files",
+      "value": "文件"
+    },
+    {
+      "name": "rd_fit",
+      "value": "适应屏幕"
+    },
+    {
+      "name": "rd_get_clipboard",
+      "value": "获取远端剪贴板"
+    },
+    {
+      "name": "rd_keyboard",
+      "value": "键盘"
+    },
+    {
+      "name": "rd_keyboard_hide",
+      "value": "收起键盘"
+    },
+    {
+      "name": "rd_menu_collapse",
+      "value": "收起菜单"
+    },
+    {
+      "name": "rd_menu_expand",
+      "value": "展开菜单"
+    },
+    {
+      "name": "rd_minimize",
+      "value": "收起画面"
+    },
+    {
+      "name": "rd_mode",
+      "value": "操作方式"
+    },
+    {
+      "name": "rd_mode_info",
+      "value": "触控：点哪里就点击哪里，长按为右键，拖动为按住拖拽。\n鼠标（默认）：像触控板一样移动光标；单指轻点为左键，双指轻点为右键，双指拖动为滚轮，长按后移动为拖拽。\n双指捏合缩放画面，双指双击在适应屏幕与放大之间切换。放大后，触控模式下双指拖动平移画面，鼠标模式下画面跟随光标。\n在右侧菜单上上下滑动切换显示器。\n声音（设备支持时）：在本机播放被控端的声音。\n操作方式与声音开关的选择会被记住。"
+    },
+    {
+      "name": "rd_mode_mouse",
+      "value": "鼠标"
+    },
+    {
+      "name": "rd_mode_mouse_hint",
+      "value": "滑动移动光标 · 轻点单击 · 双指轻点右键"
+    },
+    {
+      "name": "rd_mode_touch",
+      "value": "触控"
+    },
+    {
+      "name": "rd_mode_touch_hint",
+      "value": "点哪里点哪里 · 长按右键 · 拖动为拖拽"
+    },
+    {
+      "name": "rd_mouse_keys",
+      "value": "鼠标按键"
+    },
+    {
+      "name": "rd_mouse_keys_move",
+      "value": "拖动以移动鼠标按键"
+    },
+    {
+      "name": "rd_mouse_left",
+      "value": "左键"
+    },
+    {
+      "name": "rd_mouse_right",
+      "value": "右键"
+    },
+    {
+      "name": "rd_next_display",
+      "value": "下一个显示器"
+    },
+    {
+      "name": "rd_prev_display",
+      "value": "上一个显示器"
+    },
+    {
+      "name": "rd_primary",
+      "value": "主屏"
+    },
+    {
+      "name": "rd_privacy",
+      "value": "隐私屏"
+    },
+    {
+      "name": "rd_privacy_failed",
+      "value": "隐私屏切换失败：%1$s"
+    },
+    {
+      "name": "rd_privacy_off_toast",
+      "value": "已关闭隐私屏"
+    },
+    {
+      "name": "rd_privacy_on",
+      "value": "隐私屏已开"
+    },
+    {
+      "name": "rd_privacy_on_toast",
+      "value": "已开启隐私屏：对方屏幕已黑屏，本地键鼠已停用"
+    },
+    {
+      "name": "rd_quality",
+      "value": "画质"
+    },
+    {
+      "name": "rd_reconnecting",
+      "value": "连接中断，正在重新连接…"
+    },
+    {
+      "name": "rd_record",
+      "value": "录像"
+    },
+    {
+      "name": "rd_record_auto_saved",
+      "value": "录像已停止并保存到 %1$s"
+    },
+    {
+      "name": "rd_record_failed",
+      "value": "无法开始录像：%1$s"
+    },
+    {
+      "name": "rd_record_gallery_failed",
+      "value": "保存到相册失败：%1$s"
+    },
+    {
+      "name": "rd_record_parts",
+      "value": "录像期间对方分辨率有变化，分成了 %1$d 个文件。"
+    },
+    {
+      "name": "rd_record_save_gallery",
+      "value": "保存到相册"
+    },
+    {
+      "name": "rd_record_saved",
+      "value": "录像已保存"
+    },
+    {
+      "name": "rd_record_saved_gallery",
+      "value": "已保存到相册"
+    },
+    {
+      "name": "rd_record_share",
+      "value": "分享"
+    },
+    {
+      "name": "rd_record_stop",
+      "value": "停止录像"
+    },
+    {
+      "name": "rd_record_summary",
+      "value": "时长 %1$s · %2$s"
+    },
+    {
+      "name": "rd_send_clipboard",
+      "value": "发送本机剪贴板"
+    },
+    {
+      "name": "rd_shortcuts",
+      "value": "快捷键"
+    },
+    {
+      "name": "rd_sound",
+      "value": "声音"
+    },
+    {
+      "name": "rd_sound_failed",
+      "value": "无法播放远端声音：%1$s"
+    },
+    {
+      "name": "rd_swipe_hint",
+      "value": "在右侧菜单或把手上上下滑动可切换显示器"
+    },
+    {
+      "name": "rd_to_landscape",
+      "value": "横屏"
+    },
+    {
+      "name": "rd_to_portrait",
+      "value": "竖屏"
+    },
+    {
+      "name": "rd_tools",
+      "value": "工具"
+    },
+    {
+      "name": "rd_type_hint",
+      "value": "输入文字发送"
+    },
+    {
+      "name": "rd_vd_add",
+      "value": "加虚拟屏"
+    },
+    {
+      "name": "rd_vd_add_failed",
+      "value": "加虚拟屏失败：%1$s"
+    },
+    {
+      "name": "rd_vd_added",
+      "value": "已加虚拟屏 %1$s"
+    },
+    {
+      "name": "rd_vd_count",
+      "value": "已加 %1$d / %2$d"
+    },
+    {
+      "name": "rd_vd_custom",
+      "value": "自定义"
+    },
+    {
+      "name": "rd_vd_full",
+      "value": "已加满 %1$d 块"
+    },
+    {
+      "name": "rd_vd_height",
+      "value": "高"
+    },
+    {
+      "name": "rd_vd_hz",
+      "value": "%1$d Hz"
+    },
+    {
+      "name": "rd_vd_info",
+      "value": "在对方电脑上加一块看不见的显示器来扩展桌面，可以把窗口拖过去单独看。断开连接时自动删掉。"
+    },
+    {
+      "name": "rd_vd_local",
+      "value": "本机屏幕"
+    },
+    {
+      "name": "rd_vd_local_size",
+      "value": "本机屏幕：%1$d×%2$d"
+    },
+    {
+      "name": "rd_vd_mine",
+      "value": "我加的"
+    },
+    {
+      "name": "rd_vd_range",
+      "value": "宽 640–7680，高 480–4320，刷新率 24–240 Hz"
+    },
+    {
+      "name": "rd_vd_refresh",
+      "value": "刷新率"
+    },
+    {
+      "name": "rd_vd_remove",
+      "value": "删掉这块虚拟屏"
+    },
+    {
+      "name": "rd_vd_remove_failed",
+      "value": "删虚拟屏失败：%1$s"
+    },
+    {
+      "name": "rd_vd_removed",
+      "value": "已删掉虚拟屏"
+    },
+    {
+      "name": "rd_vd_resolution",
+      "value": "分辨率"
+    },
+    {
+      "name": "rd_vd_title",
+      "value": "加虚拟屏"
+    },
+    {
+      "name": "rd_vd_width",
+      "value": "宽"
+    },
+    {
+      "name": "rd_view",
+      "value": "视图"
+    },
+    {
+      "name": "rd_view_only",
+      "value": "只能查看：你在这台设备上没有控制权限"
+    },
+    {
+      "name": "rd_virtual",
+      "value": "虚拟屏"
+    },
+    {
+      "name": "rd_zoom_level",
+      "value": "缩放 %1$d%%"
+    },
+    {
+      "name": "rdp_bar_info",
+      "value": "经由设备的 RDP 连接会在本机开一个端口，经那台设备转到目标主机，Windows App 连的就是这个端口。用完点「停止」；退出登录或退出应用时会全部关闭。"
+    },
+    {
+      "name": "rdp_bar_stop",
+      "value": "停止"
+    },
+    {
+      "name": "rdp_bar_stop_all",
+      "value": "全部停止"
+    },
+    {
+      "name": "rdp_bar_title",
+      "value": "RDP 转发中"
+    },
+    {
+      "name": "rdp_forwarding",
+      "value": "已经由设备把 %1$s 转发到本机端口 %2$d，用完请在底部停止转发"
+    },
+    {
+      "name": "rdp_forwards",
+      "value": "RDP 转发"
+    },
+    {
+      "name": "rdp_info",
+      "value": "用微软 Windows App 打开。经由设备时，本机先通过那台设备转发到目标的 RDP 端口；密码不经链接传递，请在 Windows App 里输入。"
+    },
+    {
+      "name": "rdp_noclient_body",
+      "value": "打开 RDP 主机需要微软的 Windows App（原 Microsoft Remote Desktop）。请从 Play 商店免费安装后再点连接。"
+    },
+    {
+      "name": "rdp_noclient_store",
+      "value": "前往 Play 商店"
+    },
+    {
+      "name": "rdp_noclient_title",
+      "value": "没有找到远程桌面应用"
+    },
+    {
+      "name": "refresh",
+      "value": "刷新"
+    },
+    {
+      "name": "remove_device_message",
+      "value": "从账号中移除 %s？该设备会被远程退出登录。"
+    },
+    {
+      "name": "rename",
+      "value": "重命名"
+    },
+    {
+      "name": "retry",
+      "value": "重试"
+    },
+    {
+      "name": "risk_dangerous",
+      "value": "危险"
+    },
+    {
+      "name": "risk_forbidden",
+      "value": "禁止"
+    },
+    {
+      "name": "risk_normal",
+      "value": "常规"
+    },
+    {
+      "name": "risk_read",
+      "value": "只读"
+    },
+    {
+      "name": "risk_unknown",
+      "value": "无法判定"
+    },
+    {
+      "name": "run",
+      "value": "执行"
+    },
+    {
+      "name": "save",
+      "value": "保存"
+    },
+    {
+      "name": "search",
+      "value": "搜索"
+    },
+    {
+      "name": "search_empty",
+      "value": "没有匹配的结果"
+    },
+    {
+      "name": "secret_hint",
+      "value": "密码"
+    },
+    {
+      "name": "secret_info",
+      "value": "输入的内容直接发到被控端，不会交给大模型，也不会保存在对话里。"
+    },
+    {
+      "name": "secret_prompt_title",
+      "value": "需要输入"
+    },
+    {
+      "name": "secret_provide",
+      "value": "输入密码"
+    },
+    {
+      "name": "secret_provided",
+      "value": "已提供"
+    },
+    {
+      "name": "secret_title",
+      "value": "需要密码"
+    },
+    {
+      "name": "select_item",
+      "value": "选择左侧的一项"
+    },
+    {
+      "name": "session_minimize",
+      "value": "收起"
+    },
+    {
+      "name": "session_none",
+      "value": "没有打开的会话"
+    },
+    {
+      "name": "session_revoked",
+      "value": "登录已失效，请重新登录"
+    },
+    {
+      "name": "session_title",
+      "value": "会话"
+    },
+    {
+      "name": "settings_about",
+      "value": "关于"
+    },
+    {
+      "name": "settings_about_app",
+      "value": "关于 LemonGalaxy"
+    },
+    {
+      "name": "settings_account",
+      "value": "账号"
+    },
+    {
+      "name": "settings_account_security",
+      "value": "账号与安全"
+    },
+    {
+      "name": "settings_ai_assistant",
+      "value": "AI 助手"
+    },
+    {
+      "name": "settings_app_lock",
+      "value": "应用锁"
+    },
+    {
+      "name": "settings_app_lock_on",
+      "value": "应用锁已开启"
+    },
+    {
+      "name": "settings_appearance",
+      "value": "外观"
+    },
+    {
+      "name": "settings_ask_resume",
+      "value": "有保留的会话时询问接续"
+    },
+    {
+      "name": "settings_change_password",
+      "value": "修改密码"
+    },
+    {
+      "name": "settings_display_name",
+      "value": "显示名"
+    },
+    {
+      "name": "settings_dynamic_color",
+      "value": "动态取色"
+    },
+    {
+      "name": "settings_dynamic_color_info",
+      "value": "使用壁纸的颜色（Android 12 及以上），开启后上面的配色不再生效。"
+    },
+    {
+      "name": "settings_general",
+      "value": "通用"
+    },
+    {
+      "name": "settings_group_accent",
+      "value": "配色"
+    },
+    {
+      "name": "settings_group_default_ai_mode",
+      "value": "默认权限档位"
+    },
+    {
+      "name": "settings_group_default_input",
+      "value": "默认操作方式"
+    },
+    {
+      "name": "settings_group_default_quality",
+      "value": "默认画质"
+    },
+    {
+      "name": "settings_group_font_size",
+      "value": "字号"
+    },
+    {
+      "name": "settings_group_info",
+      "value": "信息"
+    },
+    {
+      "name": "settings_group_input",
+      "value": "输入"
+    },
+    {
+      "name": "settings_group_more",
+      "value": "更多"
+    },
+    {
+      "name": "settings_group_sign_in",
+      "value": "登录"
+    },
+    {
+      "name": "settings_group_terminal_colors",
+      "value": "配色"
+    },
+    {
+      "name": "settings_harmony_no_perms",
+      "value": "扫码用系统扫码界面，不需要相机权限。"
+    },
+    {
+      "name": "settings_language",
+      "value": "语言"
+    },
+    {
+      "name": "settings_logout",
+      "value": "退出登录"
+    },
+    {
+      "name": "settings_perm_missing",
+      "value": "%d 项未授权"
+    },
+    {
+      "name": "settings_permissions",
+      "value": "系统权限"
+    },
+    {
+      "name": "settings_privacy",
+      "value": "隐私"
+    },
+    {
+      "name": "settings_privacy_permissions",
+      "value": "隐私与权限"
+    },
+    {
+      "name": "settings_remote_ai",
+      "value": "远程与 AI"
+    },
+    {
+      "name": "settings_remote_desktop",
+      "value": "远程桌面"
+    },
+    {
+      "name": "settings_scan_login",
+      "value": "扫码登录其他设备"
+    },
+    {
+      "name": "settings_server",
+      "value": "服务器"
+    },
+    {
+      "name": "settings_terminal",
+      "value": "终端"
+    },
+    {
+      "name": "settings_tf_authenticators",
+      "value": "%d 个验证器"
+    },
+    {
+      "name": "settings_tf_card_off",
+      "value": "两步验证未开启"
+    },
+    {
+      "name": "settings_tf_card_on",
+      "value": "两步验证已开启"
+    },
+    {
+      "name": "settings_tf_turn_on",
+      "value": "开启"
+    },
+    {
+      "name": "settings_tf_value_off",
+      "value": "未开启两步验证"
+    },
+    {
+      "name": "settings_tf_value_on",
+      "value": "已开启两步验证"
+    },
+    {
+      "name": "settings_theme",
+      "value": "主题"
+    },
+    {
+      "name": "settings_title",
+      "value": "设置"
+    },
+    {
+      "name": "settings_two_factor",
+      "value": "两步验证"
+    },
+    {
+      "name": "settings_username",
+      "value": "用户名"
+    },
+    {
+      "name": "settings_version_fmt",
+      "value": "版本 %s"
+    },
+    {
+      "name": "snippets_empty",
+      "value": "还没有片段"
+    },
+    {
+      "name": "snippets_info",
+      "value": "片段是常用命令。在终端里点片段键，可以直接执行，或只插入不回车。"
+    },
+    {
+      "name": "snippets_insert",
+      "value": "插入"
+    },
+    {
+      "name": "snippets_run",
+      "value": "执行"
+    },
+    {
+      "name": "snippets_search",
+      "value": "搜索片段"
+    },
+    {
+      "name": "snippets_title",
+      "value": "片段"
+    },
+    {
+      "name": "sort_descending",
+      "value": "倒序"
+    },
+    {
+      "name": "sort_modified",
+      "value": "修改时间"
+    },
+    {
+      "name": "sort_name",
+      "value": "名称"
+    },
+    {
+      "name": "sort_size",
+      "value": "大小"
+    },
+    {
+      "name": "ssh_connected",
+      "value": "已连接"
+    },
+    {
+      "name": "ssh_via",
+      "value": "连接路径"
+    },
+    {
+      "name": "ssh_via_device",
+      "value": "经设备 %s"
+    },
+    {
+      "name": "ssh_via_direct",
+      "value": "直连"
+    },
+    {
+      "name": "ssh_via_host",
+      "value": "经 SSH 主机 %s"
+    },
+    {
+      "name": "state_connecting",
+      "value": "连接中…"
+    },
+    {
+      "name": "state_logged_out",
+      "value": "未登录"
+    },
+    {
+      "name": "state_offline",
+      "value": "离线"
+    },
+    {
+      "name": "state_online",
+      "value": "在线"
+    },
+    {
+      "name": "status_info",
+      "value": "绿色：经服务器在线。蓝色：在局域网内发现（服务器连不上也能连）。灰色：离线。"
+    },
+    {
+      "name": "status_lan",
+      "value": "局域网可见"
+    },
+    {
+      "name": "status_last_seen",
+      "value": "%s在线"
+    },
+    {
+      "name": "status_offline",
+      "value": "离线"
+    },
+    {
+      "name": "status_online",
+      "value": "在线"
+    },
+    {
+      "name": "status_this_device",
+      "value": "本机"
+    },
+    {
+      "name": "terminal_attach",
+      "value": "接续"
+    },
+    {
+      "name": "terminal_attached_elsewhere",
+      "value": "在别处使用中"
+    },
+    {
+      "name": "terminal_connecting",
+      "value": "正在连接…"
+    },
+    {
+      "name": "terminal_detach",
+      "value": "断开（保留会话）"
+    },
+    {
+      "name": "terminal_detached_state",
+      "value": "未连接"
+    },
+    {
+      "name": "terminal_disconnected",
+      "value": "已断开"
+    },
+    {
+      "name": "terminal_exited",
+      "value": "会话已结束"
+    },
+    {
+      "name": "terminal_exited_code",
+      "value": "会话已结束（退出码 %d）"
+    },
+    {
+      "name": "terminal_font_bigger",
+      "value": "放大字号"
+    },
+    {
+      "name": "terminal_font_smaller",
+      "value": "缩小字号"
+    },
+    {
+      "name": "terminal_hide_keyboard",
+      "value": "收起键盘"
+    },
+    {
+      "name": "terminal_input_box",
+      "value": "输入框"
+    },
+    {
+      "name": "terminal_input_hint",
+      "value": "输入命令"
+    },
+    {
+      "name": "terminal_keyboard",
+      "value": "键盘"
+    },
+    {
+      "name": "terminal_kill",
+      "value": "结束会话"
+    },
+    {
+      "name": "terminal_kill_message",
+      "value": "会话里正在运行的程序会被终止。"
+    },
+    {
+      "name": "terminal_kill_title",
+      "value": "结束这个会话？"
+    },
+    {
+      "name": "terminal_new_session",
+      "value": "新建会话"
+    },
+    {
+      "name": "terminal_no_remote_sessions",
+      "value": "这台设备上没有其他会话"
+    },
+    {
+      "name": "terminal_reconnect",
+      "value": "重新连接"
+    },
+    {
+      "name": "terminal_remote_sessions",
+      "value": "%s 上的会话"
+    },
+    {
+      "name": "terminal_resume_title",
+      "value": "接续会话"
+    },
+    {
+      "name": "terminal_send",
+      "value": "发送"
+    },
+    {
+      "name": "terminal_sessions",
+      "value": "会话"
+    },
+    {
+      "name": "terminal_sessions_info",
+      "value": "断开后会话仍在被控端运行，换一台手机或电脑连上来可以接着用。"
+    },
+    {
+      "name": "terminal_snippets",
+      "value": "片段"
+    },
+    {
+      "name": "terminal_title",
+      "value": "终端"
+    },
+    {
+      "name": "terminal_voice",
+      "value": "语音输入"
+    },
+    {
+      "name": "tf_off",
+      "value": "未开启"
+    },
+    {
+      "name": "tf_on",
+      "value": "已开启"
+    },
+    {
+      "name": "theme_dark",
+      "value": "深色"
+    },
+    {
+      "name": "theme_light",
+      "value": "浅色"
+    },
+    {
+      "name": "theme_system",
+      "value": "跟随系统"
+    },
+    {
+      "name": "time_days_ago",
+      "value": "%d 天前"
+    },
+    {
+      "name": "time_hours_ago",
+      "value": "%d 小时前"
+    },
+    {
+      "name": "time_just_now",
+      "value": "刚刚"
+    },
+    {
+      "name": "time_minutes_ago",
+      "value": "%d 分钟前"
+    },
+    {
+      "name": "tool_allowed_by",
+      "value": "已由你允许"
+    },
+    {
+      "name": "tool_app_action",
+      "value": "执行控件动作"
+    },
+    {
+      "name": "tool_app_click",
+      "value": "点击"
+    },
+    {
+      "name": "tool_app_key",
+      "value": "按键"
+    },
+    {
+      "name": "tool_app_list",
+      "value": "查看应用"
+    },
+    {
+      "name": "tool_app_open",
+      "value": "打开应用"
+    },
+    {
+      "name": "tool_app_scroll",
+      "value": "滚动"
+    },
+    {
+      "name": "tool_app_set_value",
+      "value": "设置控件值"
+    },
+    {
+      "name": "tool_app_state",
+      "value": "读取应用界面"
+    },
+    {
+      "name": "tool_app_type",
+      "value": "输入文字"
+    },
+    {
+      "name": "tool_awaiting",
+      "value": "等待确认"
+    },
+    {
+      "name": "tool_denied",
+      "value": "已拒绝"
+    },
+    {
+      "name": "tool_detail",
+      "value": "参数"
+    },
+    {
+      "name": "tool_done",
+      "value": "完成"
+    },
+    {
+      "name": "tool_edit_file",
+      "value": "改文件"
+    },
+    {
+      "name": "tool_failed",
+      "value": "失败"
+    },
+    {
+      "name": "tool_hide_output",
+      "value": "收起输出"
+    },
+    {
+      "name": "tool_keyboard",
+      "value": "键盘"
+    },
+    {
+      "name": "tool_list_devices",
+      "value": "查看设备与主机"
+    },
+    {
+      "name": "tool_list_dir",
+      "value": "列目录"
+    },
+    {
+      "name": "tool_list_port_forwards",
+      "value": "查看端口映射"
+    },
+    {
+      "name": "tool_list_snippets",
+      "value": "查看命令片段"
+    },
+    {
+      "name": "tool_model_reason",
+      "value": "模型说明"
+    },
+    {
+      "name": "tool_mouse",
+      "value": "鼠标"
+    },
+    {
+      "name": "tool_output",
+      "value": "输出"
+    },
+    {
+      "name": "tool_read_file",
+      "value": "读文件"
+    },
+    {
+      "name": "tool_reasons",
+      "value": "判定原因"
+    },
+    {
+      "name": "tool_recent_activity",
+      "value": "查看连接记录"
+    },
+    {
+      "name": "tool_result",
+      "value": "结果"
+    },
+    {
+      "name": "tool_risk",
+      "value": "风险"
+    },
+    {
+      "name": "tool_run_command",
+      "value": "执行命令"
+    },
+    {
+      "name": "tool_running",
+      "value": "执行中"
+    },
+    {
+      "name": "tool_screenshot",
+      "value": "截图"
+    },
+    {
+      "name": "tool_search_files",
+      "value": "搜索文件"
+    },
+    {
+      "name": "tool_show_all",
+      "value": "显示全部 %d 行"
+    },
+    {
+      "name": "tool_show_output",
+      "value": "展开输出"
+    },
+    {
+      "name": "tool_system_info",
+      "value": "系统概况"
+    },
+    {
+      "name": "tool_terminal",
+      "value": "终端"
+    },
+    {
+      "name": "tool_transfer",
+      "value": "传文件"
+    },
+    {
+      "name": "tool_ui_tree",
+      "value": "读控件树"
+    },
+    {
+      "name": "tool_update_plan",
+      "value": "任务清单"
+    },
+    {
+      "name": "tool_use_app",
+      "value": "操作应用"
+    },
+    {
+      "name": "tool_use_target",
+      "value": "连接设备"
+    },
+    {
+      "name": "tool_wait",
+      "value": "等待"
+    },
+    {
+      "name": "tool_web_fetch",
+      "value": "读取网页"
+    },
+    {
+      "name": "tool_write_file",
+      "value": "写文件"
+    },
+    {
+      "name": "totp_add",
+      "value": "添加验证器"
+    },
+    {
+      "name": "totp_add_done",
+      "value": "完成添加"
+    },
+    {
+      "name": "totp_added_toast",
+      "value": "已添加验证器"
+    },
+    {
+      "name": "totp_any_code",
+      "value": "任一个验证器的验证码"
+    },
+    {
+      "name": "totp_auth_added",
+      "value": "添加于 %s"
+    },
+    {
+      "name": "totp_auth_default_name",
+      "value": "验证器"
+    },
+    {
+      "name": "totp_auth_last_used",
+      "value": "最近使用 %s"
+    },
+    {
+      "name": "totp_auth_never_used",
+      "value": "还没用来登录过"
+    },
+    {
+      "name": "totp_current_code",
+      "value": "已有验证器的验证码"
+    },
+    {
+      "name": "totp_disable",
+      "value": "关闭"
+    },
+    {
+      "name": "totp_disable_message",
+      "value": "关闭后会删除全部验证器，登录时不再需要验证码。请输入任一个验证器的验证码。"
+    },
+    {
+      "name": "totp_disable_prompt",
+      "value": "输入当前的验证码以关闭。"
+    },
+    {
+      "name": "totp_disable_title",
+      "value": "关闭两步验证"
+    },
+    {
+      "name": "totp_disabled_toast",
+      "value": "两步验证已关闭"
+    },
+    {
+      "name": "totp_enable",
+      "value": "开启"
+    },
+    {
+      "name": "totp_enabled_toast",
+      "value": "两步验证已开启"
+    },
+    {
+      "name": "totp_err_current_invalid",
+      "value": "已有验证器的验证码不正确"
+    },
+    {
+      "name": "totp_err_invalid",
+      "value": "验证码不正确"
+    },
+    {
+      "name": "totp_err_last",
+      "value": "这个账号要求开启两步验证，不能删除最后一个验证器"
+    },
+    {
+      "name": "totp_name",
+      "value": "名字"
+    },
+    {
+      "name": "totp_name_placeholder",
+      "value": "如 iPhone、工作手机"
+    },
+    {
+      "name": "totp_new_code",
+      "value": "新验证器显示的 6 位验证码"
+    },
+    {
+      "name": "totp_open_authenticator",
+      "value": "在验证器中打开"
+    },
+    {
+      "name": "totp_open_failed",
+      "value": "没有能打开这个链接的验证器应用"
+    },
+    {
+      "name": "totp_qr_desc",
+      "value": "供验证器 App 扫描的二维码"
+    },
+    {
+      "name": "totp_remove_last_message",
+      "value": "删除最后一个验证器会关闭两步验证。"
+    },
+    {
+      "name": "totp_remove_message",
+      "value": "删除后这台手机上的验证码不能再用来登录。"
+    },
+    {
+      "name": "totp_remove_title",
+      "value": "删除验证器「%s」？"
+    },
+    {
+      "name": "totp_removed_toast",
+      "value": "已删除验证器"
+    },
+    {
+      "name": "totp_secret",
+      "value": "密钥"
+    },
+    {
+      "name": "totp_section_info",
+      "value": "每台手机上的验证器 App 各扫一个二维码，登录时任一台的验证码都可以用。丢了一台手机时只删那一台。"
+    },
+    {
+      "name": "totp_setup_info",
+      "value": "把这个密钥添加到身份验证器应用（或在装有验证器的设备上打开链接），再填入它显示的 6 位验证码。"
+    },
+    {
+      "name": "totp_setup_title",
+      "value": "开启两步验证"
+    },
+    {
+      "name": "totp_six_digits",
+      "value": "6 位数字"
+    },
+    {
+      "name": "totp_status",
+      "value": "状态"
+    },
+    {
+      "name": "totp_status_on",
+      "value": "已开启 · %d 个验证器"
+    },
+    {
+      "name": "transfer_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "transfer_cancelled",
+      "value": "已取消"
+    },
+    {
+      "name": "transfer_clear_finished",
+      "value": "清除已完成"
+    },
+    {
+      "name": "transfer_done",
+      "value": "已完成"
+    },
+    {
+      "name": "transfer_failed",
+      "value": "失败：%s"
+    },
+    {
+      "name": "transfer_from",
+      "value": "来自 %s"
+    },
+    {
+      "name": "transfer_pause",
+      "value": "暂停"
+    },
+    {
+      "name": "transfer_paused",
+      "value": "已暂停"
+    },
+    {
+      "name": "transfer_queued",
+      "value": "等待中"
+    },
+    {
+      "name": "transfer_resume",
+      "value": "继续"
+    },
+    {
+      "name": "transfer_retry",
+      "value": "重试"
+    },
+    {
+      "name": "transfer_to",
+      "value": "到 %s"
+    },
+    {
+      "name": "transfers_empty",
+      "value": "没有传输任务"
+    },
+    {
+      "name": "trust_15",
+      "value": "15 分钟"
+    },
+    {
+      "name": "trust_60",
+      "value": "1 小时"
+    },
+    {
+      "name": "trust_conversation",
+      "value": "本对话"
+    },
+    {
+      "name": "trust_unlimited",
+      "value": "不限"
+    },
+    {
+      "name": "update_available_short",
+      "value": "有新版本 %1$s，点按查看"
+    },
+    {
+      "name": "update_check",
+      "value": "检查更新"
+    },
+    {
+      "name": "update_check_failed",
+      "value": "检查更新失败：%1$s"
+    },
+    {
+      "name": "update_checking",
+      "value": "正在检查更新…"
+    },
+    {
+      "name": "update_download",
+      "value": "下载并安装"
+    },
+    {
+      "name": "update_download_failed",
+      "value": "下载失败：%1$s"
+    },
+    {
+      "name": "update_downloaded",
+      "value": "安装包已下载并通过校验，正在打开系统安装器。"
+    },
+    {
+      "name": "update_downloaded_short",
+      "value": "%1$s 已下载，点按安装"
+    },
+    {
+      "name": "update_downloading",
+      "value": "已下载 %1$s / %2$s"
+    },
+    {
+      "name": "update_downloading_short",
+      "value": "正在下载 %1$s（%2$d%%）"
+    },
+    {
+      "name": "update_idle",
+      "value": "当前版本 %1$s"
+    },
+    {
+      "name": "update_install",
+      "value": "安装"
+    },
+    {
+      "name": "update_install_failed",
+      "value": "无法打开安装器：%1$s"
+    },
+    {
+      "name": "update_later",
+      "value": "稍后"
+    },
+    {
+      "name": "update_no_notes",
+      "value": "这个版本没有填写更新说明"
+    },
+    {
+      "name": "update_notes",
+      "value": "更新说明"
+    },
+    {
+      "name": "update_title",
+      "value": "发现新版本"
+    },
+    {
+      "name": "update_unknown_body",
+      "value": "系统还没允许 LemonGalaxy 安装应用。请在接下来的设置页打开「允许来自此来源的应用」，回来后再点「安装」。"
+    },
+    {
+      "name": "update_unknown_settings",
+      "value": "去设置"
+    },
+    {
+      "name": "update_unknown_title",
+      "value": "需要允许安装应用"
+    },
+    {
+      "name": "update_up_to_date",
+      "value": "已是最新版本（%1$s）"
+    },
+    {
+      "name": "update_verified",
+      "value": "已验证发布签名，下载后还会核对 SHA-256。"
+    },
+    {
+      "name": "update_versions",
+      "value": "当前 %1$s → 新版本 %2$s"
+    },
+    {
+      "name": "upgrade_action",
+      "value": "升级被控端"
+    },
+    {
+      "name": "upgrade_badge",
+      "value": "可升级"
+    },
+    {
+      "name": "upgrade_badge_done",
+      "value": "已升级"
+    },
+    {
+      "name": "upgrade_badge_failed",
+      "value": "升级失败"
+    },
+    {
+      "name": "upgrade_badge_percent",
+      "value": "升级中 %1$d%%"
+    },
+    {
+      "name": "upgrade_badge_restarting",
+      "value": "正在重启"
+    },
+    {
+      "name": "upgrade_badge_running",
+      "value": "升级中"
+    },
+    {
+      "name": "upgrade_done",
+      "value": "已升级到 %1$s"
+    },
+    {
+      "name": "upgrade_done_plain",
+      "value": "已升级"
+    },
+    {
+      "name": "upgrade_eta",
+      "value": "约剩 %1$s"
+    },
+    {
+      "name": "upgrade_eta_minutes",
+      "value": "%1$d 分钟"
+    },
+    {
+      "name": "upgrade_eta_seconds",
+      "value": "%1$d 秒"
+    },
+    {
+      "name": "upgrade_failed_reason",
+      "value": "升级失败：%1$s"
+    },
+    {
+      "name": "upgrade_installing",
+      "value": "正在升级到 %1$s"
+    },
+    {
+      "name": "upgrade_installing_to",
+      "value": "升级到 %1$s"
+    },
+    {
+      "name": "upgrade_latest",
+      "value": "已是最新版本"
+    },
+    {
+      "name": "upgrade_need_online",
+      "value": "设备在线时才能升级"
+    },
+    {
+      "name": "upgrade_new_version",
+      "value": "新版本 %1$s"
+    },
+    {
+      "name": "upgrade_requesting",
+      "value": "正在请求升级"
+    },
+    {
+      "name": "upgrade_restarting_detail",
+      "value": "对方已断开，正在替换并重启"
+    },
+    {
+      "name": "upgrade_step_download",
+      "value": "下载"
+    },
+    {
+      "name": "upgrade_step_install",
+      "value": "安装"
+    },
+    {
+      "name": "upgrade_step_online",
+      "value": "以新版本上线"
+    },
+    {
+      "name": "upgrade_step_restart",
+      "value": "重启"
+    },
+    {
+      "name": "use_default",
+      "value": "跟随设置"
+    },
+    {
+      "name": "wake_failed",
+      "value": "远程开机失败：%1$s"
+    },
+    {
+      "name": "wake_info",
+      "value": "由与目标设备同一网络的本机或另一台在线设备代发唤醒包（Wake-on-LAN）。需要先在目标设备的主板 BIOS / UEFI 或网卡设置里开启网络唤醒，并保持通电和网线连接；部分设备完全关机后无法唤醒。"
+    },
+    {
+      "name": "wake_sent_local",
+      "value": "已从本机发送唤醒包"
+    },
+    {
+      "name": "wake_sent_via",
+      "value": "已发送唤醒包（经 %1$s）"
+    },
+    {
+      "name": "wake_this_device",
+      "value": "本机"
+    }
+  ]
+}

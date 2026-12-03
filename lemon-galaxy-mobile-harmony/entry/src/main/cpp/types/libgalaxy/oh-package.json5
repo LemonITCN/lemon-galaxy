@@ -1,0 +1,6 @@
+{
+  "name": "libgalaxy.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "LemonGalaxy 内核（Rust，galaxy-ohos 适配层）"
+}

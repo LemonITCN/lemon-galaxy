@@ -825,6 +825,46 @@ jobs:
           path: out/LemonGalaxy-Android.apk
           if-no-files-found: error
 
+  harmony:
+    # 鸿蒙端只在 CI 里编内核适配层 libgalaxy.so（Rust → aarch64-unknown-linux-ohos，用开源的 OpenHarmony SDK），
+    # 保证内核改动不会把鸿蒙编坏。HAP 要 HarmonyOS SDK（华为账号下载、没有官方 CI 镜像）和开发者签名，
+    # 在本机用 lemon-galaxy-mobile-harmony/scripts/build.sh 出包，不进 Release。
+    name: 鸿蒙内核适配层
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: 准备工具链
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add aarch64-unknown-linux-ohos
+      - name: OpenHarmony SDK（native）
+        id: ohos
+        uses: openharmony-rs/setup-ohos-sdk@v1.0.1
+        with:
+          version: '5.0.2'
+          components: 'native'
+          fixup-path: true
+          mirror: false
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            lemon-galaxy-mobile-harmony/native/target
+          key: harmony-${{ hashFiles('Cargo.lock', 'lemon-galaxy-mobile-harmony/native/galaxy-ohos/Cargo.lock') }}
+          restore-keys: harmony-
+      - name: 编译 libgalaxy.so
+        # OHOS_NDK_HOME 由上一步写进环境（native 目录的上一级）
+        working-directory: lemon-galaxy-mobile-harmony
+        run: |
+          scripts/build-native.sh
+          mkdir -p ../out && cp entry/libs/arm64-v8a/libgalaxy.so ../out/libgalaxy-ohos-arm64.so
+      - uses: actions/upload-artifact@v7
+        with:
+          name: harmony-native
+          path: out/libgalaxy-ohos-arm64.so
+          if-no-files-found: error
+
   release:
     name: 发布
     # Windows 被控端还在打磨：它失败时照常发布，只是不带 Windows 文件

@@ -1,0 +1,38 @@
+{
+  "module_desc": {
+    "en": "LemonGalaxy remote control",
+    "zh": "LemonGalaxy 远程控制"
+  },
+  "EntryAbility_desc": {
+    "en": "Devices, remote desktop and terminal",
+    "zh": "设备、远程桌面与终端"
+  },
+  "EntryAbility_label": {
+    "en": "LemonGalaxy",
+    "zh": "LemonGalaxy"
+  },
+  "perm_camera_reason": {
+    "en": "Scan sign-in and server QR codes",
+    "zh": "扫描登录二维码与服务器地址二维码"
+  },
+  "totp_open_failed": {
+    "en": "No authenticator app can open this link",
+    "zh": "没有能打开这个链接的验证器应用"
+  },
+  "error_generic": {
+    "en": "Something went wrong",
+    "zh": "出错了"
+  },
+  "settings_username": {
+    "en": "Username",
+    "zh": "用户名"
+  },
+  "settings_harmony_no_perms": {
+    "en": "LemonGalaxy uses the system scanner and needs no camera permission.",
+    "zh": "扫码用系统扫码界面，不需要相机权限。"
+  },
+  "licenses_harmony_core": {
+    "en": "LemonGalaxy core (Rust): tokio, rustls, quinn, ring, russh, vt100 and others",
+    "zh": "LemonGalaxy 内核（Rust）：tokio、rustls、quinn、ring、russh、vt100 等"
+  }
+}

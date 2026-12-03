@@ -1,6 +1,7 @@
 # 内核接口（galaxy-ffi）
 
-Rust 内核通过 uniffi 0.32.0 导出给各端原生界面：Swift（macOS / iOS）、Kotlin（Android）、C#（Windows 主控端，用 tools/uniffi-bindgen-cs 生成，`scripts/gen-csharp-bindings.sh`）。三种生成器必须对应同一个 uniffi 版本，升级时一起升。
+Rust 内核通过 uniffi 0.32.0 导出给各端原生界面：Swift（macOS / iOS）、Kotlin（Android）、C#（Windows 主控端，用 tools/uniffi-bindgen-cs 生成，`scripts/gen-csharp-bindings.sh`）。
+鸿蒙（ArkTS）没有 uniffi 生成器：`lemon-galaxy-mobile-harmony/native/galaxy-ohos` 把 galaxy-ffi 当 Rust 库直接调用、用 napi-ohos 导出一层精简接口（类型见同目录 `entry/src/main/cpp/types/libgalaxy/index.d.ts`），给内核加接口时鸿蒙要用到的话在那里补一层。三种生成器必须对应同一个 uniffi 版本，升级时一起升。
 **以源码为准**：`lemon-galaxy-common-rust/galaxy-ffi/src/`（`types.rs` 记录与枚举、`callbacks.rs` 回调接口、`client.rs` / `session.rs` / `agent.rs` / `host.rs` 对象）。本文件是概览。
 
 约定：
@@ -228,4 +229,5 @@ macOS 用 CGVirtualDisplay 实现（`Platform/VirtualDisplays.swift`），安卓
 ## 6. 构建
 
 - Apple：`scripts/build-ffi-apple.sh [--debug] [--ios]` 生成 `lemon-galaxy-control-macos/Vendor/LemonGalaxyCore.xcframework` 与 `Sources/LemonGalaxy/Core/Generated/galaxy_ffi.swift`。
+- 鸿蒙：`lemon-galaxy-mobile-harmony/scripts/build-native.sh` 编 `aarch64-unknown-linux-ohos` 的 `libgalaxy.so`（单独的 Cargo 工作区）。
 - Android：Gradle 任务按 ABI 调 `cargo build -p galaxy-ffi --release --target <abi>`，再用 `target/<profile>/uniffi-bindgen generate --library ... --language kotlin` 生成 `uniffi/galaxy_ffi/galaxy_ffi.kt`。

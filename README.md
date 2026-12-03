@@ -18,7 +18,7 @@
 |---|---|---|
 | 主控端（control） | 控制别的设备，同时自己也能被控；只能登录一个账号 | macOS、Windows |
 | 被控端（worker） | 只被控制，体积小；可以同时登录多个账号，出现在每个账号的设备列表里 | Linux、Windows、macOS：都有桌面端（窗口 + 托盘 / 菜单栏）；Linux、Windows 另有 CLI（命令行单文件，服务器、批量部署用）。桌面端与 CLI 是同一个被控服务 |
-| 手机端（mobile） | 只控制，也能用 AI | 安卓、iOS |
+| 手机端（mobile） | 只控制，也能用 AI | 安卓、iOS、鸿蒙（HarmonyOS NEXT） |
 
 ## 支持的系统
 
@@ -62,7 +62,7 @@
 | `lemon-galaxy-server/` | 服务器（Rust）与 Web 管理后台（Vue 3，打进同一个可执行文件） |
 | `lemon-galaxy-worker-linux/`、`lemon-galaxy-worker-windows/`、`lemon-galaxy-worker-macos/` | 被控端（Linux、Windows 的 `gui/` 是桌面端的界面，设计见 `docs/linux-desktop.md` 与 `docs/spec.md` 3.0.2；macOS 被控端就是桌面端，菜单栏应用） |
 | `lemon-galaxy-control-macos/`、`lemon-galaxy-control-windows/` | 主控端（SwiftUI、WPF） |
-| `lemon-galaxy-mobile-android/`、`lemon-galaxy-mobile-ios/` | 手机端（Kotlin + Compose、SwiftUI） |
+| `lemon-galaxy-mobile-android/`、`lemon-galaxy-mobile-ios/`、`lemon-galaxy-mobile-harmony/` | 手机端（Kotlin + Compose、SwiftUI、ArkTS + ArkUI；鸿蒙的内核接入见其 README） |
 | `scripts/` | 构建与测试脚本 |
 | `tools/` | 生成 C# 绑定的工具 |
 
@@ -81,6 +81,7 @@ cargo build -p lemon-galaxy-server -p lemon-galaxy-worker-linux -p galaxy-dev &&
 
 - Mac：`scripts/build-ffi-apple.sh` 编内核，再 `lemon-galaxy-control-macos/scripts/build.sh [--dmg]`。
 - 安卓：`cd lemon-galaxy-mobile-android && ./gradlew assembleRelease`（会自动编内核并生成绑定）。
+- 鸿蒙：`cd lemon-galaxy-mobile-harmony && scripts/build.sh`（要 DevEco Studio 与华为账号生成的签名，见该目录 README）。
 - Windows：在 Mac 上可用 `scripts/check-windows.sh` 交叉检查（`TARGET=i686-pc-windows-gnullvm` 查 32 位）；正式包由 GitHub Actions 在 Windows 上用 MSVC 编译，老系统兼容版用 `scripts/build-windows-legacy.sh`（nightly 的 win7 目标 + YY-Thunks / VC-LTL5，并核对导入表）。
 - 应用图标：所有端（主控端、被控端、手机、服务器网页）用同一个图标，按 Mac 主控端的标志画。图标文件都由 `scripts/icons/make_icons.py` 生成（macOS 上跑，要 rsvg-convert 与 Pillow），改画法后重跑并一起提交；各端界面里自绘的标志（AppMark / BrandLogo）用同一组尺寸和颜色。
 

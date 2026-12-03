@@ -1,0 +1,20 @@
+{
+  "apiType": "stageMode",
+  "buildOption": {
+    "nativeLib": {
+      // libs/arm64-v8a/libgalaxy.so 由 scripts/build-native.sh 用 Rust 交叉编译生成（不入库）
+      "debugSymbol": { "strip": false }
+    }
+  },
+  "buildOptionSet": [
+    {
+      "name": "release",
+      "arkOptions": {
+        "obfuscation": { "ruleOptions": { "enable": false } }
+      }
+    }
+  ],
+  "targets": [
+    { "name": "default" }
+  ]
+}

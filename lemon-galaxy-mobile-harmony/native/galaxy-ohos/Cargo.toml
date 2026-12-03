@@ -1,0 +1,39 @@
+[package]
+name = "galaxy-ohos"
+description = "LemonGalaxy 内核的鸿蒙（HarmonyOS NEXT）NAPI 适配层：把 galaxy-ffi 当 Rust 库再包一层导出给 ArkTS"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+# 产物 libgalaxy.so，ArkTS 里 import galaxy from 'libgalaxy.so'
+name = "galaxy"
+
+[dependencies]
+galaxy-ffi = { path = "../../../lemon-galaxy-common-rust/galaxy-ffi" }
+napi-ohos = { version = "1.2", default-features = false, features = ["napi8", "async", "tokio_rt"] }
+napi-derive-ohos = "1.2"
+tracing = "0.1"
+serde_json = "1"
+parking_lot = "0.12"
+chacha20poly1305 = "0.10"
+rand = "0.8"
+hex = "0.4"
+
+[build-dependencies]
+napi-build-ohos = "1.2"
+
+# 单独的工作区：不进仓库根工作区，别的端编内核时不会碰到这个只在鸿蒙上能链接的库
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "unwind"
+
+[profile.dev.package."*"]
+opt-level = 2

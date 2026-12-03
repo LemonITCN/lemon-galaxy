@@ -1,0 +1,38 @@
+{
+  "app": {
+    // 签名按开发者各自生成：DevEco Studio > File > Project Structure > Signing Configs >
+    // 勾选「Automatically generate signature」（华为账号）。生成的配置会写进这里，含本机路径与加密口令，不要提交
+    // 把生成的 material 挪到 signing.local.json（不入库，格式见 scripts/build.sh），这里保持空数组；hvigorfile.ts 构建时注入。
+    "signingConfigs": [],
+    "products": [
+      {
+        "name": "default",
+        "compatibleSdkVersion": "5.0.2(14)",
+        "targetSdkVersion": "6.0.2(22)",
+        "runtimeOS": "HarmonyOS"
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

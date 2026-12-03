@@ -27,6 +27,8 @@ pub use callbacks::*;
 pub use client::*;
 pub use host::*;
 pub use mcp::*;
+// 鸿蒙适配层（lemon-galaxy-mobile-harmony/native/galaxy-ohos）把内核当 Rust 库用，终端要直接用屏幕模型
+pub use screen::{TermLine, TermMouseMode, TermScreenState, TermSpan, TerminalScreen};
 pub use session::*;
 pub use ssh::{SshInfo, SshSession};
 pub use types::*;
