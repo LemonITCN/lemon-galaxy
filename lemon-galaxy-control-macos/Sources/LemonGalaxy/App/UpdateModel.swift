@@ -20,7 +20,9 @@ final class UpdateModel: ObservableObject {
         case failed(String)
     }
 
-    @Published var state: State = .idle
+    @Published var state: State = .idle { didSet { reportProgress() } }
+    /// 这一轮是要装的（远程升级、点了「立即更新」）：只有这时才把进度报给服务器（后台预先下载不算升级）
+    private var installIntent = false
     /// 已知的新版本（设置图标的小红点）；直到换成新版本重新启动前一直保留
     @Published var available: UpdateInfo? {
         // 侧栏、设置导航观察的是 AppModel：小红点跟着变
@@ -166,6 +168,27 @@ final class UpdateModel: ObservableObject {
 
     // MARK: 安装
 
+    /// 本机升级进度报给内核（本机被控时经服务器显示在各端的设备列表里，见 UpdateProgressReport）
+    private func reportProgress() {
+        switch state {
+        case .downloading(let info, let done, let total):
+            UpdateProgressReport.report(downloading: info, done: done, total: total, installing: false, restarting: false, failed: nil, intent: installIntent || installWhenReady)
+        case .ready(let info, _):
+            UpdateProgressReport.report(downloading: info, done: info.size, total: info.size, installing: true, restarting: false, failed: nil, intent: installIntent || installWhenReady)
+        case .installing(let info, let step):
+            installIntent = true
+            UpdateProgressReport.report(downloading: info, done: 0, total: 0, installing: true, restarting: step == .restarting, failed: nil, intent: true)
+        case .failed(let message):
+            UpdateProgressReport.report(downloading: available, done: 0, total: 0, installing: false, restarting: false, failed: message, intent: installIntent)
+            installIntent = false
+        case .checking:
+            break
+        default:
+            installIntent = false
+            UpdateProgressReport.report(nil)
+        }
+    }
+
     /// 零交互升级（AppUpdateEntry.startUpdateNow 在主线程上调到这里）：把 info 当成要装的新版本，然后和「立即更新」一样
     func startUpdateNow(_ info: UpdateInfo) {
         guard AppVersion.newer(info.version, than: AppInfo.version) else {
@@ -197,6 +220,7 @@ final class UpdateModel: ObservableObject {
     /// 「立即更新」：没下载的先下载，下载中的下载完接着装，已下载的马上装
     func installNow() {
         guard let app, !app.selfTest else { return }
+        installIntent = true
         if let b = AppUpdate.blocker() {
             blocker = b
             state = .failed(b.message)

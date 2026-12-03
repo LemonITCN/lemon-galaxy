@@ -243,6 +243,68 @@ pub struct ClientDevice {
     /// 服务器上有比 `app_version` 新的版本时是那个版本号（主控端在设备列表里标「可升级」），否则为空
     #[serde(default)]
     pub update_version: String,
+    /// 正在进行或刚结束（10 分钟内）的升级：被控端经信令报给服务器，谁发起的都有；没有为空
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_state: Option<DeviceUpdateState>,
+}
+
+/// 设备的升级阶段（服务器汇总的，比端到端的 `peer::UpdateStage` 多一个「已完成」）
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceUpdateStage {
+    Checking,
+    Downloading,
+    Installing,
+    /// 已换上，正在重启（期间设备会短暂离线）
+    Restarting,
+    /// 以新版本重新上线
+    Done,
+    /// 没装上（`error` 是原因），旧版本照常运行
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceUpdateState {
+    pub stage: DeviceUpdateStage,
+    /// 要升级到的版本（还没查到时为空）
+    #[serde(default)]
+    pub version: String,
+    /// 下载的字节数（`total` 为 0 表示不知道大小）
+    #[serde(default)]
+    pub done: u64,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub error: String,
+    /// 这一轮升级开始的时间（毫秒）
+    #[serde(default)]
+    pub started_at: i64,
+    /// 状态最近一次变化的时间（毫秒）
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+impl DeviceUpdateState {
+    /// 还在进行中（结束的状态服务器保留 10 分钟供各端显示结果）
+    pub fn running(&self) -> bool {
+        !matches!(self.stage, DeviceUpdateStage::Done | DeviceUpdateStage::Failed)
+    }
+}
+
+/// `POST /api/v1/devices/{id}/upgrade`：经服务器让被控端升级（不用先连上对方）
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UpgradeDeviceReq {
+    /// 主控端的设备证书
+    pub cert: crate::cert::SignedBlob,
+    /// 主控端设备密钥签名的 `cert::UpgradeRequest`
+    pub request: crate::cert::SignedBlob,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UpgradeDeviceResp {
+    /// 开始升级到的版本；为空表示已是最新
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

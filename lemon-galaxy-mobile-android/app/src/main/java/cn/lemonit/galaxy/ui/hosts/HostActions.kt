@@ -41,6 +41,7 @@ import cn.lemonit.galaxy.R
 import cn.lemonit.galaxy.app.DeviceUpgrade
 import cn.lemonit.galaxy.app.HostItem
 import cn.lemonit.galaxy.app.HostsData
+import cn.lemonit.galaxy.app.RemoteUpgrade
 import cn.lemonit.galaxy.core.bridge.Platform
 import cn.lemonit.galaxy.core.bridge.VaultData
 import cn.lemonit.galaxy.ui.components.ActivityIndicator
@@ -108,6 +109,7 @@ fun HostActionsContent(
     sshVia: String? = null,
     sshConnected: Boolean = false,
     canWake: Boolean = false,
+    /** 本机跟踪的这台设备的升级状态（界面显示时与服务器报的合并，见 RemoteUpgrade.shown） */
     upgrade: DeviceUpgrade? = null,
 ) {
     val c = Galaxy.colors
@@ -174,8 +176,8 @@ fun HostActionsContent(
                         color = c.secondaryLabel,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                     )
-                    // 升级途中对方重启离线是正常的，不提供远程开机
-                    if (canWake && upgrade?.running != true) WakeRow { onAction(HostAction.WAKE) }
+                    // 升级途中对方重启离线是正常的（不管谁发起的），不提供远程开机
+                    if (canWake && RemoteUpgrade.shown(item.device, upgrade)?.running != true) WakeRow { onAction(HostAction.WAKE) }
                 }
                 if (showUpgradeCard(item.device, upgrade)) {
                     Spacer(Modifier.height(10.dp))

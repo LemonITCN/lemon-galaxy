@@ -206,6 +206,9 @@ async fn run_ws(st: St, sock: WebSocket, ip: IpAddr, q: WsQuery) -> anyhow::Resu
                 d.accounts = accounts.clone();
                 d.hostname = hostname.clone();
                 if !client_role {
+                    // 被控连接重新连上（可能换了版本）：等它再报一次升级进度才算能经服务器转发升级请求
+                    d.app_version = q.app_version.clone().unwrap_or_default();
+                    d.update_aware = false;
                     if let Some(old_code) = d.assist_code.take() {
                         if assist_code.as_ref() != Some(&old_code) {
                             st.hub.assist_codes.write().remove(&old_code);
@@ -223,6 +226,8 @@ async fn run_ws(st: St, sock: WebSocket, ip: IpAddr, q: WsQuery) -> anyhow::Resu
                     accounts: accounts.clone(),
                     assist_code: assist_code.clone(),
                     hostname: hostname.clone(),
+                    app_version: if client_role { String::new() } else { q.app_version.clone().unwrap_or_default() },
+                    update_aware: false,
                     connected_at: now,
                 };
                 let up = d.reachable();
@@ -238,6 +243,10 @@ async fn run_ws(st: St, sock: WebSocket, ip: IpAddr, q: WsQuery) -> anyhow::Resu
         for u in &accounts {
             st.hub.notify_user(*u, WsMsg::Presence { device_id, online: true });
         }
+    }
+    // 升级后以新版本重新上线：那一轮升级记成已完成
+    if !client_role && !assist {
+        crate::upgrade::on_connected(&st, device_id, q.app_version.as_deref().unwrap_or_default());
     }
     let _ = tx.send(WsMsg::Ready { device_id, public_ip: ip.to_string(), udp_port: st.port, assist_code });
 
@@ -394,6 +403,8 @@ async fn handle_msg(st: &St, me: DeviceId, kind: DeviceKind, my_ip: IpAddr, msg:
                     json!({ "relay_bytes": bytes, "duration_ms": galaxy_proto::now_ms() - c.started_at, "path": c.path.as_str() })).await;
             }
         }
+        WsMsg::UpdateStatus { progress } => crate::upgrade::on_reported(st, me, progress),
+        m @ WsMsg::UpgradeReply { .. } => crate::upgrade::on_reply(st, me, m),
         _ => {}
     }
 }

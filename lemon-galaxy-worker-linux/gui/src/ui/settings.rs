@@ -264,6 +264,49 @@ pub fn build(ctx: &Rc<Ctx>) -> (gtk::Widget, Rc<dyn Fn()>) {
         });
     });
 
+    // 服务的实时升级进度（谁发起的都有：这里的「立即更新」、主控端远程升级、定时自动更新）：页面显示期间每秒问一次，
+    // 离开页面再回来接着显示；老服务不认识这个请求时不再问（只在点「立即更新」时转圈）
+    {
+        let (c, sub, spin, update) = (ctx.clone(), r_ver.subtitle.clone(), spin.clone(), update.clone());
+        let busy = Rc::new(Cell::new(false));
+        let showing = Rc::new(Cell::new(false));
+        let stop = Rc::new(Cell::new(false));
+        glib::timeout_add_seconds_local(1, move || {
+            if stop.get() {
+                return glib::ControlFlow::Break;
+            }
+            if !sub.is_mapped() || busy.get() {
+                return glib::ControlFlow::Continue;
+            }
+            busy.set(true);
+            let (c, sub, spin, update, busy, showing, stop2) = (c.clone(), sub.clone(), spin.clone(), update.clone(), busy.clone(), showing.clone(), stop.clone());
+            spawn(async move {
+                let r = c.client.call(Request::UpdateProgress).await;
+                busy.set(false);
+                match r {
+                    Response::UpdateProgress { progress: Some(p) } => {
+                        let running = !matches!(p.stage, galaxy_proto::peer::UpdateStage::Failed);
+                        sub.set_text(&progress_line(&p));
+                        sub.set_no_show_all(false);
+                        sub.show();
+                        update.set_sensitive(!running);
+                        if running { spin.start() } else { spin.stop() }
+                        showing.set(true);
+                    }
+                    Response::UpdateProgress { progress: None } => {
+                        if showing.replace(false) {
+                            spin.stop();
+                            update.set_sensitive(true);
+                        }
+                    }
+                    Response::Error { code: ErrorCode::BadRequest, .. } => stop2.set(true),
+                    _ => {}
+                }
+            });
+            glib::ControlFlow::Continue
+        });
+    }
+
     // 读设置
     let c = ctx.clone();
     let stack2 = stack.clone();
@@ -348,4 +391,26 @@ fn set_sub(l: &gtk::Label, s: &str) {
     l.set_text(s);
     l.set_no_show_all(s.is_empty());
     l.set_visible(!s.is_empty());
+}
+
+/// 服务报的升级进度 → 版本一行下面的文字
+fn progress_line(p: &galaxy_proto::peer::UpdateProgress) -> String {
+    use galaxy_proto::peer::UpdateStage::*;
+    let zh = crate::i18n::zh();
+    let mb = |b: u64| b as f64 / 1_048_576.0;
+    match p.stage {
+        Checking => tr!("正在检查新版本…", "Checking for the new version…").into(),
+        Downloading if p.total > 0 => {
+            let pct = p.done * 100 / p.total;
+            if zh {
+                format!("正在下载 {}：{:.1} / {:.1} MB（{pct}%）", p.version, mb(p.done), mb(p.total))
+            } else {
+                format!("Downloading {}: {:.1} / {:.1} MB ({pct}%)", p.version, mb(p.done), mb(p.total))
+            }
+        }
+        Downloading => if zh { format!("正在下载 {}：{:.1} MB", p.version, mb(p.done)) } else { format!("Downloading {}: {:.1} MB", p.version, mb(p.done)) },
+        Installing => if zh { format!("正在安装 {}…", p.version) } else { format!("Installing {}…", p.version) },
+        Restarting => if zh { format!("已装好 {}，服务正在重启", p.version) } else { format!("{} installed; the service is restarting", p.version) },
+        Failed => if zh { format!("{} 没有装上：{}（旧版本照常运行）", p.version, p.error) } else { format!("{} was not installed: {} (the old version keeps running)", p.version, p.error) },
+    }
 }

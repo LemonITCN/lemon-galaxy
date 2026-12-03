@@ -9,6 +9,7 @@ pub const REVOCATION_DOMAIN: &[u8] = b"lemon-galaxy/revocations/v1";
 pub const SESSION_AUTH_DOMAIN: &[u8] = b"lemon-galaxy/session-auth/v1";
 pub const WS_AUTH_DOMAIN: &[u8] = b"lemon-galaxy/ws-auth/v1";
 pub const TLS_EXPORTER_LABEL: &[u8] = b"lemon-galaxy/session/v1";
+pub const UPGRADE_REQUEST_DOMAIN: &[u8] = b"lemon-galaxy/upgrade-request/v1";
 
 /// 账号签名密钥签发给设备的证书。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +56,27 @@ pub struct ConnTicket {
 }
 
 impl ConnTicket {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        postcard::to_stdvec(self).expect("postcard")
+    }
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        postcard::from_bytes(b).ok()
+    }
+}
+
+/// 主控端经服务器转发给被控端的「远程升级」请求，由主控端的设备密钥签名（附它的设备证书）。
+/// 服务器只转发，伪造不了；被控端按账号公钥核对证书、按这个账号在本机的控制权限放行，`nonce` 与 `issued_at` 防重放。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpgradeRequest {
+    pub v: u8,
+    pub controller_device: DeviceId,
+    pub target_device: DeviceId,
+    pub account_id: u64,
+    pub nonce: [u8; 16],
+    pub issued_at: i64,
+}
+
+impl UpgradeRequest {
     pub fn to_bytes(&self) -> Vec<u8> {
         postcard::to_stdvec(self).expect("postcard")
     }

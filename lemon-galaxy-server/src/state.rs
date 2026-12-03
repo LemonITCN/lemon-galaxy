@@ -66,6 +66,10 @@ pub struct OnlineDevice {
     pub accounts: Vec<u64>,
     pub assist_code: Option<String>,
     pub hostname: String,
+    /// 被控连接连上时报的版本（升级后以新版本重新上线时据此判断「已完成」）
+    pub app_version: String,
+    /// 被控连接报过升级进度：能经服务器转发升级请求（老版本的被控端不报，主控端退回端到端升级）
+    pub update_aware: bool,
     #[allow(dead_code)]
     pub connected_at: i64,
 }
@@ -82,11 +86,23 @@ pub struct Hub {
     pub devices: RwLock<HashMap<DeviceId, OnlineDevice>>,
     pub assist_codes: RwLock<HashMap<String, DeviceId>>,
     serial: AtomicU64,
+    /// 各设备正在进行或刚结束的升级（见 crate::upgrade）
+    pub update_states: RwLock<HashMap<DeviceId, galaxy_proto::api::DeviceUpdateState>>,
+    /// 经服务器转发、等被控端回复的升级请求：req_id → (被控端, 回复)
+    pub upgrade_waiters: Mutex<HashMap<String, (DeviceId, tokio::sync::oneshot::Sender<WsMsg>)>>,
 }
 
 impl Hub {
     pub fn next_serial(&self) -> u64 {
         self.serial.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// 只发给某设备的被控连接（主控端兼本机被控时有两条连接）。没有被控连接返回 false。
+    pub fn send_host(&self, id: &DeviceId, msg: WsMsg) -> bool {
+        match self.devices.read().get(id) {
+            Some(d) => d.conns.iter().filter(|c| !c.client).fold(false, |ok, c| ok | c.tx.send(msg.clone()).is_ok()),
+            None => false,
+        }
     }
 
     /// 发给某设备的所有信令连接（各连接只处理与自己相关的消息）。

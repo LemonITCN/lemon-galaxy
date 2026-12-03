@@ -7,12 +7,16 @@
 
 每次重新生成内核绑定（仓库根 scripts/build-ffi-apple.sh --ios）后运行一次：
     python3 scripts/gen-bridge-mirror.py
+本机 iOS 内核产物还没重新编、但别处已有新内核生成的绑定（如 Mac 端 Core/Generated/galaxy_ffi.swift）时，可指定从它生成：
+    python3 scripts/gen-bridge-mirror.py ../lemon-galaxy-control-macos/Sources/LemonGalaxy/Core/Generated/galaxy_ffi.swift
+顶层函数（core_*、report_update_progress 等）照生成代码里的签名逐个写成占位，内核新增导出函数不用改本脚本。
 """
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "Sources/Generated/galaxy_ffi.swift"
+SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Sources/Generated/galaxy_ffi.swift"
 OUT = ROOT / "Sources/CoreMirror/BridgeMirror.swift"
 
 text = SRC.read_text(encoding="utf-8")

@@ -1,5 +1,8 @@
 //! WebSocket 信令消息（JSON 文本帧），见 docs/protocol.md 第 2 节。
 
+use crate::api::DeviceUpdateState;
+use crate::cert::SignedBlob;
+use crate::peer::UpdateProgress;
 use crate::{ConnId, ConnMode, DeviceId, PathKind, UserBrief};
 use serde::{Deserialize, Serialize};
 
@@ -114,6 +117,35 @@ pub enum WsMsg {
     },
     ConnClose {
         conn_id: ConnId,
+    },
+
+    // ---- 远程升级（主控端经服务器发起，不用先连上对方；docs/protocol.md 2 节）----
+    /// 服务器 → 被控端：主控端要你升级。`cert` 是主控端的设备证书，`request` 是它签名的 `cert::UpgradeRequest`
+    UpgradeRequest {
+        req_id: String,
+        cert: SignedBlob,
+        request: SignedBlob,
+    },
+    /// 被控端 → 服务器：上面那个请求的结果。`version` 为空表示已是最新；`code` 非空表示没开始（原因在 `message`）
+    UpgradeReply {
+        req_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        code: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        message: String,
+    },
+    /// 被控端 → 服务器：本机升级进度变了（谁发起的都报：远程、本机「立即更新」、定时自动更新）；`None` 表示没有进行中的升级
+    UpdateStatus {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<UpdateProgress>,
+    },
+    /// 服务器 → 账号的各端：某台设备的升级状态变了（与设备列表里的 `update_state` 相同）
+    DeviceUpdate {
+        device_id: DeviceId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<DeviceUpdateState>,
     },
 
     Error {

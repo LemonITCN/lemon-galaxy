@@ -2,12 +2,15 @@ package cn.lemonit.galaxy
 
 import cn.lemonit.galaxy.app.DeviceUpgrade
 import cn.lemonit.galaxy.app.DeviceUpgradeController
+import cn.lemonit.galaxy.app.RemoteUpgrade
 import cn.lemonit.galaxy.core.bridge.ClientListener
 import cn.lemonit.galaxy.core.bridge.ClientState
 import cn.lemonit.galaxy.core.bridge.CoreConfig
 import cn.lemonit.galaxy.core.bridge.DeviceKind
+import cn.lemonit.galaxy.core.bridge.DeviceUpdateStage
 import cn.lemonit.galaxy.core.bridge.GalaxyClientInterface
 import cn.lemonit.galaxy.core.bridge.Platform
+import cn.lemonit.galaxy.core.mock.MockClient
 import cn.lemonit.galaxy.core.mock.MockCore
 import cn.lemonit.galaxy.core.mock.MockData
 import cn.lemonit.galaxy.core.platform.MemorySecureStore
@@ -90,6 +93,26 @@ class DeviceUpgradeTest {
         Thread.sleep(1_500)
         assertEquals(null, upgrades.state(web.id))
         assertEquals(0, refreshed.get())
+    }
+
+    @Test
+    fun serverReportedUpgradeBlocksStartingAnother() {
+        val mock = client as MockClient
+        // 服务器推来别处发起的升级（下载中）：设备列表里带着，界面据此显示
+        mock.mockSetUpdateState(MockData.DEV_WEB_01, MockData.updateState(DeviceUpdateStage.DOWNLOADING, zh = true))
+        val web = device(MockData.DEV_WEB_01)
+        assertEquals(DeviceUpdateStage.DOWNLOADING, web.updateState?.stage)
+        assertEquals(DeviceUpgrade.Installing(MockData.UPGRADE_TO), RemoteUpgrade.shown(web, upgrades.state(web.id)))
+        // 还在进行：再点「升级被控端」不发请求，本机也不记状态
+        upgrades.upgrade(web)
+        assertEquals(null, upgrades.state(web.id))
+        Thread.sleep(1_200)
+        assertEquals(0, refreshed.get())
+        // 服务器那条清掉后又能发起
+        mock.mockSetUpdateState(MockData.DEV_WEB_01, null)
+        assertEquals(null, device(MockData.DEV_WEB_01).updateState)
+        upgrades.upgrade(device(MockData.DEV_WEB_01))
+        assertEquals(DeviceUpgrade.Requesting(MockData.UPGRADE_TO), upgrades.state(web.id))
     }
 
     private fun waitFor(timeoutMs: Long = 5_000, cond: () -> Boolean) {

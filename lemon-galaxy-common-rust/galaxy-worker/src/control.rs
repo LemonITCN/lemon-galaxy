@@ -183,6 +183,9 @@ pub enum Request {
     Events { limit: u32 },
     CheckUpdate,
     ApplyUpdate,
+    /// 本机这次运行以来最近一次升级的进度（谁发起的都有：界面「立即更新」、主控端远程升级、定时自动更新）。
+    /// 界面在升级进行中每秒问一次显示进度，离开页面再回来接着显示；老服务不认识这个请求时界面只显示转圈
+    UpdateProgress,
     /// Windows：要一把一次性的授权钥匙（2 分钟内有效）。界面以管理员身份（UAC）运行授权程序，
     /// 授权程序连上来发 `Elevate`，这个连接在 [`ELEVATION_SECS`] 秒内就能直接改配置
     ElevationKey,
@@ -228,6 +231,11 @@ pub enum Response {
         version: Option<String>,
         /// 服务马上自己重启
         restarting: bool,
+    },
+    /// `UpdateProgress` 的回复：没有进行中（或 10 分钟内失败）的升级时为 None
+    UpdateProgress {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        progress: Option<galaxy_proto::peer::UpdateProgress>,
     },
     ElevationKey {
         key: String,
@@ -610,6 +618,7 @@ mod tests {
             Request::Events { limit: 100 },
             Request::CheckUpdate,
             Request::ApplyUpdate,
+            Request::UpdateProgress,
             Request::ElevationKey,
             Request::Elevate { key: "ab12".into() },
         ];
@@ -657,6 +666,10 @@ mod tests {
             Response::Assist { assist: AssistInfo { mine: true, device_code: "1".into(), code: "2".into() } },
             Response::UpdateCheck { current: "0.1.0".into(), latest: Some(UpdateAvailable { version: "0.2.0".into(), size: 10, notes: String::new() }) },
             Response::Updated { version: None, restarting: false },
+            Response::UpdateProgress {
+                progress: Some(galaxy_proto::peer::UpdateProgress { stage: galaxy_proto::peer::UpdateStage::Downloading, version: "0.2.0".into(), done: 5, total: 10, error: String::new() }),
+            },
+            Response::UpdateProgress { progress: None },
             Response::ElevationKey { key: "ab12".into(), ttl_secs: 120 },
             Response::err(ErrorCode::ElevationRequired, "uac"),
         ];

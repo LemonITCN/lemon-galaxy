@@ -72,6 +72,17 @@ kind：`host`（本机网卡地址）、`srflx`（服务器看到的公网地址
 - 客户端 → `{"t":"conn_state","conn_id":"b64","path":"lan|direct|relay_udp|relay_tcp","rtt_ms":12}`（只用于后台统计与展示）
 - 任一方 → `{"t":"conn_close","conn_id":"b64"}`；服务器转给对方，并释放中转令牌。
 
+### 2.6 远程升级与升级状态
+
+- 服务器 → 被控连接 `{"t":"upgrade_request","req_id":"…","cert":{"data":"b64","sig":"b64"},"request":{"data":"b64","sig":"b64"}}`：
+  主控端经 `POST /api/v1/devices/{id}/upgrade` 要它升级。被控端按 docs/security.md 5.2 核对后与端到端的 `MgmtReq::ApplyUpdate` 走同一条路，
+  回 `{"t":"upgrade_reply","req_id":"…","version":"0.1.0.95"}`（已是最新时不带 `version`；没开始时带 `code`：`denied` / `unsupported` / `failed` 与 `message`）。
+- 被控连接 → 服务器 `{"t":"update_status","progress":{"stage":"Downloading","version":"0.1.0.95","done":1,"total":2,"error":""}}`：
+  本机升级进度变了就报（每秒最多一次；每次连上先报一次当前的，没有进行中的升级时不带 `progress`）。谁发起的都报：远程升级、本机「立即更新」、定时自动更新。
+  服务器据此记每台设备的升级状态（同一轮沿用开始时间；以目标版本重新连上即记「已完成」；结束的保留 10 分钟），
+  报过这个消息的被控连接才算能经服务器转发升级请求（老版本不报，主控端退回端到端）。
+- 服务器 → 账号的各端 `{"t":"device_update","device_id":"hex32","state":{…}}`：某台设备的升级状态变了（与设备列表里的 `update_state` 同结构，`state` 不出现表示清掉）。
+
 ## 3. 服务器 UDP 协议
 
 服务器 UDP 端口与 TCP 端口号相同。每个包以 4 字节魔数 `00 4C 47 53`（`\0LGS`）开头，第 5 字节为类型：

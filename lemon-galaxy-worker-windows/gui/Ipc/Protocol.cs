@@ -193,6 +193,21 @@ internal sealed record QrLogin(string Text, int Size, string Modules, int Expire
     public static QrLogin From(J j) => new(j.S("text"), (int)j.L("size"), j.S("modules"), (int)j.L("expires_in"), QrStep.From(j.O("state")));
 }
 
+/// <summary>
+/// 被控服务这次运行以来最近一次升级的进度（control.rs 的 Response::UpdateProgress，字段见 galaxy-proto 的 peer::UpdateProgress）。
+/// 谁发起的都有：界面「立即更新」、主控端远程升级、定时自动更新。Total 为 0 表示不知道大小。
+/// </summary>
+internal sealed record UpdateProgress(string Stage, string Version, long Done, long Total, string Error)
+{
+    /// <summary>阶段：按 serde 默认写法，首字母大写（与别的 snake_case 枚举不同）</summary>
+    public const string Checking = "Checking", Downloading = "Downloading", Installing = "Installing", Restarting = "Restarting", Failed = "Failed";
+
+    /// <summary>还在进行中（失败是结果，不算）</summary>
+    public bool Running => Stage is Checking or Downloading or Installing or Restarting;
+
+    public static UpdateProgress From(J j) => new(j.S("stage"), j.S("version"), j.L("done"), j.L("total"), j.S("error"));
+}
+
 /// <summary>服务的回复。type 为 error 时 Code、Message 有值。</summary>
 internal sealed class Response
 {
@@ -267,6 +282,8 @@ internal static class Req
     public static Dictionary<string, object?> Events(int limit) => Op("events", ("limit", limit));
     public static Dictionary<string, object?> CheckUpdate() => Op("check_update");
     public static Dictionary<string, object?> ApplyUpdate() => Op("apply_update");
+    /// <summary>最近一次升级的进度（设置页显示期间每秒问一次）：回 update_progress，没有进行中的升级时不带 progress；老服务不认识，回 bad_request</summary>
+    public static Dictionary<string, object?> UpdateProgress() => Op("update_progress");
     public static Dictionary<string, object?> ElevationKey() => Op("elevation_key");
     public static Dictionary<string, object?> Elevate(string key) => Op("elevate", ("key", key));
 

@@ -28,6 +28,8 @@ internal sealed class AppModel
     public List<Account>? Accounts;
     public WorkerSettings? Worker;
     public List<LogEntry>? Events;
+    /// <summary>服务最近报的升级进度（设置页显示期间每秒问一次；记在这里，离开设置页再回来先显示上次的）。没有进行中的升级时为 null</summary>
+    public UpdateProgress? UpdateProgress;
     public Page Page = Page.Overview;
     public string? Toast;
     public bool ToastError;
@@ -102,6 +104,8 @@ internal sealed class AppModel
     {
         Status = null;
         lastSig = null;
+        // 服务重启（升级换上新版本）后进度从头算，不留上一个进程的
+        UpdateProgress = null;
         AllAssistRequestsClosed?.Invoke();
         RefreshService();
         StatusChanged.Notify();

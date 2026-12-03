@@ -88,6 +88,32 @@ extension SelfTest {
         app.selection = "dev:dev-imac"
         shot("\(prefix)-19i-hosts-upgrade-uptodate", app, window: window, host: host)
 
+        // 被控端经服务器报的升级状态（谁发起的都有，本机没跟踪也显示）：下载中、正在重启、已完成、失败
+        app.upgrades = [:]
+        mock.mockUpdateDevice("dev-build") { $0.appVersion = "0.1.0"; $0.updateVersion = "0.2.0" }
+        let now = MockData.now
+        func server(_ stage: DeviceUpdateStage, done: UInt64 = 0, error: String = "", text: String) -> DeviceUpdateInfo {
+            DeviceUpdateInfo(stage: stage, version: "0.2.0", done: done, total: 32 * 1_048_576, error: error, startedAtMs: now - 40_000, updatedAtMs: now,
+                             speedBps: stage == .downloading ? 2_400_000 : 0, etaSecs: stage == .downloading ? 9 : 0, text: text)
+        }
+        let cases: [(String, DeviceUpdateInfo, DeviceUpgrade)] = [
+            ("19j-hosts-upgrade-server-downloading", server(.downloading, done: 13 * 1_048_576, text: zh ? "正在下载 13.0 / 32.0 MB（40%，2.3 MB/s）" : "Downloading 13.0 / 32.0 MB (40%, 2.3 MB/s)"), .installing("0.2.0")),
+            ("19k-hosts-upgrade-server-restarting", server(.restarting, text: zh ? "已装好，正在重启被控端" : "Installed, restarting"), .restarting("0.2.0")),
+            ("19l-hosts-upgrade-server-done", server(.done, text: zh ? "已升级到 0.2.0" : "Updated to 0.2.0"), .done("0.2.0")),
+            ("19m-hosts-upgrade-server-failed", server(.failed, error: zh ? "下载更新包停住了" : "The download stalled", text: ""), .failed(zh ? "下载更新包停住了" : "The download stalled")),
+        ]
+        for (name, info, want) in cases {
+            mock.mockUpdateDevice("dev-build") { $0.updateState = info }
+            wait("服务器升级状态 \(name)") { dev("dev-build")?.updateState?.stage == info.stage }
+            if let b = dev("dev-build"), app.shownUpgrade(b) != want { problems.append("服务器升级状态显示不对：\(name) → \(String(describing: app.shownUpgrade(b)))") }
+            if let b = dev("dev-build"), info.stage == .downloading || info.stage == .restarting, app.canStartUpgrade(b) { problems.append("别处发起的升级进行中时按钮应不可用") }
+            app.selection = nil
+            shot("\(prefix)-\(name)-list", app, window: window, host: host)
+            app.selection = "dev:dev-build"
+            shot("\(prefix)-\(name)", app, window: window, host: host)
+        }
+        mock.mockUpdateDevice("dev-build") { $0.updateState = nil }
+
         // 还原，后面的截图不受影响
         mock.mockUpdateDevice("dev-reception") { $0.online = false }
         mock.mockUpdateDevice("dev-build") { $0.appVersion = "0.1.0"; $0.updateVersion = "0.2.0" }

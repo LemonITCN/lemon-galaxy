@@ -74,13 +74,13 @@ struct DeviceDetailSheet: View {
                 if !reachable {
                     Text(loc("device.offline")).font(.footnote).foregroundStyle(p.secondaryText)
                         .listRowBackground(Color.clear)
-                    // 升级途中对方重启离线是正常的，不提供远程开机
-                    if account.canWake(d.id) && account.upgrades[d.id]?.inProgress != true {
+                    // 升级途中对方重启离线是正常的（不管谁发起的），不提供远程开机
+                    if account.canWake(d.id) && account.shownUpgrade(d)?.inProgress != true {
                         wakeRow(d)
                     }
                 }
             }
-            if DeviceUpgrade.supported(d), !d.updateVersion.isEmpty || account.upgrades[d.id] != nil {
+            if UpgradeCard.shown(d, account: account) {
                 Section { UpgradeCard(device: d) }.galaxyRow()
             }
             Section {
@@ -166,41 +166,37 @@ struct DeviceDetailSheet: View {
     }
 }
 
-/// 详情里的升级卡片（与安卓 UpgradeCard 一致）：左侧状态图标，中间两行状态，右侧「升级被控端」。
-/// 点了直接开始（不再确认）；进度就地更新。
+/// 详情里的升级卡片（与安卓 UpgradeCard 一致），放在 List 的 Section 里，占一到两行（两行之间由列表画分隔线）：
+/// 第一行版本图标、「新版本 x / 当前版本 y」、右侧「升级被控端」（进行中不可点，失败后变「重试」）；
+/// 有状态时第二行：进行中显示四步（下载 → 安装 → 重启 → 以新版本上线）、进度文字（「升级到 x · 正在下载 … · 约剩 9 秒」）
+/// 与下载进度条；完成、失败、已是最新、离线各一行带图标的说明。
+/// 显示的状态经 GalaxyAccount.shownUpgrade：被控端经服务器报的优先（谁发起的都有），没有时用本机跟踪的。点了直接开始（不再确认）
 struct UpgradeCard: View {
     let device: DeviceInfo
     @EnvironmentObject var account: GalaxyAccount
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
 
+    /// 详情里要不要显示：能被控，且有新版本或有要显示的升级状态
+    static func shown(_ d: DeviceInfo, account: GalaxyAccount) -> Bool {
+        DeviceUpgrade.supported(d) && (!d.updateVersion.isEmpty || account.shownUpgrade(d) != nil)
+    }
+
     var body: some View {
-        let state = account.upgrades[device.id]
+        let state = account.shownUpgrade(device)
         let hasUpdate = !device.updateVersion.isEmpty
-        let (title, detail) = texts(state, hasUpdate: hasUpdate)
+        let running = state?.inProgress == true
         HStack(spacing: 12) {
-            Group {
-                switch state {
-                case .requesting?, .installing?, .restarting?:
-                    ProgressView()
-                case .done?:
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 24)).foregroundStyle(p.success)
-                case .failed?:
-                    Image(systemName: "exclamationmark.circle.fill").font(.system(size: 24)).foregroundStyle(p.danger)
-                default:
-                    IconTile(symbol: "arrow.down", color: p.accent)
-                }
-            }
-            .frame(width: 30)
+            IconTile(symbol: iconName(state), color: iconColor(state))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isFailed(state) ? p.danger : p.text).lineLimit(1)
-                if !detail.isEmpty {
-                    Text(detail).font(.footnote).foregroundStyle(p.secondaryText).lineLimit(3).monospacedDigit()
+                Text(hasUpdate ? loc("upgrade.available", device.updateVersion) : loc("upgrade.currentTitle", device.appVersion))
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(p.text).lineLimit(1)
+                if hasUpdate {
+                    Text(loc("upgrade.current", device.appVersion)).font(.footnote).foregroundStyle(p.secondaryText).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
-            if state?.inProgress != true && (hasUpdate || isFailed(state)) {
+            if hasUpdate || running || isFailed(state) {
                 Button(loc(isFailed(state) ? "upgrade.retry" : "upgrade.action")) { account.upgradeDevice(device.id) }
                     .buttonStyle(CompactProminentButtonStyle())
                     .disabled(!account.canStartUpgrade(device))
@@ -209,6 +205,29 @@ struct UpgradeCard: View {
             }
         }
         .padding(.vertical, 4)
+        if let line = statusLine(state, hasUpdate: hasUpdate) {
+            VStack(alignment: .leading, spacing: 10) {
+                if running { UpgradeSteps(current: DeviceUpgrade.step(device, shown: state)) }
+                HStack(alignment: .top, spacing: 8) {
+                    Group {
+                        if running {
+                            ProgressView().controlSize(.small)
+                        } else if let icon = line.icon {
+                            Image(systemName: icon).font(.footnote).foregroundStyle(line.color)
+                        }
+                    }
+                    .frame(width: 16, height: 18)
+                    Text(line.text).font(.footnote).monospacedDigit().foregroundStyle(line.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                // 下载进度条（服务器报的下载中、知道总大小时）
+                if running, let progress = DeviceUpgrade.progress(device) {
+                    ProgressView(value: progress).progressViewStyle(.linear).tint(p.accent)
+                }
+            }
+            .padding(.vertical, 6)
+        }
     }
 
     private func isFailed(_ s: DeviceUpgrade?) -> Bool {
@@ -216,23 +235,84 @@ struct UpgradeCard: View {
         return false
     }
 
-    private func texts(_ s: DeviceUpgrade?, hasUpdate: Bool) -> (String, String) {
+    private struct Line {
+        let text: String
+        let color: Color
+        var icon: String?
+    }
+
+    private func statusLine(_ s: DeviceUpgrade?, hasUpdate: Bool) -> Line? {
         switch s {
-        case .requesting(let v), .installing(let v):
-            return (v.isEmpty ? loc("upgrade.installingPlain") : loc("upgrade.installing", v), account.upgradeDetail[device.id] ?? "")
-        case .restarting:
-            return (loc("upgrade.installingPlain"), loc("upgrade.restarting"))
-        case .done(let v):
-            return (loc("upgrade.done", v), "")
-        case .upToDate(let v):
-            return (v.isEmpty ? loc("upgrade.upToDatePlain") : loc("upgrade.upToDate", v), "")
-        case .failed(let e):
-            return (loc("upgrade.failed", ""), e)
-        case nil:
-            if hasUpdate {
-                return (loc("upgrade.available", device.updateVersion), device.online ? loc("upgrade.current", device.appVersion) : loc("upgrade.needOnline"))
+        case .requesting(let v)?, .installing(let v)?:
+            // 对方报的进度（下载多少、速度、剩余时间、正在安装）：「升级到 x · 正在下载 … · 约剩 9 秒」
+            if let detail = account.shownUpgradeDetail(device) {
+                var parts: [String] = []
+                if !v.isEmpty { parts.append(loc("upgrade.installingTo", v)) }
+                parts.append(detail.text)
+                if detail.etaSecs > 0 { parts.append(loc("upgrade.eta", etaText(detail.etaSecs))) }
+                return Line(text: parts.joined(separator: " · "), color: p.secondaryText)
             }
-            return (loc("upgrade.currentTitle", device.appVersion), "")
+            return Line(text: v.isEmpty ? loc("upgrade.installingPlain") : loc("upgrade.installing", v), color: p.secondaryText)
+        case .restarting?:
+            return Line(text: loc("upgrade.restarting"), color: p.secondaryText)
+        case .done(let v)?:
+            return Line(text: loc("upgrade.done", v), color: p.success, icon: "checkmark.circle.fill")
+        case .upToDate(let v)?:
+            return Line(text: v.isEmpty ? loc("upgrade.upToDatePlain") : loc("upgrade.upToDate", v), color: p.secondaryText, icon: "checkmark.circle")
+        case .failed(let e)?:
+            return Line(text: loc("upgrade.failed", e), color: p.danger, icon: "exclamationmark.triangle.fill")
+        case nil:
+            // 离线时按钮不可用：说明要在线
+            return hasUpdate && !device.online ? Line(text: loc("upgrade.needOnline"), color: p.secondaryText, icon: "powersleep") : nil
+        }
+    }
+
+    /// 剩余时间：不到一分钟按秒，否则按分钟（向上取整）
+    private func etaText(_ secs: UInt32) -> String {
+        let e = DeviceUpgrade.eta(secs)
+        return loc(e.minutes ? "upgrade.eta.minutes" : "upgrade.eta.seconds", e.value)
+    }
+
+    private func iconName(_ s: DeviceUpgrade?) -> String {
+        switch s {
+        case .done?, .upToDate?: return "checkmark"
+        default: return "arrow.up"
+        }
+    }
+
+    private func iconColor(_ s: DeviceUpgrade?) -> Color {
+        switch s {
+        case .done?: return p.success
+        case .upToDate?: return Color(uiColor: .systemGray)
+        default: return p.accent
+        }
+    }
+}
+
+/// 升级的四步：下载 → 安装 → 重启 → 以新版本上线；当前那步高亮，做完的打勾（current 见 DeviceUpgrade.step）
+struct UpgradeSteps: View {
+    let current: Int
+    @Environment(\.palette) private var p
+    @Environment(\.loc) private var loc
+
+    var body: some View {
+        let names = [loc("upgrade.step.download"), loc("upgrade.step.install"), loc("upgrade.step.restart"), loc("upgrade.step.online")]
+        HStack(spacing: 0) {
+            ForEach(Array(names.enumerated()), id: \.offset) { i, name in
+                if i > 0 {
+                    Rectangle().fill(i <= current ? p.accent : Color(uiColor: .separator))
+                        .frame(minWidth: 6, maxWidth: .infinity).frame(height: 1)
+                        .padding(.horizontal, 6)
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: i < current ? "checkmark.circle.fill" : (i == current ? "circle.inset.filled" : "circle"))
+                        .font(.caption)
+                        .foregroundStyle(i <= current ? p.accent : p.tertiaryText)
+                    Text(name).font(.caption.weight(i == current ? .semibold : .regular))
+                        .foregroundStyle(i == current ? p.text : p.secondaryText)
+                        .lineLimit(1).fixedSize()
+                }
+            }
         }
     }
 }

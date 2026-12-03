@@ -50,9 +50,36 @@ extension AppModel {
     /// 设备列表上标「可升级」：服务器上有比它新的版本
     func hasUpgrade(_ d: DeviceInfo) -> Bool { Self.supportsRemoteUpgrade(d) && !d.updateVersion.isEmpty }
 
-    /// 详情里能不能点「升级被控端」
+    /// 详情里能不能点「升级被控端」：正在升级时（不管谁发起的）不能
     func canStartUpgrade(_ d: DeviceInfo) -> Bool {
-        Self.supportsRemoteUpgrade(d) && d.online && upgrades[d.id]?.inProgress != true
+        Self.supportsRemoteUpgrade(d) && d.online && shownUpgrade(d)?.inProgress != true
+    }
+
+    /// 给界面看的升级状态：被控端经服务器报的状态（谁发起的都有，关掉页面、重开程序都还在）优先，
+    /// 其次是本机发起后自己跟踪的（老服务器 / 老被控端没有服务器状态时就靠它）
+    func shownUpgrade(_ d: DeviceInfo) -> DeviceUpgrade? {
+        let local = upgrades[d.id]
+        guard let s = d.updateState else { return local }
+        switch s.stage {
+        case .checking, .downloading, .installing: return .installing(s.version)
+        case .restarting: return .restarting(s.version)
+        case .done, .failed:
+            // 本机这一轮还在等（服务器的是上一轮的结果）：照本机的
+            if local?.inProgress == true { return local }
+            return s.stage == .done ? .done(s.version) : .failed(s.error.isEmpty ? s.text : s.error)
+        }
+    }
+
+    /// 升级进度那一行的文字（下载多少、速度、剩余时间）：服务器状态里有就用它，否则用本机跟踪时对方报的
+    func shownUpgradeDetail(_ d: DeviceInfo) -> String? {
+        if let s = d.updateState, s.stage == .downloading || s.stage == .installing || s.stage == .checking {
+            return s.etaSecs > 0 ? s.text + " · " + L("upgrade.eta", Self.etaText(s.etaSecs)) : s.text
+        }
+        return upgradeDetail[d.id]
+    }
+
+    nonisolated static func etaText(_ secs: UInt32) -> String {
+        secs < 60 ? L("upgrade.eta.seconds", secs) : L("upgrade.eta.minutes", (secs + 59) / 60)
     }
 
     /// 让对方升级到服务器上的最新版本：立即返回，进度经 upgrades 显示（内核连上对方发请求，再等它以新版本重新上线，最多 10 分钟）
@@ -60,10 +87,13 @@ extension AppModel {
         guard let d = device(id), canStartUpgrade(d) else { return }
         upgrades[id] = .requesting(d.updateVersion)
         upgradeDetail[id] = nil
+        // 从点下去到对方确认开始升级这一小段不能被 App Nap 拖慢（窗口被挡住、切到别的应用时系统会节流）：请求送到对方以后它自己做完
+        UpgradeActivity.begin(id)
         client.upgradeDevice(deviceId: id, listener: DeviceUpgradeListener(deviceId: id, model: self))
     }
 
     func upgradeStarted(_ id: String, version: String) {
+        UpgradeActivity.end(id)
         upgrades[id] = .installing(version)
     }
 
@@ -83,6 +113,7 @@ extension AppModel {
     }
 
     func upgradeFinished(_ id: String, version: String?, error: String?) {
+        UpgradeActivity.end(id)
         let started = upgrades[id]?.started ?? false
         let name = deviceName(id)
         let viewing = isViewingDevice(id)
@@ -99,6 +130,21 @@ extension AppModel {
         }
         reloadDevices()
         Task { try? await client.refreshDevices() }
+    }
+}
+
+/// 发起远程升级期间的系统活动声明（防 App Nap），按设备记，对方开始或结束时撤掉
+@MainActor
+enum UpgradeActivity {
+    private static var tokens: [String: NSObjectProtocol] = [:]
+
+    static func begin(_ id: String) {
+        guard tokens[id] == nil else { return }
+        tokens[id] = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "LemonGalaxy remote upgrade")
+    }
+
+    static func end(_ id: String) {
+        if let t = tokens.removeValue(forKey: id) { ProcessInfo.processInfo.endActivity(t) }
     }
 }
 
@@ -141,19 +187,34 @@ struct UpgradeBadge: View {
     @Environment(\.loc) var loc
 
     var body: some View {
-        if app.upgrades[device.id]?.inProgress == true {
-            chip(loc("upgrade.badge.busy")).help(loc("upgrade.badge.help", device.updateVersion))
-        } else if app.hasUpgrade(device) {
-            chip(loc("upgrade.badge")).help(loc("upgrade.badge.help", device.updateVersion))
+        switch app.shownUpgrade(device) {
+        case .requesting, .installing:
+            chip(busyText, color: p.accent).help(app.shownUpgradeDetail(device) ?? loc("upgrade.badge.help", device.updateVersion))
+        case .restarting:
+            chip(loc("upgrade.badge.restarting"), color: p.accent).help(loc("upgrade.restarting"))
+        case .done(let v):
+            chip(loc("upgrade.badge.done"), color: p.success).help(loc("upgrade.done", v))
+        case .failed(let e):
+            chip(loc("upgrade.badge.failed"), color: p.danger).help(loc("upgrade.failed", e))
+        default:
+            if app.hasUpgrade(device) { chip(loc("upgrade.badge"), color: p.accent).help(loc("upgrade.badge.help", device.updateVersion)) }
         }
     }
 
-    private func chip(_ text: String) -> some View {
+    /// 下载中带百分比
+    private var busyText: String {
+        if let s = device.updateState, s.stage == .downloading, s.total > 0 {
+            return loc("upgrade.badge.percent", Int(min(100, s.done * 100 / s.total)))
+        }
+        return loc("upgrade.badge.busy")
+    }
+
+    private func chip(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(p.accent)
+            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .foregroundStyle(color)
             .padding(.horizontal, 6).padding(.vertical, 1.5)
-            .background(RoundedRectangle(cornerRadius: 4).fill(p.accent.opacity(0.12)))
+            .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.12)))
             .fixedSize()
     }
 }
@@ -167,11 +228,11 @@ struct UpgradeCard: View {
 
     /// 详情里要不要显示这张卡：能被控、有新版本或者有进行中 / 刚结束的升级
     static func shown(_ d: DeviceInfo, app: AppModel) -> Bool {
-        AppModel.supportsRemoteUpgrade(d) && (!d.updateVersion.isEmpty || app.upgrades[d.id] != nil)
+        AppModel.supportsRemoteUpgrade(d) && (!d.updateVersion.isEmpty || app.shownUpgrade(d) != nil)
     }
 
     var body: some View {
-        let state = app.upgrades[device.id]
+        let state = app.shownUpgrade(device)
         let hasUpdate = !device.updateVersion.isEmpty
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
@@ -201,15 +262,22 @@ struct UpgradeCard: View {
             .padding(12)
             if let line = statusLine(state, hasUpdate: hasUpdate) {
                 Rectangle().fill(p.separator).frame(height: 1)
-                HStack(spacing: 7) {
-                    if state?.inProgress == true {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: line.icon).font(.system(size: 12)).foregroundStyle(line.color)
+                VStack(alignment: .leading, spacing: 8) {
+                    if state?.inProgress == true { UpgradeSteps(state: state, server: device.updateState) }
+                    HStack(spacing: 7) {
+                        if state?.inProgress == true {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: line.icon).font(.system(size: 12)).foregroundStyle(line.color)
+                        }
+                        Text(line.text).font(.system(size: 12).monospacedDigit()).foregroundStyle(line.color)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
                     }
-                    Text(line.text).font(.system(size: 12)).foregroundStyle(line.color)
-                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                    // 下载进度条（知道总大小时）
+                    if let s = device.updateState, s.stage == .downloading, s.total > 0 {
+                        ProgressView(value: Double(min(s.done, s.total)), total: Double(s.total)).progressViewStyle(.linear).tint(p.accent)
+                    }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 9)
             }
@@ -227,10 +295,11 @@ struct UpgradeCard: View {
     private func statusLine(_ s: DeviceUpgrade?, hasUpdate: Bool) -> Line? {
         switch s {
         case .requesting(let v), .installing(let v):
-            let text = v.isEmpty ? loc("upgrade.installingPlain") : loc("upgrade.installing", v)
-            // 对方报的进度（下载多少、速度、正在安装）跟在后面
-            let detail = app.upgradeDetail[device.id].map { "  " + $0 } ?? ""
-            return Line(icon: "", text: text + detail, color: p.secondaryText)
+            // 对方报的进度（下载多少、速度、剩余时间、正在安装）：「升级到 x · 正在下载 …」
+            if let detail = app.shownUpgradeDetail(device) {
+                return Line(icon: "", text: v.isEmpty ? detail : loc("upgrade.installingTo", v) + " · " + detail, color: p.secondaryText)
+            }
+            return Line(icon: "", text: v.isEmpty ? loc("upgrade.installingPlain") : loc("upgrade.installing", v), color: p.secondaryText)
         case .restarting:
             return Line(icon: "", text: loc("upgrade.restarting"), color: p.secondaryText)
         case .done(let v):
@@ -259,6 +328,47 @@ struct UpgradeCard: View {
         case .done: return p.success
         case .upToDate: return p.secondaryText
         default: return p.accent
+        }
+    }
+}
+
+/// 升级的几步：下载 → 安装 → 重启 → 以新版本上线；当前那步高亮，做完的打勾
+struct UpgradeSteps: View {
+    let state: DeviceUpgrade?
+    let server: DeviceUpdateInfo?
+    @Environment(\.palette) var p
+    @Environment(\.loc) var loc
+
+    private var current: Int {
+        if let s = server {
+            switch s.stage {
+            case .checking, .downloading: return 0
+            case .installing: return 1
+            case .restarting: return 2
+            case .done: return 4
+            case .failed: return 0
+            }
+        }
+        switch state {
+        case .restarting: return 2
+        case .done: return 4
+        default: return 0
+        }
+    }
+
+    var body: some View {
+        let names = [loc("upgrade.step.download"), loc("upgrade.step.install"), loc("upgrade.step.restart"), loc("upgrade.step.online")]
+        HStack(spacing: 6) {
+            ForEach(Array(names.enumerated()), id: \.offset) { i, name in
+                if i > 0 { Rectangle().fill(i <= current ? p.accent : p.separator).frame(width: 14, height: 1) }
+                HStack(spacing: 4) {
+                    Image(systemName: i < current ? "checkmark.circle.fill" : (i == current ? "circle.inset.filled" : "circle"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(i <= current ? p.accent : p.tertiaryText)
+                    Text(name).font(.system(size: 11.5, weight: i == current ? .semibold : .regular))
+                        .foregroundStyle(i == current ? p.text : p.secondaryText)
+                }
+            }
         }
     }
 }

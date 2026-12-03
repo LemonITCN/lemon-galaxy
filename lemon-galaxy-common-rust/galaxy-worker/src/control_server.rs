@@ -956,6 +956,10 @@ impl Control {
                 let latest = crate::check_update(self.os.as_ref(), &self.dir).await.map_err(|e| Response::err(ErrorCode::Failed, e))?;
                 Response::UpdateCheck { current: VERSION.into(), latest: latest.map(|i| UpdateAvailable { version: i.version, size: i.size, notes: i.notes }) }
             }
+            Request::UpdateProgress => {
+                self.check(c, Need::ViewConfig).await?;
+                Response::UpdateProgress { progress: crate::upgrade::progress(&self.dir) }
+            }
             Request::ApplyUpdate => {
                 // 用户点了「立即更新」：马上做（不等远程会话结束），下载、换整套、重启、出问题自动换回，全程不需要再点什么
                 self.check(c, Need::Manage).await?;

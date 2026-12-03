@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using LemonGalaxy.Ipc;
 using LemonGalaxy.Setup;
 
@@ -67,48 +69,174 @@ internal static partial class Pages
             W.Rows(W.Row(L.T("settings.autoUpdate"), au, L.T("settings.autoUpdate.info"))));
     }
 
-    /// <summary>版本 + 检查更新 / 立即更新（服务按发布签名下载新版被控服务，装好后自己重启）</summary>
+    /// <summary>
+    /// 版本 + 检查更新 / 立即更新（服务按发布签名下载新版被控服务，装好后自己重启）。
+    /// 页面显示期间每秒问一次服务的升级进度（谁发起的都有：这里的「立即更新」、主控端远程升级、定时自动更新）：
+    /// 进行中显示阶段文字，下载时加进度条；失败显示原因。进度在服务里，离开页面再回来接着显示。
+    /// 老服务不认识这个请求（回 bad_request）时不再问，「立即更新」等回复期间照旧只转圈。
+    /// </summary>
     private static FrameworkElement UpdateSection(AppModel app)
     {
         var r = app.Rights;
         if (!r.ViewConfig) return new Border();
-        var sub = K.Text(L.T("settings.versions", app.Status?.Version ?? "", AppInfo.Version), 12, Th.Secondary, wrap: true);
+        var sub = K.Text("", 12, Th.Secondary, wrap: true);
+        sub.Name = "UpdateText";
+        var bar = new Border { Margin = new Thickness(0, 6, 0, 1), Visibility = Visibility.Collapsed };
         var right = new Border();
-        Btn? check = null;
-        void Idle(string? text, string? latest)
+        string? note = null;      // 这一页刚检查 / 更新完的结果
+        string? latest = null;    // 检查到的新版本：显示「立即更新」
+        string? busy = null;      // 正在检查 / 等「立即更新」的回复：转圈旁的文字
+        var supported = true;     // 服务认识 update_progress
+        var polling = false;
+
+        void Show()
         {
-            if (text != null) sub.Text = text;
-            check = K.SecondaryButton(L.T("settings.checkUpdate"), Check);
-            var now = latest == null ? null : W.Primary(L.T("settings.updateNow"), () => Apply(latest), shield: r.NeedsElevation, enabled: r.CanManage);
+            var p = app.UpdateProgress;
+            if (p is { Running: true })
+            {
+                sub.Text = ProgressText(p);
+                sub.Foreground = Th.Secondary;
+                var known = p.Stage == UpdateProgress.Downloading && p.Total > 0;
+                var fill = known ? K.Progress((double)Math.Min(p.Done, p.Total) / p.Total, Th.Accent, 4) : null;
+                if (fill != null) fill.Name = "UpdateProgressBar";
+                bar.Child = fill;
+                bar.Visibility = known ? Visibility.Visible : Visibility.Collapsed;
+                // 每秒刷新时转圈不换新的（换了会从头转）
+                if (right.Child is not FrameworkElement { Name: "UpdateSpinner" })
+                {
+                    var spin = K.Spinner(16);
+                    spin.Name = "UpdateSpinner";
+                    right.Child = spin;
+                }
+                return;
+            }
+            bar.Child = null;
+            bar.Visibility = Visibility.Collapsed;
+            // 服务报的失败（这一页没有更新的结果时）：显示原因
+            var failed = note == null && busy == null && p is { Stage: UpdateProgress.Failed };
+            sub.Text = note ?? (failed ? L.T("settings.updateFailed", p!.Error) : L.T("settings.versions", app.Status?.Version ?? "", AppInfo.Version));
+            sub.Foreground = failed ? Th.Danger : Th.Secondary;
+            if (busy != null)
+            {
+                right.Child = W.Busy(busy);
+                return;
+            }
+            var check = K.SecondaryButton(L.T("settings.checkUpdate"), Check);
+            var now = latest is { } v ? W.Primary(L.T("settings.updateNow"), () => Apply(v), shield: r.NeedsElevation, enabled: r.CanManage) : null;
             right.Child = K.Row(8, check, now);
+        }
+        void Poll()
+        {
+            if (!supported || polling || app.Client == null) return;
+            polling = true;
+            Ui.Run(async () =>
+            {
+                try
+                {
+                    // 只读，不弹 UAC
+                    var x = await app.Client.Call(Req.UpdateProgress());
+                    if (x.Type == "update_progress")
+                    {
+                        var p = x.J.O("progress") is { } pj ? UpdateProgress.From(pj) : null;
+                        if (!Equals(p, app.UpdateProgress))
+                        {
+                            app.UpdateProgress = p;
+                            Show();
+                        }
+                    }
+                    else if (x.Code == ErrorCode.BadRequest) supported = false;
+                }
+                finally { polling = false; }
+            });
         }
         void Check() => Ui.Run(async () =>
         {
-            right.Child = W.Busy(L.T("settings.checking"));
+            busy = L.T("settings.checking");
+            Show();
             var x = await app.Call(Req.CheckUpdate());
+            busy = null;
             if (x.Type == "update_check")
             {
-                var latest = x.J.O("latest");
-                if (latest == null) Idle(L.T("settings.upToDate", x.J.S("current")), null);
-                else Idle(L.T("settings.available", latest.S("version"), x.J.S("current")), latest.S("version"));
+                var l = x.J.O("latest");
+                latest = l?.S("version");
+                note = l == null ? L.T("settings.upToDate", x.J.S("current")) : L.T("settings.available", l.S("version"), x.J.S("current"));
             }
-            else Idle(L.T("settings.checkFailed", x.Message), null);
+            else
+            {
+                latest = null;
+                note = L.T("settings.checkFailed", x.Message);
+            }
+            Show();
         });
         void Apply(string version) => Ui.Run(async () =>
         {
-            right.Child = W.Busy(L.T("settings.downloading"));
+            busy = L.T("settings.downloading");
+            note = null;
+            Show();
+            Poll();
             var x = await app.Call(Req.ApplyUpdate());
+            busy = null;
             if (x.Type == "updated")
             {
                 var v = x.J.SOpt("version");
-                Idle(v == null ? L.T("settings.upToDate", app.Status?.Version ?? "") : x.J.B("restarting") ? L.T("settings.updatedRestarting", v) : L.T("settings.updated", v), null);
+                note = v == null ? L.T("settings.upToDate", app.Status?.Version ?? "") : x.J.B("restarting") ? L.T("settings.updatedRestarting", v) : L.T("settings.updated", v);
+                latest = null;
             }
-            else Idle(L.T("settings.updateFailed", x.Message), version);
+            else
+            {
+                note = L.T("settings.updateFailed", x.Message);
+                latest = version;
+            }
+            Show();
+            Poll();
         });
-        Idle(null, null);
-        var row = K.Pad(K.Row(12, K.Grow(K.Col(2, K.Row(6, K.Text(L.T("settings.version"), 13), K.Info(L.T("settings.version.info"))), sub)), right), 14, 11, 14, 11);
+        Show();
+        var row = K.Pad(K.Row(12, K.Grow(K.Col(2, K.Row(6, K.Text(L.T("settings.version"), 13), K.Info(L.T("settings.version.info"))), sub, bar)), right), 14, 11, 14, 11);
+        // 显示期间每秒问一次进度（窗口藏到托盘时不问）
+        DispatcherTimer? timer = null;
+        row.Loaded += (_, _) =>
+        {
+            Poll();
+            timer ??= Ui.Every(1000, () => { if (row.IsVisible) Poll(); });
+        };
+        row.Unloaded += (_, _) =>
+        {
+            timer?.Stop();
+            timer = null;
+        };
         return W.Rows(row);
     }
+
+    /// <summary>升级进度那一行：「更新到 0.2.0 · 正在下载 3.2 / 8.0 MB（40%）」「更新到 0.2.0 · 已装好，正在重启服务」</summary>
+    private static string ProgressText(UpdateProgress p)
+    {
+        var text = p.Stage switch
+        {
+            UpdateProgress.Checking => L.T("settings.progress.checking"),
+            UpdateProgress.Downloading when p.Total > 0 => DownloadText(p.Done, p.Total),
+            UpdateProgress.Downloading => L.T("settings.progress.downloadingPlain", Bytes(p.Done)),
+            UpdateProgress.Installing => L.T("settings.progress.installing"),
+            UpdateProgress.Restarting => L.T("settings.progress.restarting"),
+            _ => L.T("settings.updateFailed", p.Error),
+        };
+        return p.Version.Length > 0 ? L.T("settings.progress.to", p.Version) + " · " + text : text;
+    }
+
+    /// <summary>「正在下载 3.2 / 8.0 MB（40%）」：两个数按总大小取同一个单位</summary>
+    private static string DownloadText(long done, long total)
+    {
+        done = Math.Max(0, Math.Min(done, total));
+        var div = UnitOf(total);
+        return L.T("settings.progress.downloading", Num(done, div), Num(total, div) + " " + UnitName(div), (int)(done * 100 / total));
+    }
+
+    /// <summary>「3.2 MB」</summary>
+    private static string Bytes(long n) => Num(n, UnitOf(n)) + " " + UnitName(UnitOf(n));
+
+    private static long UnitOf(long scale) => scale >= 1L << 30 ? 1L << 30 : scale >= 1L << 20 ? 1L << 20 : 1L << 10;
+    private static string UnitName(long div) => div == 1L << 30 ? "GB" : div == 1L << 20 ? "MB" : "KB";
+    /// <summary>MB、GB 带一位小数，KB 取整</summary>
+    private static string Num(long n, long div) => ((double)n / div).ToString(div >= 1L << 20 ? "0.0" : "0", CultureInfo.InvariantCulture);
 
     /// <summary>只影响自己的设置：通知、语言、外观</summary>
     private static FrameworkElement PersonalSettings(AppModel app)

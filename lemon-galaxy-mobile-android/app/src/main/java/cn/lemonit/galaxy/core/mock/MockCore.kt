@@ -16,6 +16,7 @@ import cn.lemonit.galaxy.core.bridge.ConversationConfig
 import cn.lemonit.galaxy.core.bridge.ConversationSummary
 import cn.lemonit.galaxy.core.bridge.CoreConfig
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
+import cn.lemonit.galaxy.core.bridge.DeviceUpdateInfo
 import cn.lemonit.galaxy.core.bridge.GalaxyClientInterface
 import cn.lemonit.galaxy.core.bridge.GalaxyCore
 import cn.lemonit.galaxy.core.bridge.GalaxyException
@@ -354,6 +355,12 @@ internal class MockClient(
         devices = devices.map { if (it.id == deviceId) block(it) else it }
         listener.onDevicesChanged()
     }
+
+    /**
+     * 自测用：给一台设备设上（[state] 为空时清掉）被控端经服务器报的升级状态，像服务器推来状态变化一样通知界面。
+     * 用来看别处发起的升级（别的主控端点的、被控端自己定时更新的）在设备列表与详情里的样子；样例见 [MockData.updateState]。
+     */
+    fun mockSetUpdateState(deviceId: String, state: DeviceUpdateInfo?) = updateDevice(deviceId) { it.copy(updateState = state) }
 
     /**
      * 模拟远程升级被控端，节奏同真内核：连上对方、对方回复要升级到的版本 → 对方断开（替换、重启）→ 以新版本重新上线。

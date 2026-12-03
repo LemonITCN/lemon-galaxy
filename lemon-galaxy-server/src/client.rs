@@ -38,6 +38,7 @@ pub fn routes() -> Router<St> {
         .route("/devices", get(list_devices))
         .route("/devices/certificate", post(upload_cert))
         .route("/devices/{id}", delete(remove_device))
+        .route("/devices/{id}/upgrade", post(crate::upgrade::upgrade_device))
         .route("/vault", get(vault_list))
         .route("/vault/{id}", put(vault_put).delete(vault_delete))
         .route("/updates/latest", get(crate::update::latest))
@@ -577,6 +578,7 @@ async fn list_devices(State(st): State<St>, User(s): User) -> AppResult<Json<Lis
                 macs: macs.split(',').filter(|m| !m.is_empty()).map(String::from).collect(),
                 update_channel,
                 update_version,
+                update_state: crate::upgrade::current(&st, &did),
             })
         })
         .collect();

@@ -12,6 +12,27 @@ use std::sync::{Arc, Weak};
 
 static HANDLER: Mutex<Option<Arc<dyn UpdateRequestHandler>>> = Mutex::new(None);
 static HOSTS: Mutex<Vec<Weak<galaxy_host::HostService>>> = Mutex::new(Vec::new());
+/// App 自己的升级进度（App 在下载、安装、重启时报上来；本机被控服务据此报给服务器与远程升级的主控端）
+static PROGRESS: Mutex<Option<galaxy_proto::peer::UpdateProgress>> = Mutex::new(None);
+
+/// App 报自己的升级进度（谁发起的都报：远程升级、本机「立即更新」、自动更新）；没有进行中的升级时报 None。
+/// 阶段为 Done 也当作 None（以新版本重新打开后由服务器认定完成）。
+#[uniffi::export]
+pub fn report_update_progress(progress: Option<crate::types::AppUpdateProgress>) {
+    use crate::types::DeviceUpdateStage as S;
+    use galaxy_proto::peer::UpdateStage;
+    *PROGRESS.lock() = progress.and_then(|p| {
+        let stage = match p.stage {
+            S::Checking => UpdateStage::Checking,
+            S::Downloading => UpdateStage::Downloading,
+            S::Installing => UpdateStage::Installing,
+            S::Restarting => UpdateStage::Restarting,
+            S::Failed => UpdateStage::Failed,
+            S::Done => return None,
+        };
+        Some(galaxy_proto::peer::UpdateProgress { stage, version: p.version, done: p.done, total: p.total, error: p.error })
+    });
+}
 
 /// 登记远程升级回调（App 启动时调一次；之后起的和已经在跑的本机被控服务都会用它）。
 #[uniffi::export]
@@ -45,6 +66,14 @@ struct FfiUpdater {
 }
 
 impl galaxy_host::update::RemoteUpdater for FfiUpdater {
+    fn reports_progress(&self) -> bool {
+        true
+    }
+
+    fn progress(&self) -> Option<galaxy_proto::peer::UpdateProgress> {
+        PROGRESS.lock().clone()
+    }
+
     fn start(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Option<String>, String>> + Send + '_>> {
         Box::pin(async move {
             let h = self.host.upgrade().ok_or("被控服务已停止")?;

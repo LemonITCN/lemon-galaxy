@@ -116,8 +116,9 @@ interface GalaxyClientInterface {
     fun downloadUpdate(info: UpdateInfo, dest: String, listener: TransferListener)
 
     /**
-     * 远程升级被控端（ffi.md 5.0）：立即返回。内核连上对方发请求，对方自己走完整个零交互升级，
-     * 内核接着轮询设备列表直到它以新版本重新上线（最多 10 分钟），进度经 [listener]。
+     * 远程升级被控端（ffi.md 5.0）：立即返回，对方自己走完整个零交互升级，进度经 [listener]。
+     * 内核先经服务器发起（一个 HTTPS 请求，点完立刻走开也行），之后看服务器推来的设备升级状态（[DeviceInfo.updateState]）；
+     * 服务器或对方还是老版本时退回端到端：连上对方发请求，再看设备列表直到它以新版本重新上线。
      */
     fun upgradeDevice(deviceId: String, listener: UpgradeListener)
 

@@ -644,6 +644,14 @@ pub fn marquee(parent: HWND) -> Ctl {
     c
 }
 
+/// 进度条（0–1000，`Ctl::set_progress` 设位置）：下载进度
+pub fn progress_bar(parent: HWND) -> Ctl {
+    let c = create("msctls_progress32", "", 0, 0, parent, None);
+    c.send(PBM_SETRANGE32, 0, 1000);
+    set_width(c, px(110));
+    c
+}
+
 /// 超链接（SysLink，Common Controls 6；XP 起都有）。文字里用 `<a>…</a>` 标出链接
 pub fn link(parent: HWND, text: &str, url: &'static str) -> Ctl {
     let c = create("SysLink", text, WS_TABSTOP.0, 0, parent, None);
@@ -817,6 +825,11 @@ impl Ctl {
         unsafe {
             let _ = ShowWindow(self.0, if on { SW_SHOWNA } else { SW_HIDE });
         }
+    }
+
+    /// 进度条的位置（0–1）
+    pub fn set_progress(&self, frac: f64) {
+        self.send(PBM_SETPOS, (frac.clamp(0.0, 1.0) * 1000.0).round() as usize, 0);
     }
 
     pub fn enable(&self, on: bool) {
@@ -1104,6 +1117,14 @@ pub fn set_interval(ms: u32, f: impl Fn() + 'static) -> usize {
     INTERVALS.with(|m| m.borrow_mut().insert(id, Rc::new(f)));
     unsafe { SetTimer(Some(dispatcher()), id, ms, None) };
     id
+}
+
+/// 停掉 `set_interval` 的定时（可在它自己的回调里调）
+pub fn clear_interval(id: usize) {
+    INTERVALS.with(|m| m.borrow_mut().remove(&id));
+    unsafe {
+        let _ = KillTimer(Some(dispatcher()), id);
+    }
 }
 
 /// 在后台线程做 `work`（会阻塞的事：提权运行、查服务、读文件），做完在界面线程上调 `then`

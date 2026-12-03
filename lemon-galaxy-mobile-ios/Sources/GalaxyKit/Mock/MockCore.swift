@@ -36,7 +36,9 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
         self.listener = listener
         self.zh = locale.hasPrefix("zh")
         self.options = options
-        self._devices = MockData.devices(zh: zh)
+        var devices = MockData.devices(zh: zh)
+        MockData.applyUpgradeScenario(&devices, zh: zh)
+        self._devices = devices
         self._vault = MockData.vault(zh: zh)
         super.init(noHandle: NoHandle())
     }

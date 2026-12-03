@@ -101,6 +101,45 @@ data class DeviceInfo(
     val isSelf: Boolean,
     /** 服务器上有比 [appVersion] 新的版本时是那个版本号（列表标「可升级」、详情里「升级被控端」），否则为空。 */
     val updateVersion: String = "",
+    /**
+     * 正在进行或刚结束（10 分钟内）的升级：被控端经服务器报的，谁发起的都有（本机点的、别的主控端点的、被控端自己定时更新的），
+     * 关掉页面、重开程序都还在。没有为空。
+     */
+    val updateState: DeviceUpdateInfo? = null,
+)
+
+/** 设备升级的阶段。 */
+enum class DeviceUpdateStage {
+    CHECKING,
+    DOWNLOADING,
+    INSTALLING,
+
+    /** 已换上，正在重启（期间设备短暂离线） */
+    RESTARTING,
+
+    /** 以新版本重新上线 */
+    DONE,
+
+    /** 没装上（[DeviceUpdateInfo.error] 是原因），旧版本照常运行 */
+    FAILED,
+}
+
+/** 被控端经服务器报的升级状态（[DeviceInfo.updateState]）。 */
+data class DeviceUpdateInfo(
+    val stage: DeviceUpdateStage,
+    /** 要升级到的版本（还没查到时为空） */
+    val version: String,
+    /** 已下载 / 总字节数（[total] 为 0 表示不知道大小） */
+    val done: ULong,
+    val total: ULong,
+    val error: String,
+    val startedAtMs: Long,
+    val updatedAtMs: Long,
+    /** 下载速度（字节 / 秒，还算不出来时 0）与估计剩余秒数（不知道时 0） */
+    val speedBps: ULong,
+    val etaSecs: UInt,
+    /** 给界面直接显示的一行（已按界面语言）：「正在下载 3.2 / 8.0 MB（40%，1.2 MB/s）」「已升级到 x」「没装上：原因」等 */
+    val text: String,
 )
 
 // ---------- 2.1 加密库条目 ----------

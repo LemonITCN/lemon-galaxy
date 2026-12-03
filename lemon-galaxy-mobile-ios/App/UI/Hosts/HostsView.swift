@@ -414,17 +414,29 @@ struct HostRow: View {
         return false
     }
 
-    /// 有新版本时「可升级」，远程升级进行中「升级中」（详情里点「升级被控端」）
+    /// 远程升级的小标记（与安卓一致）：升级中（下载中且知道总大小时带百分比）/ 正在重启 / 已升级 / 升级失败 / 可升级。
+    /// 状态经 GalaxyAccount.shownUpgrade：被控端经服务器报的优先（谁发起的都有），没有时用本机跟踪的
     @ViewBuilder private func upgradeChip(_ d: DeviceInfo) -> some View {
-        let busy = account.upgrades[d.id]?.inProgress == true
-        if busy || account.hasUpgrade(d) {
-            Text(loc(busy ? "upgrade.badge.busy" : "upgrade.badge"))
+        if let badge = DeviceUpgrade.badge(d, shown: account.shownUpgrade(d)) {
+            let (text, color) = chipStyle(badge)
+            Text(text)
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(p.accent)
+                .monospacedDigit()
+                .foregroundStyle(color)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1.5)
-                .background(Capsule().fill(p.accent.opacity(0.12)))
+                .background(Capsule().fill(color.opacity(0.12)))
                 .fixedSize()
+        }
+    }
+
+    private func chipStyle(_ badge: UpgradeBadgeKind) -> (String, Color) {
+        switch badge {
+        case .busy(let percent): return (percent.map { loc("upgrade.badge.percent", $0) } ?? loc("upgrade.badge.busy"), p.accent)
+        case .restarting: return (loc("upgrade.badge.restarting"), p.accent)
+        case .done: return (loc("upgrade.badge.done"), p.success)
+        case .failed: return (loc("upgrade.badge.failed"), p.danger)
+        case .available: return (loc("upgrade.badge"), p.accent)
         }
     }
 

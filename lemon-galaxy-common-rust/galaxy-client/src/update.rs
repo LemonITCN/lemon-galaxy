@@ -301,3 +301,31 @@ mod tests {
         assert_eq!(super::query_of("/api/v1/updates/files/12"), None);
     }
 }
+
+/// 经服务器让自己账号下的一台被控端升级（`POST /devices/{id}/upgrade`）：请求用本机设备密钥签名、附本机设备证书，
+/// 服务器只转发，由被控端核对。返回 `Some(Some(v))` 对方开始升级到 v；`Some(None)` 对方已是最新；
+/// `None` 服务器或对方还不支持（调用方退回端到端的 MgmtReq::ApplyUpdate）。
+pub async fn request_device_upgrade(
+    api: &crate::api::Api,
+    identity: &crate::identity::Identity,
+    cert: &galaxy_proto::cert::SignedBlob,
+    account_id: u64,
+    target: galaxy_proto::DeviceId,
+) -> crate::Result<Option<Option<String>>> {
+    let req = galaxy_proto::cert::UpgradeRequest {
+        v: 1,
+        controller_device: identity.device_id,
+        target_device: target,
+        account_id,
+        nonce: galaxy_crypto::random_bytes::<16>(),
+        issued_at: galaxy_proto::now_ms(),
+    };
+    let body = galaxy_proto::api::UpgradeDeviceReq { cert: cert.clone(), request: galaxy_crypto::sign_upgrade_request(&identity.key, &req) };
+    match api.post::<_, galaxy_proto::api::UpgradeDeviceResp>(&format!("/devices/{}/upgrade", target.to_hex()), &body).await {
+        Ok(r) => Ok(Some(r.version)),
+        Err(crate::ClientError::Auth { code, .. }) if code == "upgrade_unsupported" => Ok(None),
+        // 老服务器没有这个接口（空的 404）
+        Err(crate::ClientError::NotFound(m)) if m.trim().is_empty() => Ok(None),
+        Err(e) => Err(e),
+    }
+}

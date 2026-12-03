@@ -229,6 +229,55 @@ async fn main() -> anyhow::Result<()> {
                     d.update_channel,
                     if d.update_version.is_empty() { String::new() } else { format!("  可升级到 {}", d.update_version) }
                 );
+                if let Some(u) = d.update_state {
+                    println!("    升级状态：{:?} {} {}/{}{}", u.stage, u.version, u.done, u.total, if u.error.is_empty() { String::new() } else { format!(" {}", u.error) });
+                }
+            }
+        }
+        // 经服务器让被控端升级（不建端到端连接）：server-upgrade <设备 ID 前缀> [等多少秒，看升级状态直到结束]
+        "server-upgrade" => {
+            let (api, s, _) = load(&dir, &id)?;
+            let resp: galaxy_proto::api::ListResp<galaxy_proto::api::ClientDevice> = api.get("/devices").await?;
+            let target = resp
+                .items
+                .iter()
+                .find(|d| d.id.to_hex().starts_with(args[1].as_str()) && d.id != id.device_id && d.kind.can_host())
+                .map(|d| d.id)
+                .ok_or_else(|| anyhow::anyhow!("找不到设备 {}", args[1]))?;
+            let v = match galaxy_client::update::request_device_upgrade(&api, &id, &s.cert, s.user_id, target).await? {
+                None => anyhow::bail!("服务器或对方不支持经服务器升级"),
+                Some(None) => {
+                    println!("对方已是最新版本");
+                    return Ok(());
+                }
+                Some(Some(v)) => v,
+            };
+            println!("经服务器发起：对方开始升级到 {v}");
+            let wait: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+            let t0 = std::time::Instant::now();
+            let mut last = String::new();
+            while t0.elapsed() < Duration::from_secs(wait) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let Ok(r) = api.get::<galaxy_proto::api::ListResp<galaxy_proto::api::ClientDevice>>("/devices").await else { continue };
+                let Some(d) = r.items.into_iter().find(|d| d.id == target) else { continue };
+                if let Some(u) = &d.update_state {
+                    let line = format!("{:?} {} {}/{} {}", u.stage, u.version, u.done, u.total, u.error);
+                    if line != last {
+                        println!("升级状态：{line}");
+                        last = line;
+                    }
+                    match u.stage {
+                        galaxy_proto::api::DeviceUpdateStage::Done => {
+                            println!("已升级到 {v}");
+                            return Ok(());
+                        }
+                        galaxy_proto::api::DeviceUpdateStage::Failed => anyhow::bail!("没装上：{}", u.error),
+                        _ => {}
+                    }
+                }
+            }
+            if wait > 0 {
+                anyhow::bail!("{wait} 秒内没有升级完");
             }
         }
         "vault-test" => {

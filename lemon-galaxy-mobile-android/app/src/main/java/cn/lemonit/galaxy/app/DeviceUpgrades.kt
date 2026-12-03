@@ -2,6 +2,8 @@ package cn.lemonit.galaxy.app
 
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
 import cn.lemonit.galaxy.core.bridge.DeviceKind
+import cn.lemonit.galaxy.core.bridge.DeviceUpdateInfo
+import cn.lemonit.galaxy.core.bridge.DeviceUpdateStage
 import cn.lemonit.galaxy.core.bridge.GalaxyClientInterface
 import cn.lemonit.galaxy.core.bridge.Platform
 import cn.lemonit.galaxy.core.bridge.UpgradeListener
@@ -36,8 +38,106 @@ sealed class DeviceUpgrade {
         if (this is Done && !alreadyLatest && d.updateVersion.isNotEmpty() && d.updateVersion != version) null else this
 }
 
-/** 哪些设备能远程升级。 */
+/** 设备列表里标题旁的小标记（[RemoteUpgrade.badge]）。 */
+sealed class UpgradeBadgeKind {
+    /** 升级中；下载中且知道总大小时带百分比（「升级中 40%」） */
+    data class Busy(val percent: Int?) : UpgradeBadgeKind()
+    data object Restarting : UpgradeBadgeKind()
+    data object Done : UpgradeBadgeKind()
+    data object Failed : UpgradeBadgeKind()
+
+    /** 有新版本（「可升级」） */
+    data object Available : UpgradeBadgeKind()
+}
+
+/** 升级进度那一行的补充文字（[RemoteUpgrade.detail]）：[etaSecs] 不为 0 时界面再接「约剩 x」。 */
+data class UpgradeDetail(val text: String, val etaSecs: Long = 0)
+
+/** 哪些设备能远程升级，以及界面上显示的升级状态。 */
 object RemoteUpgrade {
+    /** 升级的几步：下载 → 安装 → 重启 → 以新版本上线（[step] 为 4 时全部做完）。 */
+    const val STEPS = 4
+
+    /** 服务器状态里还在下载、安装的几个阶段（不含重启：那时只显示「正在重启」）。 */
+    private val DeviceUpdateInfo.active: Boolean
+        get() = stage == DeviceUpdateStage.CHECKING || stage == DeviceUpdateStage.DOWNLOADING || stage == DeviceUpdateStage.INSTALLING
+
+    /**
+     * 给界面看的升级状态：被控端经服务器报的 [DeviceInfo.updateState]（谁发起的都有，关掉页面、重开程序都还在）优先，
+     * 没有时用本机发起后自己跟踪的 [local]（老服务器 / 老被控端没有服务器状态时就靠它）。
+     * 服务器报的是已完成 / 失败、本机这一轮还在进行中时照本机的（服务器那条是上一轮的结果）。
+     * 升级完成后服务器又报了更新的版本时按「有新版本」显示（[DeviceUpgrade.shownFor]）。
+     */
+    fun shown(d: DeviceInfo, local: DeviceUpgrade?): DeviceUpgrade? {
+        val s = d.updateState ?: return local?.shownFor(d)
+        val merged = when (s.stage) {
+            DeviceUpdateStage.CHECKING, DeviceUpdateStage.DOWNLOADING, DeviceUpdateStage.INSTALLING -> DeviceUpgrade.Installing(s.version)
+            DeviceUpdateStage.RESTARTING -> DeviceUpgrade.Restarting(s.version)
+            DeviceUpdateStage.DONE, DeviceUpdateStage.FAILED -> when {
+                local?.running == true -> local
+                s.stage == DeviceUpdateStage.DONE -> DeviceUpgrade.Done(s.version, alreadyLatest = false)
+                else -> DeviceUpgrade.Failed(s.error.ifEmpty { s.text })
+            }
+        }
+        return merged.shownFor(d)
+    }
+
+    /**
+     * 列表上的小标记：下载中且知道总大小「升级中 40%」，其他进行中「升级中」，重启中「正在重启」，
+     * 完成「已升级」，失败「升级失败」，否则有新版本「可升级」；都不是时为空。[shown] 是 [shown] 的结果。
+     */
+    fun badge(d: DeviceInfo, shown: DeviceUpgrade?): UpgradeBadgeKind? = when {
+        shown is DeviceUpgrade.Requesting || shown is DeviceUpgrade.Installing -> UpgradeBadgeKind.Busy(percent(d))
+        shown is DeviceUpgrade.Restarting -> UpgradeBadgeKind.Restarting
+        shown is DeviceUpgrade.Done && !shown.alreadyLatest -> UpgradeBadgeKind.Done
+        shown is DeviceUpgrade.Failed -> UpgradeBadgeKind.Failed
+        available(d) -> UpgradeBadgeKind.Available
+        else -> null
+    }
+
+    /** 下载进度百分比（服务器报的下载中且知道总大小时），否则为空。 */
+    fun percent(d: DeviceInfo): Int? = progress(d)?.let { (it * 100).toInt().coerceIn(0, 100) }
+
+    /** 下载进度 0~1（服务器报的下载中且知道总大小时，详情里画进度条），否则为空。 */
+    fun progress(d: DeviceInfo): Float? {
+        val s = d.updateState ?: return null
+        if (s.stage != DeviceUpdateStage.DOWNLOADING || s.total == 0uL) return null
+        return (minOf(s.done, s.total).toDouble() / s.total.toDouble()).toFloat()
+    }
+
+    /**
+     * 四步里当前到第几步（0 起：0 下载、1 安装、2 重启、3 以新版本上线；4 全部做完）。
+     * 服务器状态在进行中时按它（检查、下载 = 第 1 步，安装 = 第 2 步，重启 = 第 3 步），否则按 [shown]。
+     */
+    fun step(d: DeviceInfo, shown: DeviceUpgrade?): Int {
+        val s = d.updateState
+        if (s != null && (s.active || s.stage == DeviceUpdateStage.RESTARTING)) {
+            return when (s.stage) {
+                DeviceUpdateStage.INSTALLING -> 1
+                DeviceUpdateStage.RESTARTING -> 2
+                else -> 0
+            }
+        }
+        return when (shown) {
+            is DeviceUpgrade.Restarting -> 2
+            is DeviceUpgrade.Done -> STEPS
+            else -> 0
+        }
+    }
+
+    /**
+     * 进度那一行的补充（下载多少、速度、剩余时间）：服务器状态在下载、安装时用它给的一行文字与剩余秒数，
+     * 否则用本机跟踪时对方报的（[DeviceUpgrade.Installing.detail]）。
+     */
+    fun detail(d: DeviceInfo, shown: DeviceUpgrade?): UpgradeDetail? {
+        val s = d.updateState
+        if (s != null && s.active) return s.text.takeIf { it.isNotEmpty() }?.let { UpgradeDetail(it, s.etaSecs.toLong()) }
+        return (shown as? DeviceUpgrade.Installing)?.detail?.takeIf { it.isNotEmpty() }?.let { UpgradeDetail(it) }
+    }
+
+    /** 剩余时间按分钟还是秒显示：不到一分钟按秒，否则按分钟向上取整。返回（数值, 是否按分钟）。 */
+    fun eta(secs: Long): Pair<Long, Boolean> = if (secs < 60) secs to false else (secs + 59) / 60 to true
+
     /**
      * 能被控的设备：纯被控端（Windows / macOS / Linux 的 worker），或带「本机被控」的 macOS 客户端。
      * 本机、手机、Windows 客户端（不被控）都不算。
@@ -48,9 +148,14 @@ object RemoteUpgrade {
     /** 列表里标「可升级」：能被控且服务器上有新版本。 */
     fun available(d: DeviceInfo): Boolean = controllable(d) && d.updateVersion.isNotEmpty()
 
-    /** 详情里的「升级被控端」能不能点：有新版本或上次失败了（重试）、不在进行中、设备在线。 */
-    fun canStart(d: DeviceInfo, state: DeviceUpgrade?): Boolean =
-        controllable(d) && d.online && state?.running != true && (d.updateVersion.isNotEmpty() || state is DeviceUpgrade.Failed)
+    /**
+     * 详情里的「升级被控端」能不能点：有新版本或上次失败了（重试）、设备在线、
+     * 不在进行中（不管谁发起的：本机跟踪的 [local] 或服务器报的状态）。
+     */
+    fun canStart(d: DeviceInfo, local: DeviceUpgrade?): Boolean {
+        val state = shown(d, local)
+        return controllable(d) && d.online && state?.running != true && (d.updateVersion.isNotEmpty() || state is DeviceUpgrade.Failed)
+    }
 }
 
 /**
@@ -71,10 +176,10 @@ class DeviceUpgradeController(
 
     fun state(deviceId: String): DeviceUpgrade? = _states.value[deviceId]
 
-    /** 点「升级被控端」。同一台正在升级时忽略。 */
+    /** 点「升级被控端」。同一台正在升级时（本机发起的，或服务器报着别处发起的还在进行）忽略。 */
     fun upgrade(device: DeviceInfo) {
         val id = device.id
-        if (state(id)?.running == true) return
+        if (state(id)?.running == true || RemoteUpgrade.shown(device, state(id))?.running == true) return
         val round = synchronized(rounds) { (++nextRound).also { rounds[id] = it } }
         set(id, DeviceUpgrade.Requesting(device.updateVersion))
         val listener = object : UpgradeListener {

@@ -42,6 +42,43 @@ enum MockData {
     /// 「可升级」的设备是构建服务器（在线，能走完整个升级）与前台电脑（离线）
     static let remoteUpgradeTooOld: Set<String> = ["dev-reception"]
 
+    /// 被控端经服务器报的升级状态（构建服务器升级到 0.2.0），文字与真内核给的一样按界面语言。
+    /// 下载中：32 MB 下了 13 MB（40%），2.3 MB/s，约剩 9 秒；失败：下载停住了
+    static func updateState(_ stage: DeviceUpdateStage, zh: Bool) -> DeviceUpdateInfo {
+        let mb: UInt64 = 1_048_576
+        let v = "0.2.0"
+        let downloading = stage == .downloading
+        let error = stage == .failed ? (zh ? "下载更新包停住了" : "The download stalled") : ""
+        let text: String
+        switch stage {
+        case .checking: text = zh ? "正在检查更新" : "Checking for updates"
+        case .downloading: text = zh ? "正在下载 13.0 / 32.0 MB（40%，2.3 MB/s）" : "Downloading 13.0 / 32.0 MB (40%, 2.3 MB/s)"
+        case .installing: text = zh ? "正在安装" : "Installing"
+        case .restarting: text = zh ? "已装好，正在重启被控端" : "Installed, restarting"
+        case .done: text = zh ? "已升级到 \(v)" : "Updated to \(v)"
+        case .failed: text = zh ? "新版本 \(v) 没有装上：\(error)（旧版本照常运行）" : "\(v) was not installed: \(error) (the old version keeps running)"
+        }
+        return DeviceUpdateInfo(stage: stage, version: v, done: downloading ? 13 * mb : 0, total: 32 * mb, error: error,
+                                startedAtMs: fixedNow - 40_000, updatedAtMs: fixedNow, speedBps: downloading ? 2_411_724 : 0,
+                                etaSecs: downloading ? 9 : 0, text: text)
+    }
+
+    /// 自测用：环境变量 LEMONGALAXY_MOCK_UPGRADE=downloading / restarting / done / failed 时，构建服务器一开始就带着
+    /// 服务器报的这个升级状态（像别的主控端发起的升级），用来在模拟器里看设备列表与详情的样子
+    static func applyUpgradeScenario(_ devices: inout [DeviceInfo], zh: Bool,
+                                     env: [String: String] = ProcessInfo.processInfo.environment) {
+        let stages: [String: DeviceUpdateStage] = ["checking": .checking, "downloading": .downloading, "installing": .installing,
+                                                   "restarting": .restarting, "done": .done, "failed": .failed]
+        guard let name = env["LEMONGALAXY_MOCK_UPGRADE"], let stage = stages[name.lowercased()],
+              let i = devices.firstIndex(where: { $0.id == "dev-build" }) else { return }
+        devices[i].updateState = updateState(stage, zh: zh)
+        if stage == .restarting { devices[i].online = false }
+        if stage == .done {
+            devices[i].appVersion = "0.2.0"
+            devices[i].updateVersion = ""
+        }
+    }
+
     static func vault(zh: Bool) -> [VaultEntry] {
         let t = fixedNow
         func e(_ id: String, _ folder: String?, _ sort: Int64, _ data: VaultData) -> VaultEntry {

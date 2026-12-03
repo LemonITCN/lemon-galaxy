@@ -1,8 +1,11 @@
 //! 设置：开机自动启动被控服务、登录后在托盘显示图标、远程结束后自动锁屏、没有显示器时自动加虚拟屏、
 //! 自动更新被控服务 + 检查更新 / 立即更新；我的偏好（有人连入时通知、语言）。与 WPF 版的设置页一致
 //! （Linux 专有的「远程连入时自动解锁」「登录界面使用 X11」Windows 不显示）。
+//! 「版本」一行在页面显示期间每秒问一次服务的升级进度（`update_progress`，谁发起的都有：这里的「立即更新」、
+//! 主控端远程升级、定时自动更新），进行中显示阶段文字与下载进度条，失败显示原因；老服务不认识这个请求时照旧只转圈。
 
 use super::*;
+use galaxy_proto::peer::{UpdateProgress, UpdateStage};
 use windows::Win32::UI::WindowsAndMessaging::CBN_SELCHANGE;
 use crate::win::layout::{Panel, Right};
 
@@ -21,6 +24,56 @@ fn mode_id(m: &DisplayMode) -> String {
         format!("{}x{}", m.width, m.height)
     } else {
         format!("{}x{}@{}", m.width, m.height, m.refresh)
+    }
+}
+
+/// 服务报的升级进度那一行：「更新到 0.2.0 · 正在下载 3.2 / 8.0 MB（40%）」「更新到 0.2.0 · 已装好，正在重启服务」；失败只写原因
+fn progress_text(p: &UpdateProgress) -> String {
+    let text = match p.stage {
+        UpdateStage::Checking => tr!("正在检查新版本…", "Checking for the new version…").to_string(),
+        UpdateStage::Downloading if p.total > 0 => {
+            let done = p.done.min(p.total);
+            let div = unit_of(p.total);
+            let total = format!("{} {}", num(p.total, div), unit_name(div));
+            crate::i18n::fmt(tr!("正在下载 {0} / {1}（{2}%）", "Downloading {0} / {1} ({2}%)"), &[&num(done, div), &total, &(done * 100 / p.total).to_string()])
+        }
+        UpdateStage::Downloading => crate::i18n::fmt(tr!("正在下载 {0}", "Downloading {0}"), &[&format!("{} {}", num(p.done, unit_of(p.done)), unit_name(unit_of(p.done)))]),
+        UpdateStage::Installing => tr!("正在核对并安装…", "Verifying and installing…").to_string(),
+        UpdateStage::Restarting => tr!("已装好，正在重启服务", "Installed, restarting the service").to_string(),
+        UpdateStage::Failed => return crate::i18n::fmt(tr!("更新失败：{0}", "Update failed: {0}"), &[&p.error]),
+    };
+    if p.version.is_empty() {
+        text
+    } else {
+        format!("{} · {}", crate::i18n::fmt(tr!("更新到 {0}", "Updating to {0}"), &[&p.version]), text)
+    }
+}
+
+fn unit_of(scale: u64) -> u64 {
+    if scale >= 1 << 30 {
+        1 << 30
+    } else if scale >= 1 << 20 {
+        1 << 20
+    } else {
+        1 << 10
+    }
+}
+
+fn unit_name(div: u64) -> &'static str {
+    match div {
+        d if d == 1 << 30 => "GB",
+        d if d == 1 << 20 => "MB",
+        _ => "KB",
+    }
+}
+
+/// MB、GB 带一位小数，KB 取整
+fn num(n: u64, div: u64) -> String {
+    let v = n as f64 / div as f64;
+    if div >= 1 << 20 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.0}")
     }
 }
 
@@ -73,6 +126,7 @@ pub fn build(ctx: &Rc<Ctx>, parent: HWND) -> PageView {
     let update = button(p, tr!("立即更新", "Update Now"));
     let upd_bar = marquee(p);
     set_width(upd_bar, px(80));
+    let upd_pb = progress_bar(p);
 
     // 我的偏好
     let me_h = label_font(p, tr!("我的偏好", "My Preferences"), Font::Bold);
@@ -93,10 +147,13 @@ pub fn build(ctx: &Rc<Ctx>, parent: HWND) -> PageView {
 
     let worker: Rc<RefCell<Option<Settings>>> = Rc::new(RefCell::new(None));
     let upd = Rc::new(RefCell::new(Upd::Idle(None)));
+    // 服务报的升级进度（没有进行中的升级时为空）
+    let prog: Rc<RefCell<Option<UpdateProgress>>> = Rc::new(RefCell::new(None));
 
     let c = ctx.clone();
     let w2 = worker.clone();
     let u2 = upd.clone();
+    let pr2 = prog.clone();
     panel.set_layout(move |f| {
         let st = c.status.borrow();
         let Some(s) = st.as_ref() else { return };
@@ -132,12 +189,15 @@ pub fn build(ctx: &Rc<Ctx>, parent: HWND) -> PageView {
             f.title(upd_h, None, &[]);
             f.gap(8);
             let state = u2.borrow().clone();
+            // 进行中的升级：下载且知道大小时是进度条，其余转圈
+            let running = pr2.borrow().as_ref().filter(|pp| pp.stage != UpdateStage::Failed).map(|pp| pp.stage == UpdateStage::Downloading && pp.total > 0);
             f.group(|g| {
                 g.row(au, Some(au_info), None, &[]);
-                match state {
-                    Upd::Busy(_) => g.row(ver_l, Some(ver_info), Some(ver_sub), &[Right::C(upd_bar)]),
-                    Upd::Available(..) => g.row(ver_l, Some(ver_info), Some(ver_sub), &[Right::C(check), Right::C(update)]),
-                    Upd::Idle(_) => g.row(ver_l, Some(ver_info), Some(ver_sub), &[Right::C(check)]),
+                match (running, state) {
+                    (Some(true), _) => g.row(ver_l, Some(ver_info), Some(ver_sub), &[Right::C(upd_pb)]),
+                    (Some(false), _) | (None, Upd::Busy(_)) => g.row(ver_l, Some(ver_info), Some(ver_sub), &[Right::C(upd_bar)]),
+                    (None, Upd::Available(..)) => g.row(ver_l, Some(ver_info), Some(ver_sub), &[Right::C(check), Right::C(update)]),
+                    (None, Upd::Idle(_)) => g.row(ver_l, Some(ver_info), Some(ver_sub), &[Right::C(check)]),
                 }
             });
         }
@@ -150,26 +210,79 @@ pub fn build(ctx: &Rc<Ctx>, parent: HWND) -> PageView {
         });
     });
 
-    // 版本那一行的副标题
+    // 版本那一行的副标题：服务报的进行中的升级优先，其次是这一页检查 / 更新的结果，再其次是服务报的失败
     let c = ctx.clone();
-    let u2 = upd.clone();
+    let (u2, pr) = (upd.clone(), prog.clone());
     let pw = Rc::downgrade(&panel);
-    let show_upd: Rc<dyn Fn(Upd)> = Rc::new(move |u: Upd| {
-        let text = match &u {
-            Upd::Idle(Some(t)) => t.clone(),
-            Upd::Idle(None) => {
+    let render: Rc<dyn Fn()> = Rc::new(move || {
+        let pg = pr.borrow().clone();
+        let u = u2.borrow().clone();
+        let mut tone = Tone::Dim;
+        let text = match (&pg, &u) {
+            (Some(pp), _) if pp.stage != UpdateStage::Failed => {
+                if pp.stage == UpdateStage::Downloading && pp.total > 0 {
+                    upd_pb.set_progress(pp.done.min(pp.total) as f64 / pp.total as f64);
+                }
+                progress_text(pp)
+            }
+            (_, Upd::Busy(t)) => t.to_string(),
+            (_, Upd::Idle(Some(t)) | Upd::Available(t, _)) => t.clone(),
+            (Some(pp), Upd::Idle(None)) => {
+                tone = Tone::Error;
+                progress_text(pp)
+            }
+            (None, Upd::Idle(None)) => {
                 let v = c.status.borrow().as_ref().map(|s| s.version.clone()).unwrap_or_default();
                 crate::i18n::fmt(tr!("被控服务 {0}，界面 {1}", "Service {0}, app {1}"), &[&v, crate::setup::app_version()])
             }
-            Upd::Busy(t) => t.to_string(),
-            Upd::Available(t, _) => t.clone(),
         };
         ver_sub.set_text(&text);
-        *u2.borrow_mut() = u;
+        set_tone(ver_sub, tone);
         if let Some(p) = pw.upgrade() {
             p.relayout();
         }
     });
+    let u2 = upd.clone();
+    let rd = render.clone();
+    let show_upd: Rc<dyn Fn(Upd)> = Rc::new(move |u: Upd| {
+        *u2.borrow_mut() = u;
+        rd();
+    });
+
+    // 问一次服务的升级进度（只读，不弹 UAC）；老服务不认识这个请求（bad_request）就不再问
+    let c = ctx.clone();
+    let (pr, rd) = (prog.clone(), render.clone());
+    let supported = Rc::new(Cell::new(true));
+    let inflight = Rc::new(Cell::new(false));
+    let poll: Rc<dyn Fn()> = Rc::new(move || {
+        if !supported.get() || inflight.get() || !c.connected() || !c.rights().view_config {
+            return;
+        }
+        inflight.set(true);
+        let (pr, rd, sup, inf) = (pr.clone(), rd.clone(), supported.clone(), inflight.clone());
+        c.client.call(Request::UpdateProgress, move |r| {
+            inf.set(false);
+            match r {
+                Response::UpdateProgress { progress } if *pr.borrow() != progress => {
+                    *pr.borrow_mut() = progress;
+                    rd();
+                }
+                Response::Error { code: ErrorCode::BadRequest, .. } => sup.set(false),
+                _ => {}
+            }
+        });
+    });
+    // 页面显示期间每秒问一次（窗口藏到托盘、切到别的页时不问；窗口重建后旧的这一份自己停掉）
+    let timer = Rc::new(Cell::new(0usize));
+    let (pw, pl, t2) = (Rc::downgrade(&panel), poll.clone(), timer.clone());
+    timer.set(set_interval(1000, move || match pw.upgrade() {
+        None => clear_interval(t2.get()),
+        Some(p) => {
+            if Ctl(p.hwnd).visible() {
+                pl();
+            }
+        }
+    }));
 
     // 动作
     req_toggle(ctx, boot, |on| Request::SetAutostart { enabled: on });
@@ -243,9 +356,12 @@ pub fn build(ctx: &Rc<Ctx>, parent: HWND) -> PageView {
     let c = ctx.clone();
     let su = show_upd.clone();
     let u2 = upd.clone();
+    let pl = poll.clone();
     on_click(update, move || {
         let prev = u2.borrow().clone();
         su(Upd::Busy(tr!("正在下载并校验新版本…", "Downloading and verifying…")));
+        // 等回复期间按服务报的进度显示（老服务只转圈）
+        pl();
         let (su, c2) = (su.clone(), c.clone());
         c.call(Request::ApplyUpdate, move |r| match r {
             Response::Updated { version: Some(v), restarting } => su(Upd::Idle(Some(crate::i18n::fmt(
@@ -272,8 +388,11 @@ pub fn build(ctx: &Rc<Ctx>, parent: HWND) -> PageView {
     let w2 = worker.clone();
     let pw = Rc::downgrade(&panel);
     let loading_now = Rc::new(Cell::new(false));
+    let pl = poll.clone();
     let refresh: Rc<dyn Fn()> = Rc::new(move || {
         tray.set_checked(c.settings.borrow().tray_at_login);
+        // 切到这一页：马上问一次升级进度（进度在服务里，离开再回来接着显示）
+        pl();
         let r = c.rights();
         if !r.view_config || loading_now.replace(true) {
             return;
@@ -324,10 +443,9 @@ pub fn build(ctx: &Rc<Ctx>, parent: HWND) -> PageView {
     // 配置被改过（界面或命令行）、权限变了：重新读；服务版本变了：刷新版本那一行
     let sig = Rc::new(Cell::new(None::<(u64, bool, bool)>));
     let r2 = refresh.clone();
-    let su = show_upd.clone();
-    let u2 = upd.clone();
     let last_ver = Rc::new(RefCell::new(String::new()));
     let pw = Rc::downgrade(&panel);
+    let (pr, rd) = (prog.clone(), render.clone());
     ctx.on_status(move |s| {
         let sg = (s.config_rev, s.rights.view_config, s.rights.can_manage());
         if sig.replace(Some(sg)) != Some(sg) {
@@ -335,9 +453,9 @@ pub fn build(ctx: &Rc<Ctx>, parent: HWND) -> PageView {
         }
         if *last_ver.borrow() != s.version {
             *last_ver.borrow_mut() = s.version.clone();
-            if matches!(*u2.borrow(), Upd::Idle(None)) {
-                su(Upd::Idle(None));
-            }
+            // 服务换了版本（升级后重启）：上一个进程的进度不再显示，版本号跟着刷新
+            *pr.borrow_mut() = None;
+            rd();
         }
         if let Some(p) = pw.upgrade() {
             p.relayout_soon();

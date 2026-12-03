@@ -30,7 +30,9 @@ final class WorkerUpdater: ObservableObject {
     static var stateDir: URL { AppInfo.dataDir.appendingPathComponent("update", isDirectory: true) }
     static var downloadDir: URL { AppInfo.cacheDir.appendingPathComponent("updates", isDirectory: true) }
 
-    @Published var state: State = .idle
+    @Published var state: State = .idle { didSet { reportProgress() } }
+    /// 这一轮是要装的（远程升级、点了「立即更新」）：只有这时才把进度报给服务器（后台预先下载不算升级）
+    private var installIntent = false
     /// 已知的新版本（菜单栏菜单提示）；直到换成新版本重新启动前一直保留
     @Published var available: UpdateInfo? {
         // 侧栏「关于」的小红点观察的是 WorkerModel
@@ -219,6 +221,7 @@ final class WorkerUpdater: ObservableObject {
     /// 「立即更新」：没下载的先下载，下载中的下载完接着装，已下载的马上装
     func installNow() {
         guard let model, !model.selfTest else { return }
+        installIntent = true
         if remote != nil {
             // 无人值守：后台服务下载（已下载就跳过，正在下载就下载完接着装）、核对、替换、重启
             guard let info = available else { return }
@@ -241,6 +244,28 @@ final class WorkerUpdater: ObservableObject {
         case .downloading: installWhenReady = true
         case .installing, .checking: break
         default: if available != nil { download(install: true) }
+        }
+    }
+
+    /// 本机升级进度报给内核（见 UpdateProgressReport）。开了无人值守时由后台服务换包、它那边报，这里不报
+    private func reportProgress() {
+        guard remote == nil else { return }
+        switch state {
+        case .downloading(let info, let done, let total):
+            UpdateProgressReport.report(downloading: info, done: done, total: total, installing: false, restarting: false, failed: nil, intent: installIntent || installWhenReady)
+        case .ready(let info):
+            UpdateProgressReport.report(downloading: info, done: info.size, total: info.size, installing: true, restarting: false, failed: nil, intent: installIntent || installWhenReady)
+        case .installing(let info, let step):
+            installIntent = true
+            UpdateProgressReport.report(downloading: info, done: 0, total: 0, installing: true, restarting: step == .restarting, failed: nil, intent: true)
+        case .failed(let message):
+            UpdateProgressReport.report(downloading: available, done: 0, total: 0, installing: false, restarting: false, failed: message, intent: installIntent)
+            installIntent = false
+        case .checking:
+            break
+        default:
+            installIntent = false
+            UpdateProgressReport.report(nil)
         }
     }
 

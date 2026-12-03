@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using LemonGalaxy.Ipc;
@@ -139,6 +140,17 @@ internal static class SelfTest
         var approved = J.Parse("{\"kind\":\"choose_system_user\",\"username\":\"u\",\"display_name\":\"U\",\"default_user\":\"alice\",\"users\":[],\"can_choose\":false,\"superuser\":\"root\",\"approver\":\"iPhone\"}");
         var cu = approved == null ? null : ChooseSystemUser.From(approved);
         Check(cu != null && cu.Approver == "iPhone" && !cu.CanChoose && cu.DefaultUser == "alice" && cu.Users.Count == 0, "读扫码登录：手机确认后的选系统用户（approver）");
+
+        // 升级进度（control.rs 的 Request::UpdateProgress / Response::UpdateProgress；阶段首字母大写）
+        Check(Req.Line(11, Req.UpdateProgress()) == "{\"id\":11,\"req\":{\"op\":\"update_progress\"}}\n", "请求格式：update_progress");
+        var upLine = J.Parse("{\"id\":12,\"resp\":{\"type\":\"update_progress\",\"progress\":{\"stage\":\"Downloading\",\"version\":\"0.2.0\",\"done\":5,\"total\":10,\"error\":\"\"}}}");
+        var upResp = upLine?.O("resp") is { } upj ? new Response(upj) : null;
+        var up = upResp?.J.O("progress") is { } pj ? UpdateProgress.From(pj) : null;
+        Check(upResp?.Type == "update_progress" && up == new UpdateProgress(UpdateProgress.Downloading, "0.2.0", 5, 10, "") && up.Running, "读升级进度：下载中");
+        var noUp = J.Parse("{\"id\":13,\"resp\":{\"type\":\"update_progress\"}}");
+        Check(noUp?.O("resp") is { } nj && nj.S("type") == "update_progress" && nj.O("progress") == null, "读升级进度：没有进行中的升级时不带 progress");
+        var failedUp = J.Parse("{\"stage\":\"Failed\",\"version\":\"0.2.0\",\"done\":0,\"total\":0,\"error\":\"签名不对\"}");
+        Check(failedUp != null && UpdateProgress.From(failedUp) is { Running: false, Stage: UpdateProgress.Failed, Error: "签名不对" }, "读升级进度：失败不算进行中");
     }
 
     /// <summary>出图用的假二维码点阵（三个定位块 + 定时线 + 伪随机数据；不是真能扫的码）</summary>
@@ -255,6 +267,26 @@ internal static class SelfTest
         app.Status!.Assist = null;
         app.Status.Server = "";
         Capture(p + "assist-idle", Shell.Root(app));
+        // 设置页「版本」一行：服务报的升级进度（下载中，带进度条）
+        app.Page = Page.Settings;
+        app.UpdateProgress = new UpdateProgress(UpdateProgress.Downloading, "0.2.0", 13 * 1_048_576L, 32 * 1_048_576L, "");
+        var progressRoot = Shell.Root(app);
+        Capture(p + "settings-update-progress", progressRoot);
+        var progressText = L.T("settings.progress.to", "0.2.0") + " · " + L.T("settings.progress.downloading", "13.0", "32.0 MB", 40);
+        Check(AllText(progressRoot).Contains(progressText), $"{p}设置页显示升级进度「{progressText}」");
+        Check(FindNamed(progressRoot, "UpdateProgressBar") != null && FindNamed(progressRoot, "UpdateSpinner") != null, $"{p}设置页升级进度有进度条与转圈");
+        Check(!AllText(progressRoot).Contains(L.T("settings.checkUpdate")), $"{p}升级进行中不显示「检查更新」");
+        app.UpdateProgress = new UpdateProgress(UpdateProgress.Restarting, "0.2.0", 0, 0, "");
+        var restartRoot = Shell.Root(app);
+        Settle(restartRoot, WindowSize);
+        Check(AllText(restartRoot).Contains(L.T("settings.progress.to", "0.2.0") + " · " + L.T("settings.progress.restarting")) && FindNamed(restartRoot, "UpdateProgressBar") == null,
+            $"{p}设置页显示「已装好，正在重启服务」且没有进度条");
+        app.UpdateProgress = new UpdateProgress(UpdateProgress.Failed, "0.2.0", 0, 0, zh ? "签名不对" : "Bad signature");
+        var failRoot = Shell.Root(app);
+        Settle(failRoot, WindowSize);
+        Check(AllText(failRoot).Contains(L.T("settings.updateFailed", zh ? "签名不对" : "Bad signature")) && AllText(failRoot).Contains(L.T("settings.checkUpdate")),
+            $"{p}设置页显示服务报的失败原因，「检查更新」可用");
+        app.UpdateProgress = null;
         // 普通用户：看不到配置
         app.Status.Rights = new Rights(false, false, ManageRight.Elevate);
         app.Page = Page.Settings;
@@ -320,6 +352,30 @@ internal static class SelfTest
             count++;
         }
         catch (Exception e) { Problems.Add($"渲染 {name} 失败：{e.Message}"); }
+    }
+
+    /// <summary>界面上所有文字（TextBlock 与文本框）</summary>
+    private static List<string> AllText(DependencyObject root)
+    {
+        var list = new List<string>();
+        void Walk(DependencyObject d)
+        {
+            if (d is TextBlock tb) list.Add(tb.Text);
+            else if (d is TextBox tx) list.Add(tx.Text);
+            var n = VisualTreeHelper.GetChildrenCount(d);
+            for (var i = 0; i < n; i++) Walk(VisualTreeHelper.GetChild(d, i));
+        }
+        Walk(root);
+        return list;
+    }
+
+    private static FrameworkElement? FindNamed(DependencyObject root, string name)
+    {
+        if (root is FrameworkElement fe && fe.Name == name) return fe;
+        var n = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < n; i++)
+            if (FindNamed(VisualTreeHelper.GetChild(root, i), name) is { } hit) return hit;
+        return null;
     }
 
     /// <summary>两种语言的键要一样多</summary>

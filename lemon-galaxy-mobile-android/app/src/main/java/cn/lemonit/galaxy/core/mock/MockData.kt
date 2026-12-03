@@ -4,6 +4,8 @@ import cn.lemonit.galaxy.core.bridge.AiMode
 import cn.lemonit.galaxy.core.bridge.AiModel
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
 import cn.lemonit.galaxy.core.bridge.DeviceKind
+import cn.lemonit.galaxy.core.bridge.DeviceUpdateInfo
+import cn.lemonit.galaxy.core.bridge.DeviceUpdateStage
 import cn.lemonit.galaxy.core.bridge.DisplayInfo
 import cn.lemonit.galaxy.core.bridge.PathKind
 import cn.lemonit.galaxy.core.bridge.Platform
@@ -92,6 +94,36 @@ object MockData {
             "- SSH direct: host key confirmation and route display\n- RDP hosts forwarded through a device, opened in Windows App\n- Privacy screen toggle in remote desktop\n- Bug fixes"
         },
     )
+
+    /**
+     * 被控端经服务器报的升级状态（升级到 [UPGRADE_TO]），文字与真内核给的一样按界面语言。
+     * 下载中：32 MB 下了 13 MB（40%），2.3 MB/s，约剩 9 秒；失败：下载停住了。
+     */
+    fun updateState(stage: DeviceUpdateStage, zh: Boolean, now: Long = NOW): DeviceUpdateInfo {
+        val mb = 1_048_576uL
+        val downloading = stage == DeviceUpdateStage.DOWNLOADING
+        val error = if (stage == DeviceUpdateStage.FAILED) (if (zh) "下载更新包停住了" else "The download stalled") else ""
+        val text = when (stage) {
+            DeviceUpdateStage.CHECKING -> if (zh) "正在检查更新" else "Checking for updates"
+            DeviceUpdateStage.DOWNLOADING -> if (zh) "正在下载 13.0 / 32.0 MB（40%，2.3 MB/s）" else "Downloading 13.0 / 32.0 MB (40%, 2.3 MB/s)"
+            DeviceUpdateStage.INSTALLING -> if (zh) "正在安装" else "Installing"
+            DeviceUpdateStage.RESTARTING -> if (zh) "已装好，正在重启被控端" else "Installed, restarting"
+            DeviceUpdateStage.DONE -> if (zh) "已升级到 $UPGRADE_TO" else "Upgraded to $UPGRADE_TO"
+            DeviceUpdateStage.FAILED -> if (zh) "新版本 $UPGRADE_TO 没有装上：$error（旧版本照常运行）" else "$UPGRADE_TO was not installed: $error (the old version keeps running)"
+        }
+        return DeviceUpdateInfo(
+            stage = stage,
+            version = UPGRADE_TO,
+            done = if (downloading) 13uL * mb else 0uL,
+            total = 32uL * mb,
+            error = error,
+            startedAtMs = now - 40_000,
+            updatedAtMs = now,
+            speedBps = if (downloading) 2_411_724uL else 0uL,
+            etaSecs = if (downloading) 9u else 0u,
+            text = text,
+        )
+    }
 
     /** 按数字段比较版本号（"0.10.0" 比 "0.9.1" 新）。 */
     fun isNewer(candidate: String, current: String): Boolean {

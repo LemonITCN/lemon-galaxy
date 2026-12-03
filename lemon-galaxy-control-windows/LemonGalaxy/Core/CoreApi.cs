@@ -41,6 +41,10 @@ internal interface ICoreClient
     /// <summary>删掉一个验证器：code 是任一个验证器（包括要删的那个）的验证码；删掉最后一个就是关闭两步验证；id 为 0（旧版服务器）时等于关闭</summary>
     Task TotpRemove(long id, string code);
 
+    /// <summary>
+    /// 账号下的设备。UpdateState 是被控端经服务器报的升级状态（谁发起的都有，结束后服务器保留 10 分钟）；
+    /// 服务器推来变化时内核回调 ClientListener.OnDevicesChanged，重新取这里即可
+    /// </summary>
     DeviceInfo[] Devices();
     Task RefreshDevices();
     Task RemoveDevice(string deviceId);
@@ -56,8 +60,8 @@ internal interface ICoreClient
     Task<string[]> WakeDevice(string deviceId);
 
     /// <summary>
-    /// 远程升级被控端（设备详情的「升级被控端」，不用先连远程）：立即返回；内核连上对方发请求，对方自己走完零交互升级，
-    /// 内核接着等它以新版本重新上线（最多 10 分钟）。listener 在内核线程回调。
+    /// 远程升级被控端（设备详情的「升级被控端」，不用先连远程）：立即返回；内核先经服务器转给对方（老服务器 / 老被控端退回端到端），
+    /// 对方自己走完零交互升级，内核接着等它以新版本重新上线（最多 10 分钟）。listener 在内核线程回调。
     /// </summary>
     void UpgradeDevice(string deviceId, UpgradeListener listener);
 

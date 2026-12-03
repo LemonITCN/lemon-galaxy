@@ -259,9 +259,17 @@ public final class GalaxyAccount: ObservableObject {
     /// 设备列表上标「可升级」：能被控，且服务器上有比它新的版本
     public func hasUpgrade(_ d: DeviceInfo) -> Bool { DeviceUpgrade.supported(d) && !d.updateVersion.isEmpty }
 
-    /// 详情里能不能点「升级被控端」：能被控、在线、没有正在进行的升级
+    /// 详情里能不能点「升级被控端」：能被控、在线、没有正在进行的升级（不管谁发起的：本机跟踪的或服务器报的）
     public func canStartUpgrade(_ d: DeviceInfo) -> Bool {
-        DeviceUpgrade.supported(d) && d.online && upgrades[d.id]?.inProgress != true
+        DeviceUpgrade.supported(d) && d.online && upgrades[d.id]?.inProgress != true && shownUpgrade(d)?.inProgress != true
+    }
+
+    /// 给界面看的升级状态：被控端经服务器报的优先，没有时用本机发起后自己跟踪的（Logic/DeviceUpgrade.swift 的 shown）
+    public func shownUpgrade(_ d: DeviceInfo) -> DeviceUpgrade? { DeviceUpgrade.shown(d, local: upgrades[d.id]) }
+
+    /// 升级进度那一行的补充文字（下载多少、速度、剩余时间）
+    public func shownUpgradeDetail(_ d: DeviceInfo) -> UpgradeDetail? {
+        DeviceUpgrade.detail(d, shown: shownUpgrade(d), local: upgradeDetail[d.id])
     }
 
     /// 让对方升级到服务器上的最新版本（不再确认）：立即返回，进度经 upgrades；

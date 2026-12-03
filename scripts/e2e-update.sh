@@ -6,7 +6,8 @@
 #   2. 起不来的版本（文件坏了）：装之前试跑就发现，不换、服务照常；
 #   3. 起来就崩的版本：服务管理器一次次拉起，更新守护进程换回旧版本、记成坏版本，之后不再装它；
 #   4. 一直连不上服务器的版本（只在 Linux 测，等试运行超时）：同样换回；
-#   5. 主控端远程「升级被控端」（galaxy-dev remote-update）：同一条路，以新版本重新上线。
+#   5. 主控端远程「升级被控端」（galaxy-dev remote-update）：同一条路，以新版本重新上线；
+#   6. 经服务器发起（galaxy-dev server-upgrade，不建端到端连接）：主控端发完立即退出也照样升级完成；设备列表里看得到升级状态与结果。
 # 用的是只认测试发布密钥的测试构建（--features galaxy-proto/test-release-key，见 galaxy-proto/src/update.rs）：
 # 正式发布私钥只在发布任务里，测试密钥的私钥种子就写在下面，正式构建不认它。
 #
@@ -371,6 +372,31 @@ echo "$out" | grep -q "已以新版本 $V6 重新上线" || fail "远程升级�
 echo "$out" | grep -q "进度：" || fail "远程升级时没有问到进度"
 wait_version "$V6" 60
 wait_phase committed 90
+
+# 主控端点了「升级被控端」就走开（关掉详情、切到别处、程序进后台甚至退出）：
+# 经服务器发起，一个 HTTPS 请求就把请求送到被控端，不用先建端到端连接；之后被控端自己升级、确认，不用主控端盯着
+V7=9.8.7.6007
+step "经服务器发起远程升级到 $V7，主控端发完立即退出（不建端到端连接）：被控端照样升级并确认"
+release "$V7" none
+out="$(to 60 "$BIN/galaxy-dev" --data "$WORK/ctl" server-upgrade "${DEV:0:8}" 2>&1 || true)"
+echo "$out" | grep -v -E 'INFO|DEBUG|WARN' | tail -2
+echo "$out" | grep -q "对方开始升级到 $V7" || fail "经服务器发起远程升级失败：$out"
+echo "主控端已退出，等被控端自己升级"
+wait_version "$V7" 240
+wait_phase committed 120
+
+V8=9.8.7.6008
+step "经服务器发起升级到 $V8，从设备列表看升级状态：下载 → 重启 → 已完成（各端设备列表与详情按它显示）"
+release "$V8" none
+out="$(to 400 "$BIN/galaxy-dev" --data "$WORK/ctl" server-upgrade "${DEV:0:8}" 300 2>&1 || true)"
+echo "$out" | grep -v -E 'INFO|DEBUG|WARN' | tail -5
+echo "$out" | grep -q "已升级到 $V8" || fail "设备列表里没有看到升级完成：$out"
+echo "$out" | grep -Eq "升级状态：(Downloading|Installing|Restarting)" || fail "设备列表里没有看到升级过程：$out"
+wait_version "$V8" 60
+wait_phase committed 120
+devs="$("$BIN/galaxy-dev" --data "$WORK/ctl" devices 2>&1 || true)"
+echo "$devs" | grep -q "升级状态：Done $V8" || fail "升级结束后设备列表里没有保留结果：$devs"
+echo "设备列表保留了这次升级的结果"
 
 echo
 echo "自动更新端到端测试全部通过（$MODE$([ "$DEB" = 1 ] && echo "，安装包")）"

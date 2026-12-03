@@ -42,6 +42,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.lemonit.galaxy.app.AppContainer
 import cn.lemonit.galaxy.app.DeviceUpgrade
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
+import cn.lemonit.galaxy.core.bridge.DeviceUpdateStage
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
@@ -380,6 +381,71 @@ class ScreenshotTest {
 
     @Test @Config(qualifiers = PHONE_EN)
     fun hostsUpgradingEnDark() = hostsUpgrading(true)
+
+    // 被控端经服务器报的升级状态（别处发起的也有，本机没跟踪）：web-01 下载中 40%、正在重启、已完成、失败，列表与详情各一张
+
+    /** web-01 带上服务器报的 [stage] 状态（文字按当前语言）；重启时离线，完成后已是新版本 */
+    private fun serverUpgrade(stage: DeviceUpdateStage): (DeviceInfo) -> DeviceInfo = { d ->
+        val base = when (stage) {
+            DeviceUpdateStage.RESTARTING -> upgradeOffline(d)
+            DeviceUpdateStage.DONE -> upgraded(d)
+            else -> d
+        }
+        base.copy(updateState = MockData.updateState(stage, zh))
+    }
+
+    private fun serverUpgradeList(dark: Boolean, stage: DeviceUpdateStage, name: String) = shot(name, dark) {
+        val edit = serverUpgrade(stage)
+        val data = Fixtures.hosts.copy(devices = Fixtures.hosts.devices.map { if (it.id == MockData.DEV_WEB_01) edit(it) else it })
+        HostsScreen(data, HostsFilter(), refreshing = false, actions = noHostsActions)
+    }
+
+    private fun serverUpgradeSheet(dark: Boolean, stage: DeviceUpdateStage, name: String) =
+        upgradeSheet(dark, MockData.DEV_WEB_01, name, null, serverUpgrade(stage))
+
+    /** 下载中：列表「升级中 40%」；详情四步停在「下载」、进度文字带剩余时间、进度条，按钮不可用 */
+    @Test fun hostsUpgradeServerDownloadingZhLight() = serverUpgradeList(false, DeviceUpdateStage.DOWNLOADING, "hosts_upgrade_server_downloading")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun hostsUpgradeServerDownloadingEnDark() = serverUpgradeList(true, DeviceUpdateStage.DOWNLOADING, "hosts_upgrade_server_downloading")
+
+    @Test fun hostSheetUpgradeServerDownloadingZhLight() = serverUpgradeSheet(false, DeviceUpdateStage.DOWNLOADING, "host_sheet_upgrade_server_downloading")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun hostSheetUpgradeServerDownloadingEnDark() = serverUpgradeSheet(true, DeviceUpdateStage.DOWNLOADING, "host_sheet_upgrade_server_downloading")
+
+    /** 正在重启（设备离线）：列表「正在重启」；详情四步到「重启」，不提供远程开机 */
+    @Test fun hostsUpgradeServerRestartingZhDark() = serverUpgradeList(true, DeviceUpdateStage.RESTARTING, "hosts_upgrade_server_restarting")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun hostsUpgradeServerRestartingEnLight() = serverUpgradeList(false, DeviceUpdateStage.RESTARTING, "hosts_upgrade_server_restarting")
+
+    @Test fun hostSheetUpgradeServerRestartingZhDark() = serverUpgradeSheet(true, DeviceUpdateStage.RESTARTING, "host_sheet_upgrade_server_restarting")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun hostSheetUpgradeServerRestartingEnLight() = serverUpgradeSheet(false, DeviceUpdateStage.RESTARTING, "host_sheet_upgrade_server_restarting")
+
+    /** 已完成：列表「已升级」（成功色）；详情对勾 +「已升级到 x」 */
+    @Test fun hostsUpgradeServerDoneZhLight() = serverUpgradeList(false, DeviceUpdateStage.DONE, "hosts_upgrade_server_done")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun hostsUpgradeServerDoneEnDark() = serverUpgradeList(true, DeviceUpdateStage.DONE, "hosts_upgrade_server_done")
+
+    @Test fun hostSheetUpgradeServerDoneZhLight() = serverUpgradeSheet(false, DeviceUpdateStage.DONE, "host_sheet_upgrade_server_done")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun hostSheetUpgradeServerDoneEnDark() = serverUpgradeSheet(true, DeviceUpdateStage.DONE, "host_sheet_upgrade_server_done")
+
+    /** 失败：列表「升级失败」（危险色）；详情警告图标 +「升级失败：原因」，按钮变「重试」 */
+    @Test fun hostsUpgradeServerFailedZhDark() = serverUpgradeList(true, DeviceUpdateStage.FAILED, "hosts_upgrade_server_failed")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun hostsUpgradeServerFailedEnLight() = serverUpgradeList(false, DeviceUpdateStage.FAILED, "hosts_upgrade_server_failed")
+
+    @Test fun hostSheetUpgradeServerFailedZhDark() = serverUpgradeSheet(true, DeviceUpdateStage.FAILED, "host_sheet_upgrade_server_failed")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun hostSheetUpgradeServerFailedEnLight() = serverUpgradeSheet(false, DeviceUpdateStage.FAILED, "host_sheet_upgrade_server_failed")
 
     private fun hostKey(dark: Boolean, changed: Boolean) = shotScreen(if (changed) "ssh_host_key_changed" else "ssh_host_key", dark) {
         HostKeyDialog("10.0.2.15", 22, "ssh-ed25519", "SHA256:3EDwKv5fv67WpFIHRKfVmkbbTSnNckJjoNmrY5SyKAM", changed, onTrust = {}, onReject = {})

@@ -234,6 +234,52 @@ pub struct DeviceInfo {
     /// 服务器上有比 `app_version` 新的版本时是那个版本号（设备列表标「可升级」、详情里可「升级被控端」），否则为空
     #[uniffi(default = "")]
     pub update_version: String,
+    /// 正在进行或刚结束（10 分钟内）的升级：被控端经服务器报的，谁发起的都有（本机点的、别的主控端点的、被控端自己定时更新的），
+    /// 关掉页面、重开程序都还在。没有为空
+    #[uniffi(default = None)]
+    pub update_state: Option<DeviceUpdateInfo>,
+}
+
+/// 设备升级的阶段
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceUpdateStage {
+    Checking,
+    Downloading,
+    Installing,
+    /// 已换上，正在重启（期间设备短暂离线）
+    Restarting,
+    /// 以新版本重新上线
+    Done,
+    /// 没装上（`error` 是原因），旧版本照常运行
+    Failed,
+}
+
+/// App 报给内核的自己的升级进度（`report_update_progress`）
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct AppUpdateProgress {
+    pub stage: DeviceUpdateStage,
+    pub version: String,
+    pub done: u64,
+    pub total: u64,
+    pub error: String,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct DeviceUpdateInfo {
+    pub stage: DeviceUpdateStage,
+    /// 要升级到的版本（还没查到时为空）
+    pub version: String,
+    /// 已下载 / 总字节数（`total` 为 0 表示不知道大小）
+    pub done: u64,
+    pub total: u64,
+    pub error: String,
+    pub started_at_ms: i64,
+    pub updated_at_ms: i64,
+    /// 下载速度（字节 / 秒，还算不出来时 0）与估计剩余秒数（不知道时 0）
+    pub speed_bps: u64,
+    pub eta_secs: u32,
+    /// 给界面直接显示的一行（已按界面语言）：「正在下载 3.2 / 8.0 MB（40%，1.2 MB/s）」「已升级到 x」「没装上：原因」等
+    pub text: String,
 }
 
 #[derive(uniffi::Record, Clone, Debug)]

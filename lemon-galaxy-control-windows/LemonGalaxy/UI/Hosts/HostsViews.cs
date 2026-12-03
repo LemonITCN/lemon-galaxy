@@ -413,8 +413,8 @@ internal static class HostsViews
                 ActionTile("terminal", L.T("connect.terminal"), connectable, () => app.OpenTerminalAsking(id)),
                 ActionTile("folder", L.T("connect.files"), connectable, () => app.OpenSftp(id)),
                 ActionTile("sparkles", L.T("connect.ai"), connectable && app.AiEnabled, () => app.OpenAi(new AgentTarget(AgentTargetKind.Device, id)))));
-            // 有新版本（或正在升级、刚升级完）：版本与「升级被控端」，不用先连远程
-            if (UpgradeHub.HasUpdate(d) || (UpgradeHub.Upgradable(d) && app.Upgrades.Of(id) != null)) col.Add(UpgradeCard(app, d));
+            // 有新版本（或正在升级、刚升级完，不管谁发起的）：版本与「升级被控端」，不用先连远程
+            if (UpgradeHub.HasUpdate(d) || (UpgradeHub.Upgradable(d) && app.Upgrades.Shown(d) != null)) col.Add(UpgradeCard(app, d));
         }
         string status;
         if (d.Online) status = d.LanSeen ? L.T("device.onlineLan") : L.T("device.online");
@@ -451,96 +451,128 @@ internal static class HostsViews
 
     // ---------- 远程升级被控端 ----------
 
-    /// <summary>设备列表、概览卡片上的「可升级」小标记；正在升级时换成转圈 +「升级中」</summary>
+    /// <summary>
+    /// 设备列表、概览卡片上的升级小标记（按显示的升级状态，不管谁发起的）：下载中且知道总大小「升级中 40%」、其他进行中「升级中」、
+    /// 「正在重启」、「已升级」（成功色）、「升级失败」（危险色），否则有新版本时「可升级」
+    /// </summary>
     private static FrameworkElement? UpgradeMark(AppModel app, DeviceInfo d)
     {
-        if (app.Upgrades.IsRunning(d.Id))
-            return K.Tip(K.Row(4, K.Spinner(10), K.Text(L.T("upgrade.mark.running"), 10.5, Th.Accent, FontWeights.Medium)),
-                L.T("upgrade.progress.title", app.Upgrades.Of(d.Id)?.Target ?? d.UpdateVersion));
-        if (!UpgradeHub.HasUpdate(d)) return null;
-        var mark = new Border
+        var s = UpgradeHub.Upgradable(d) ? app.Upgrades.Shown(d) : null;
+        switch (s?.Phase)
         {
-            Background = Th.B(Th.P.Accent, 0.12), CornerRadius = new CornerRadius(4), Padding = new Thickness(4, 1, 6, 2),
-            Child = K.Row(3, K.Icon("arrowUp", 9.5, Th.Accent, 2.4), K.Text(L.T("upgrade.mark"), 10.5, Th.Accent, FontWeights.Medium)),
+            case ShownPhase.Requesting or ShownPhase.Running:
+                return UpgradeChip(K.Spinner(9), s.Percent is { } pct ? L.T("upgrade.badge.percent", pct) : L.T("upgrade.mark.running"), Th.P.Accent,
+                    UpgradeLine(s));
+            case ShownPhase.Restarting:
+                return UpgradeChip(K.Spinner(9), L.T("upgrade.badge.restarting"), Th.P.Accent, UpgradeLine(s));
+            case ShownPhase.Done:
+                return UpgradeChip(K.Icon("check", 9.5, Th.Success, 2.4), L.T("upgrade.badge.done"), Th.P.Success, L.T("upgrade.done", s.Target));
+            case ShownPhase.Failed:
+                return UpgradeChip(K.Icon("warning", 10, Th.Danger, 2.2), L.T("upgrade.badge.failed"), Th.P.Danger, L.T("upgrade.failed", s.Error ?? ""));
+        }
+        if (!UpgradeHub.HasUpdate(d)) return null;
+        return UpgradeChip(K.Icon("arrowUp", 9.5, Th.Accent, 2.4), L.T("upgrade.mark"), Th.P.Accent, L.T("upgrade.mark.tip", d.UpdateVersion));
+    }
+
+    private static FrameworkElement UpgradeChip(FrameworkElement icon, string text, Color color, string tip)
+    {
+        var chip = new Border
+        {
+            Background = Th.B(color, 0.12), CornerRadius = new CornerRadius(4), Padding = new Thickness(4, 1, 6, 2),
+            Child = K.Row(3, icon, K.Text(text, 10.5, Th.B(color), FontWeights.Medium)),
         };
-        return K.Tip(mark, L.T("upgrade.mark.tip", d.UpdateVersion));
+        return K.Tip(chip, tip);
+    }
+
+    /// <summary>进行中那一行：「升级到 x · 正在下载 3.2 / 8.0 MB（40%，1.2 MB/s） · 约剩 9 秒」；还没有进度时按阶段给一句说明</summary>
+    private static string UpgradeLine(ShownUpgrade s)
+    {
+        var body = s.Detail ?? L.T(s.Phase switch
+        {
+            ShownPhase.Requesting => "upgrade.progress.requesting",
+            ShownPhase.Restarting => "upgrade.progress.offline",
+            _ => "upgrade.progress.started",
+        });
+        return s.Target.Length > 0 ? L.T("upgrade.installingTo", s.Target) + " · " + body : body;
     }
 
     /// <summary>
-    /// 设备详情里的远程升级（docs/auto-update.md）：当前版本、新版本、「升级被控端」与就地进度。
-    /// 点了直接开始，不再确认；离线时按钮不可用；正在升级时按钮不可用并显示三步进度。
+    /// 设备详情里的远程升级（docs/auto-update.md）：上面是版本与「升级被控端」，下面是显示的升级状态（不管谁发起的）。
+    /// 点了直接开始，不再确认；离线时按钮不可用；进行中按钮不可用，显示四步、进度那一行与下载进度条；
+    /// 完成显示对勾与「已升级到 x」，失败显示警告与原因、按钮变「重试」，结果可以收起。
     /// </summary>
     private static FrameworkElement UpgradeCard(AppModel app, DeviceInfo d)
     {
-        var p = app.Upgrades.Of(d.Id);
+        var s = app.Upgrades.Shown(d);
+        var hasUpdate = UpgradeHub.HasUpdate(d);
         var canStart = app.Upgrades.CanStart(d);
-        string iconName = "upCircle", title;
-        Brush iconBrush = Th.Accent, subBrush = Th.Secondary;
-        string? sub;
-        UIElement? action;
-        FrameworkElement? steps = null;
-        switch (p?.Phase)
+        var title = hasUpdate ? L.T("upgrade.available", d.UpdateVersion) : L.T("upgrade.current", d.AppVersion);
+        string? sub = hasUpdate ? L.T("upgrade.current", d.AppVersion) + (d.Online || s?.Running == true ? "" : " · " + L.T("upgrade.needOnline")) : null;
+        var close = K.IconButton("close", L.T("common.close"), () => app.Upgrades.Dismiss(d.Id), size: 13);
+        UIElement? action = s?.Phase switch
         {
-            case UpgradePhase.Requesting or UpgradePhase.Started or UpgradePhase.Offline:
-                title = L.T("upgrade.progress.title", p.Target);
-                // 对方报了进度（下载多少、速度、正在安装）就显示它，否则显示这一步的说明
-                sub = p.Phase == UpgradePhase.Started && p.Detail is { Length: > 0 } detail ? detail : L.T(p.Phase switch
-                {
-                    UpgradePhase.Requesting => "upgrade.progress.requesting",
-                    UpgradePhase.Started => "upgrade.progress.started",
-                    _ => "upgrade.progress.offline",
-                });
-                action = K.PrimaryButton(L.T("upgrade.running"), () => { }, icon: "upCircle", enabled: false);
-                steps = UpgradeSteps(p.Phase);
-                break;
-            case UpgradePhase.Done:
-                iconName = "checkCircle";
-                iconBrush = Th.Success;
-                title = p.AlreadyLatest ? L.T("upgrade.latest", p.Version ?? p.FromVersion) : L.T("upgrade.done", p.Version ?? p.Target);
-                sub = p.AlreadyLatest ? null : L.T("upgrade.done.from", p.FromVersion);
-                action = K.IconButton("close", L.T("common.close"), () => app.Upgrades.Dismiss(d.Id), size: 13);
-                break;
-            case UpgradePhase.Failed:
-                iconName = "alertCircle";
-                iconBrush = Th.Danger;
-                title = L.T("upgrade.failed");
-                sub = p.Error;
-                subBrush = Th.Danger;
-                action = K.Row(6,
-                    UpgradeHub.HasUpdate(d) ? K.PrimaryButton(L.T("upgrade.retry"), () => app.Upgrades.Start(d.Id), icon: "refresh", enabled: canStart) : null,
-                    K.IconButton("close", L.T("common.close"), () => app.Upgrades.Dismiss(d.Id), size: 13));
-                break;
-            default:
-                title = L.T("upgrade.available", d.UpdateVersion);
-                sub = L.T("upgrade.current", d.AppVersion) + (d.Online ? "" : " · " + L.T("upgrade.needOnline"));
-                action = K.PrimaryButton(L.T("upgrade.action"), () => app.Upgrades.Start(d.Id), icon: "upCircle", enabled: canStart);
-                break;
-        }
+            ShownPhase.Requesting or ShownPhase.Running or ShownPhase.Restarting => K.PrimaryButton(L.T("upgrade.running"), () => { }, icon: "upCircle", enabled: false),
+            ShownPhase.Failed => K.Row(6, hasUpdate ? K.PrimaryButton(L.T("upgrade.retry"), () => app.Upgrades.Start(d.Id), icon: "refresh", enabled: canStart) : null, close),
+            ShownPhase.Done or ShownPhase.Latest => close,
+            _ => hasUpdate ? K.PrimaryButton(L.T("upgrade.action"), () => app.Upgrades.Start(d.Id), icon: "upCircle", enabled: canStart) : null,
+        };
+        var (iconName, iconBrush) = s?.Phase switch
+        {
+            ShownPhase.Done => ("checkCircle", Th.Success),
+            ShownPhase.Latest => ("checkCircle", Th.Secondary),
+            _ => ("upCircle", Th.Accent),
+        };
         var tile = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(9), Background = Th.Elevated, Child = K.Center(K.Icon(iconName, 17, iconBrush)) };
         var text = K.Col(3,
             K.Row(5, K.Text(title, 13.5, Th.Text, FontWeights.Medium), K.Info(L.T("upgrade.info"))),
-            sub is { Length: > 0 } ? K.Text(sub, 12, subBrush, wrap: true) : null);
+            sub != null ? K.Text(sub, 12, Th.Secondary, wrap: true) : null);
         var card = K.Card(K.Col(12,
             K.Row(12, tile, K.Grow(text), action),
-            steps != null ? K.Margin(steps, 48, 0, 0, 0) : null), 14);
+            s != null ? K.HLine() : null,
+            s != null ? UpgradeStatus(s) : null), 14);
         card.Name = "UpgradeCard";
         return card;
     }
 
-    /// <summary>三步进度：下载新版本 → 替换并重启 → 以新版本上线（正在做的那步转圈）</summary>
-    private static FrameworkElement UpgradeSteps(UpgradePhase phase)
+    /// <summary>卡片下半：进行中是四步 + 进度那一行 + 下载进度条；完成、已是最新、失败各一行（图标 + 文字）</summary>
+    private static FrameworkElement UpgradeStatus(ShownUpgrade s)
     {
-        var current = phase == UpgradePhase.Offline ? 1 : 0;
-        var keys = new[] { "upgrade.step.download", "upgrade.step.restart", "upgrade.step.online" };
+        FrameworkElement Line(string icon, Brush brush, string text) => K.Row(7, K.Icon(icon, 14, brush), K.Grow(K.Text(text, 12.5, brush, wrap: true)));
+        switch (s.Phase)
+        {
+            case ShownPhase.Done:
+                return Line("checkCircle", Th.Success, L.T("upgrade.done", s.Target));
+            case ShownPhase.Latest:
+                return Line("checkCircle", Th.Secondary, L.T("upgrade.latest", s.Target));
+            case ShownPhase.Failed:
+                return Line("warning", Th.Danger, L.T("upgrade.failed", s.Error ?? ""));
+        }
+        var line = K.Text(UpgradeLine(s), 12.5, Th.Secondary, wrap: true);
+        line.Name = "UpgradeLine";
+        FrameworkElement? bar = null;
+        if (s.Fraction is { } f)
+        {
+            bar = K.Progress(f, Th.Accent, 5);
+            bar.Name = "UpgradeProgressBar";
+        }
+        return K.Col(10, UpgradeSteps(s.Step), line, bar);
+    }
+
+    /// <summary>四步：下载 → 安装 → 重启 → 以新版本上线（做完的打勾，正在做的那步转圈并加粗）</summary>
+    private static FrameworkElement UpgradeSteps(int current)
+    {
+        var keys = new[] { "upgrade.step.download", "upgrade.step.install", "upgrade.step.restart", "upgrade.step.online" };
         var items = new List<UIElement?>();
         for (var i = 0; i < keys.Length; i++)
         {
             if (i > 0) items.Add(K.Width(K.HLine(i <= current ? Th.B(Th.P.Accent, 0.5) : Th.Separator), 20));
-            FrameworkElement mark = i < current ? K.Icon("checkCircle", 13, Th.Success) : i == current ? K.Spinner(13) : K.Icon("circle", 13, Th.Tertiary);
-            var label = K.Text(L.T(keys[i]), 12, i == current ? Th.Text : i < current ? Th.Secondary : Th.Tertiary, i == current ? FontWeights.Medium : FontWeights.Normal);
+            FrameworkElement mark = i < current ? K.Icon("checkCircle", 13, Th.Accent) : i == current ? K.Spinner(13) : K.Icon("circle", 13, Th.Tertiary);
+            var label = K.Text(L.T(keys[i]), 12, i == current ? Th.Text : i < current ? Th.Secondary : Th.Tertiary, i == current ? FontWeights.SemiBold : FontWeights.Normal);
             items.Add(K.Row(5, mark, label));
         }
-        return K.Row(8, items);
+        var row = K.Row(8, items);
+        row.Name = "UpgradeSteps";
+        return row;
     }
 
     private static FrameworkElement SshDetail(AppModel app, VaultEntry e)

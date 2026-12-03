@@ -420,7 +420,14 @@ internal sealed class MockClient : ICoreClient
 
     private Task UpgradeStep(int ms) => UpgradeSteps is { } s ? s.WaitAsync() : Delay(ms);
 
-    private void UpdateDevice(string deviceId, Func<DeviceInfo, DeviceInfo> change)
+    /// <summary>
+    /// selftest：设某台设备经服务器报来的升级状态（null 为没有），与真内核收到服务器推送一样回调设备列表变化。
+    /// 上面的 UpgradeDevice 按老服务器走（只有本机跟踪的进度），服务器状态由这里单独给。
+    /// </summary>
+    public void SetUpdateState(string deviceId, DeviceUpdateInfo? state) => UpdateDevice(deviceId, x => x with { UpdateState = state });
+
+    /// <summary>改一台设备（selftest 摆出各种版本组合也用它），随后回调设备列表变化</summary>
+    public void UpdateDevice(string deviceId, Func<DeviceInfo, DeviceInfo> change)
     {
         lock (lk)
         {

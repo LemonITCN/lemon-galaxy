@@ -1627,7 +1627,8 @@ internal static class SelfTest
 
     /// <summary>
     /// 远程升级被控端（设备详情的「升级被控端」）：哪些设备能升级、列表与概览上的「可升级」标记、离线时按钮不可用、点了不弹确认、
-    /// 失败原因就地显示、进行中（三步、按钮不可用、列表上「升级中」、离开详情再回来还在）、成功后版本与标记刷新、不在详情时弹提示。
+    /// 失败原因就地显示、进行中（四步、按钮不可用、列表上「升级中」、离开详情再回来还在）、成功后版本与标记刷新、不在详情时弹提示；
+    /// 被控端经服务器报的四种状态（下载中 40%、正在重启、已完成、失败）在列表与详情的显示、进行中按钮不可用、本机这一轮优先于服务器上一轮的结果。
     /// </summary>
     private static void RenderUpgrade(AppModel app, FrameworkElement root, string prefix, bool zh)
     {
@@ -1684,7 +1685,8 @@ internal static class SelfTest
         Expect(up.IsRunning("dev-build"), "点了之后没有进入升级中");
         Wait("远程升级失败", () => up.Of("dev-build") is { Phase: UpgradePhase.Failed });
         Shot($"{prefix}-1d-hosts-upgrade-failed");
-        Expect(Shows(refusal), "失败原因没有显示在详情里");
+        Expect(Shows(L.T("upgrade.failed", refusal)), "失败原因没有显示在详情里");
+        Expect(Shows(L.T("upgrade.badge.failed")), "列表上没有显示「升级失败」");
         Expect(app.CurrentToast == null, "正在看这台设备的详情时不应再弹提示");
         mock.UpgradeFailure = null;
 
@@ -1696,9 +1698,9 @@ internal static class SelfTest
         retry?.PerformClick();
         Wait("对方开始升级", () => up.Of("dev-build") is { Phase: UpgradePhase.Started, Detail: not null });
         Shot($"{prefix}-1e-hosts-upgrade-started");
-        Expect(Shows(up.Of("dev-build")!.Detail!), "进行中没有显示对方报的下载进度");
+        Expect(Shows(L.T("upgrade.installingTo", v) + " · " + up.Of("dev-build")!.Detail!), "进行中没有显示「升级到 x · 对方报的下载进度」");
         Expect(ButtonIn(root, "UpgradeCard", L.T("upgrade.running")) is { IsEnabled: false }, "升级进行中按钮应不可用");
-        Expect(Shows(L.T("upgrade.progress.title", v)), "进行中没有显示「正在升级到」");
+        Expect(FindNamed<FrameworkElement>(root, "UpgradeSteps") != null && Shows(L.T("upgrade.step.install")) && Shows(L.T("upgrade.step.online")), "进行中没有显示四步");
         Expect(Shows(L.T("upgrade.mark.running")), "列表上没有显示「升级中」");
         steps.Release();
         Wait("对方离线", () => up.Of("dev-build") is { Phase: UpgradePhase.Offline } && app.Device("dev-build") is { Online: false });
@@ -1707,7 +1709,8 @@ internal static class SelfTest
         Settle(root, WindowSize);
         app.SelectHome(NavSection.Hosts);
         Shot($"{prefix}-1f-hosts-upgrade-restarting");
-        Expect(Shows(L.T("upgrade.progress.offline")) && Shows(L.T("upgrade.step.restart")), "离开详情再回来没看到「正在替换并重启」");
+        Expect(Shows(L.T("upgrade.installingTo", v) + " · " + L.T("upgrade.progress.offline")) && Shows(L.T("upgrade.step.restart")), "离开详情再回来没看到「正在替换并重启」");
+        Expect(Shows(L.T("upgrade.badge.restarting")), "列表上没有显示「正在重启」");
         Expect(!Shows(L.T("wake.action")), "升级中途离线（替换重启）时不应显示远程开机");
         steps.Release();
         Wait("以新版本重新上线", () => up.Of("dev-build") is { Phase: UpgradePhase.Done } && app.Device("dev-build") is { Online: true, UpdateVersion.Length: 0 });
@@ -1715,6 +1718,7 @@ internal static class SelfTest
         Shot($"{prefix}-1g-hosts-upgrade-done");
         Expect(Dev("dev-build").AppVersion == v, "升级后设备列表里的版本没刷新");
         Expect(Shows(L.T("upgrade.done", v)), "详情里没有显示「已升级到」");
+        Expect(Shows(L.T("upgrade.badge.done")), "列表上没有显示「已升级」");
         Expect(app.CurrentToast == null, "正在看这台设备的详情时不应再弹提示");
         up.Dismiss("dev-build");
         Settle(root, WindowSize);
@@ -1727,6 +1731,97 @@ internal static class SelfTest
         Wait("后台升级完成", () => up.Of("dev-imac") is { Phase: UpgradePhase.Done });
         var done = L.T("upgrade.toast.done", app.DeviceName("dev-imac"), v);
         Expect(app.CurrentToast is { IsError: false } toast && toast.Text == done, "不在详情页时升级完成没有提示（" + app.CurrentToast?.Text + "）");
+        ClearToast(app);
+        up.Dismiss("dev-imac");
+
+        // 6. 被控端经服务器报的升级状态（谁发起的都有，本机没跟踪也显示）：下载中 40%、正在重启、已完成、失败，列表与详情各一张
+        const string oldVersion = "0.1.0.68";
+        var now = MockData.Now;
+        const ulong mb = 1_048_576;
+        DeviceUpdateInfo Server(DeviceUpdateStage stage, long at, ulong got = 0, string error = "", string text = "")
+            => new(stage, v, got, 32 * mb, error, now - 40_000, at, stage == DeviceUpdateStage.Downloading ? 2_400_000UL : 0, stage == DeviceUpdateStage.Downloading ? 9u : 0, text);
+        var stalled = zh ? "下载更新包停住了" : "The download stalled";
+        var cases = new (string name, DeviceUpdateInfo info, bool upgraded)[]
+        {
+            ("1h-hosts-upgrade-server-downloading", Server(DeviceUpdateStage.Downloading, now - 4000, 13 * mb, text: zh ? "正在下载 13.0 / 32.0 MB（40%，2.3 MB/s）" : "Downloading 13.0 / 32.0 MB (40%, 2.3 MB/s)"), false),
+            ("1i-hosts-upgrade-server-restarting", Server(DeviceUpdateStage.Restarting, now - 3000, text: zh ? "已装好，正在重启被控端" : "Installed, restarting the host"), false),
+            ("1j-hosts-upgrade-server-done", Server(DeviceUpdateStage.Done, now - 2000, text: zh ? $"已升级到 {v}" : $"Updated to {v}"), true),
+            ("1k-hosts-upgrade-server-failed", Server(DeviceUpdateStage.Failed, now - 1000, error: stalled), false),
+        };
+        foreach (var (caseName, info, upgraded) in cases)
+        {
+            mock.UpdateDevice("dev-build", x => x with { AppVersion = upgraded ? v : oldVersion, UpdateVersion = upgraded ? "" : v, UpdateState = info });
+            if (!Wait("服务器升级状态 " + caseName, () => app.Device("dev-build")?.UpdateState?.UpdatedAtMs == info.UpdatedAtMs)) continue;
+            var dev = Dev("dev-build");
+            var shown = up.Shown(dev);
+            var running = info.Stage is DeviceUpdateStage.Downloading or DeviceUpdateStage.Restarting;
+            var want = info.Stage switch
+            {
+                DeviceUpdateStage.Downloading => ShownPhase.Running,
+                DeviceUpdateStage.Restarting => ShownPhase.Restarting,
+                DeviceUpdateStage.Done => ShownPhase.Done,
+                _ => ShownPhase.Failed,
+            };
+            Expect(shown?.Phase == want, $"服务器升级状态显示不对：{caseName} → {shown?.Phase}");
+            Expect(up.CanStart(dev) == (info.Stage == DeviceUpdateStage.Failed), $"{caseName}：「升级被控端」可不可用不对（进行中不管谁发起的都不可用）");
+            // 列表与概览
+            app.Selection = null;
+            app.Nav.Notify();
+            Shot($"{prefix}-{caseName}-list");
+            var mark = info.Stage switch
+            {
+                DeviceUpdateStage.Downloading => L.T("upgrade.badge.percent", 40),
+                DeviceUpdateStage.Restarting => L.T("upgrade.badge.restarting"),
+                DeviceUpdateStage.Done => L.T("upgrade.badge.done"),
+                _ => L.T("upgrade.badge.failed"),
+            };
+            Expect(Shows(mark), $"{caseName}：列表上没有「{mark}」");
+            // 详情
+            app.Selection = "dev:dev-build";
+            app.Nav.Notify();
+            Shot($"{prefix}-{caseName}");
+            switch (info.Stage)
+            {
+                case DeviceUpdateStage.Downloading:
+                    Expect(Shows(L.T("upgrade.installingTo", v) + " · " + info.Text + " · " + L.T("upgrade.eta", UpgradeHub.EtaText(9))), "下载中：没有「升级到 x · 进度 · 约剩 9 秒」");
+                    Expect(FindNamed<FrameworkElement>(root, "UpgradeProgressBar") != null, "下载中：没有进度条");
+                    Expect(FindNamed<FrameworkElement>(root, "UpgradeSteps") != null, "下载中：没有四步");
+                    break;
+                case DeviceUpdateStage.Restarting:
+                    Expect(Shows(L.T("upgrade.installingTo", v) + " · " + info.Text), "正在重启：没有显示服务器报的文字");
+                    Expect(FindNamed<FrameworkElement>(root, "UpgradeProgressBar") == null, "正在重启：不应有下载进度条");
+                    break;
+                case DeviceUpdateStage.Done:
+                    Expect(Shows(L.T("upgrade.done", v)), "已完成：没有「已升级到」");
+                    break;
+                default:
+                    Expect(Shows(L.T("upgrade.failed", stalled)), "失败：没有「升级失败：原因」");
+                    Expect(ButtonIn(root, "UpgradeCard", L.T("upgrade.retry")) is { IsEnabled: true }, "失败：没有可用的「重试」");
+                    break;
+            }
+            if (running)
+                Expect(ButtonIn(root, "UpgradeCard", L.T("upgrade.running")) is { IsEnabled: false } && ButtonIn(root, "UpgradeCard", L.T("upgrade.action")) == null,
+                    $"{caseName}：别处发起的升级进行中时按钮应不可用");
+        }
+
+        // 本机这一轮还在进行中时，服务器报的上一轮结果（失败）不盖住本机的进度
+        var hold = new SemaphoreSlim(0);
+        mock.UpgradeSteps = hold;
+        up.Start("dev-build");
+        Expect(up.Shown(Dev("dev-build")) is { Running: true }, "本机这一轮进行中时应照本机的显示（服务器的是上一轮的失败）");
+        Expect(!up.CanStart(Dev("dev-build")), "本机这一轮进行中时按钮应不可用");
+        Wait("本机这一轮开始", () => up.Of("dev-build") is { Phase: UpgradePhase.Started });
+        hold.Release();
+        hold.Release();
+        Wait("本机这一轮结束", () => up.Of("dev-build") is { Running: false });
+        mock.UpgradeSteps = null;
+        // 收起：本机的与服务器的结果一起收起，卡片不再显示
+        up.Dismiss("dev-build");
+        Settle(root, WindowSize);
+        Expect(up.Shown(Dev("dev-build")) == null, "收起后服务器报的结果不应再显示");
+        Expect(FindNamed<FrameworkElement>(root, "UpgradeCard") == null, "收起后（已是最新）不应再显示升级卡片");
+        mock.SetUpdateState("dev-build", null);
+        Wait("清掉服务器升级状态", () => app.Device("dev-build")?.UpdateState == null);
         ClearToast(app);
         app.Selection = null;
         app.Nav.Notify();

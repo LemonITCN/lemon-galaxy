@@ -23,6 +23,7 @@ mod totp;
 mod tui;
 mod udp;
 mod update;
+mod upgrade;
 mod web;
 mod ws;
 

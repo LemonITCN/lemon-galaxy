@@ -68,7 +68,27 @@ final class DaemonUpdater: @unchecked Sendable {
 
     private func set(_ s: DaemonUpdateStatus?) {
         lock.locked { status_ = s }
+        report(s)
         onChange?()
+    }
+
+    /// 这一轮是要装的（远程升级、点了「立即更新」）：只有这时才把进度报给服务器（预先下载不算升级）
+    private var installIntent: Bool { lock.locked { installIntent_ } }
+    private var installIntent_ = false
+
+    /// 升级进度报给本进程的内核（本进程跑着被控服务，经服务器显示在各端的设备列表里，见 UpdateProgressReport）
+    private func report(_ s: DaemonUpdateStatus?) {
+        guard let s else { UpdateProgressReport.report(nil); return }
+        let intent = installIntent || lock.locked { installAfterDownload }
+        switch s.phase {
+        case "downloading" where intent: UpdateProgressReport.report(.downloading, version: s.version, done: s.done, total: s.total)
+        case "ready" where intent, "installing": UpdateProgressReport.report(.installing, version: s.version)
+        case "restarting": UpdateProgressReport.report(.restarting, version: s.version)
+        case "failed" where intent:
+            UpdateProgressReport.report(.failed, version: s.version, error: s.message ?? "")
+            lock.locked { installIntent_ = false }
+        default: UpdateProgressReport.report(nil)
+        }
     }
 
     /// 后台服务开始监听 5 秒后：报告启动成功（助手在等）、清理上次留下的、看上次更新的结果
@@ -102,6 +122,7 @@ final class DaemonUpdater: @unchecked Sendable {
             throw IPCFault.other(L("install.err.notNewer", info.version, AppInfo.version))
         }
         if install, let b = AppUpdate.blocker(for: opts.target) { throw IPCFault.other(b.message) }
+        if install { lock.locked { installIntent_ = true } }
         if !install && state.failedVersions.contains(info.version) { return }
         let busy = lock.locked { () -> Bool in
             guard let p = status_?.phase else { return false }

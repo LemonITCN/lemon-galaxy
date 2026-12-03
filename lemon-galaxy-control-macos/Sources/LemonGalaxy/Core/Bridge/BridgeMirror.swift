@@ -15,6 +15,7 @@ public func coreSetLocale(locale: String) {}
 public func coreLogPath() -> String { "" }
 public func mcpDefaultPort() -> UInt16 { 47821 }
 public func setUpdateRequestHandler(handler: UpdateRequestHandler) {}
+public func reportUpdateProgress(progress: AppUpdateProgress?) {}
 public func mcpStdioBridge(dataDir: String) -> Int32 {
     FileHandle.standardError.write("这个版本没有接入 Rust 内核，不能做 MCP 桥接\n".data(using: .utf8)!)
     return 1
@@ -130,6 +131,32 @@ public struct AiModels: Equatable, Hashable {
 
 #if compiler(>=6)
 extension AiModels: Sendable {}
+#endif
+
+public struct AppUpdateProgress: Equatable, Hashable {
+    public var stage: DeviceUpdateStage
+    public var version: String
+    public var done: UInt64
+    public var total: UInt64
+    public var error: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(stage: DeviceUpdateStage, version: String, done: UInt64, total: UInt64, error: String) {
+        self.stage = stage
+        self.version = version
+        self.done = done
+        self.total = total
+        self.error = error
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AppUpdateProgress: Sendable {}
 #endif
 
 public struct AssistInfo: Equatable, Hashable {
@@ -486,13 +513,22 @@ public struct DeviceInfo: Equatable, Hashable {
      * 服务器上有比 `app_version` 新的版本时是那个版本号（设备列表标「可升级」、详情里可「升级被控端」），否则为空
      */
     public var updateVersion: String
+    /**
+     * 正在进行或刚结束（10 分钟内）的升级：被控端经服务器报的，谁发起的都有（本机点的、别的主控端点的、被控端自己定时更新的），
+     * 关掉页面、重开程序都还在。没有为空
+     */
+    public var updateState: DeviceUpdateInfo?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: String, kind: DeviceKind, platform: Platform, hostname: String, osVersion: String, arch: String, appVersion: String, online: Bool, lanSeen: Bool, lastSeenAt: Int64, isSelf: Bool, 
         /**
          * 服务器上有比 `app_version` 新的版本时是那个版本号（设备列表标「可升级」、详情里可「升级被控端」），否则为空
-         */updateVersion: String = "") {
+         */updateVersion: String = "", 
+        /**
+         * 正在进行或刚结束（10 分钟内）的升级：被控端经服务器报的，谁发起的都有（本机点的、别的主控端点的、被控端自己定时更新的），
+         * 关掉页面、重开程序都还在。没有为空
+         */updateState: DeviceUpdateInfo? = nil) {
         self.id = id
         self.kind = kind
         self.platform = platform
@@ -505,6 +541,7 @@ public struct DeviceInfo: Equatable, Hashable {
         self.lastSeenAt = lastSeenAt
         self.isSelf = isSelf
         self.updateVersion = updateVersion
+        self.updateState = updateState
     }
 
     
@@ -514,6 +551,66 @@ public struct DeviceInfo: Equatable, Hashable {
 
 #if compiler(>=6)
 extension DeviceInfo: Sendable {}
+#endif
+
+public struct DeviceUpdateInfo: Equatable, Hashable {
+    public var stage: DeviceUpdateStage
+    /**
+     * 要升级到的版本（还没查到时为空）
+     */
+    public var version: String
+    /**
+     * 已下载 / 总字节数（`total` 为 0 表示不知道大小）
+     */
+    public var done: UInt64
+    public var total: UInt64
+    public var error: String
+    public var startedAtMs: Int64
+    public var updatedAtMs: Int64
+    /**
+     * 下载速度（字节 / 秒，还算不出来时 0）与估计剩余秒数（不知道时 0）
+     */
+    public var speedBps: UInt64
+    public var etaSecs: UInt32
+    /**
+     * 给界面直接显示的一行（已按界面语言）：「正在下载 3.2 / 8.0 MB（40%，1.2 MB/s）」「已升级到 x」「没装上：原因」等
+     */
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(stage: DeviceUpdateStage, 
+        /**
+         * 要升级到的版本（还没查到时为空）
+         */version: String, 
+        /**
+         * 已下载 / 总字节数（`total` 为 0 表示不知道大小）
+         */done: UInt64, total: UInt64, error: String, startedAtMs: Int64, updatedAtMs: Int64, 
+        /**
+         * 下载速度（字节 / 秒，还算不出来时 0）与估计剩余秒数（不知道时 0）
+         */speedBps: UInt64, etaSecs: UInt32, 
+        /**
+         * 给界面直接显示的一行（已按界面语言）：「正在下载 3.2 / 8.0 MB（40%，1.2 MB/s）」「已升级到 x」「没装上：原因」等
+         */text: String) {
+        self.stage = stage
+        self.version = version
+        self.done = done
+        self.total = total
+        self.error = error
+        self.startedAtMs = startedAtMs
+        self.updatedAtMs = updatedAtMs
+        self.speedBps = speedBps
+        self.etaSecs = etaSecs
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DeviceUpdateInfo: Sendable {}
 #endif
 
 public struct DisplayInfo: Equatable, Hashable {
@@ -1982,6 +2079,34 @@ public enum DeviceKind: Equatable, Hashable {
 extension DeviceKind: Sendable {}
 #endif
 
+public enum DeviceUpdateStage: Equatable, Hashable {
+    
+    case checking
+    case downloading
+    case installing
+    /**
+     * 已换上，正在重启（期间设备短暂离线）
+     */
+    case restarting
+    /**
+     * 以新版本重新上线
+     */
+    case done
+    /**
+     * 没装上（`error` 是原因），旧版本照常运行
+     */
+    case failed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DeviceUpdateStage: Sendable {}
+#endif
+
 public enum EventLevel: Equatable, Hashable {
     
     case info
@@ -2712,9 +2837,11 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
     func totpVerify(code: String) async throws 
     
     /**
-     * 远程升级被控端（设备详情里的「升级被控端」，不用先开远程桌面）：连上对方发请求，对方自己走完整个零交互升级。
-     * 对方能报进度（能力 "update_status"）时每 2 秒问一次，经 `on_progress` 给界面看下载进度，没装上立即结束并给出原因；
-     * 连接随对方重启断开后，轮询设备列表直到它以新版本重新上线。进度经 listener，立即返回。
+     * 远程升级被控端（设备详情里的「升级被控端」，不用先开远程桌面），对方自己走完整个零交互升级。进度经 listener，立即返回。
+     *
+     * 先经服务器发起（`POST /devices/{id}/upgrade`，带本机设备密钥签名的请求）：一个 HTTPS 请求就把请求送到对方，
+     * 不用先和对方建端到端连接，点完立刻走开、程序进后台都不影响；之后的进度看服务器推来的设备升级状态。
+     * 服务器或对方还是老版本时退回端到端：连上对方发请求，对方能报进度时每 2 秒问一次，连接随重启断开后看设备列表。
      */
     func upgradeDevice(deviceId: String, listener: UpgradeListener) 
     

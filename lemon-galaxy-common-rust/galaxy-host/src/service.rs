@@ -132,6 +132,8 @@ pub struct HostService {
     ai_stop: watch::Sender<u64>,
     /// 远程升级（见 update.rs）；没装时不报 "remote_update" 能力
     pub(crate) updater: RwLock<Option<Arc<dyn crate::update::RemoteUpdater>>>,
+    /// 经服务器转发来的升级请求里用过的 nonce（10 分钟内的，防重放）
+    upgrade_nonces: Mutex<HashMap<[u8; 16], i64>>,
 }
 
 fn state_path(dir: &std::path::Path) -> PathBuf {
@@ -176,6 +178,7 @@ impl HostService {
             lan_stop,
             events: RwLock::new(Arc::new(NoEvents)),
             updater: RwLock::new(None),
+            upgrade_nonces: Mutex::new(HashMap::new()),
             assist_active: Mutex::new(None),
             public_ip: RwLock::new(String::new()),
             ai_stop,
@@ -603,10 +606,83 @@ impl HostService {
                 }
             }
         });
+        self.spawn_update_reporter(sig);
+    }
+
+    /// 升级进度变了就经信令报给服务器（每秒看一次；每次连上先报一次当前的）。服务器据此在各端的设备列表里显示升级状态，
+    /// 谁发起的都一样：主控端远程升级、本机「立即更新」、定时自动更新。没装升级做法的程序不报（服务器也就不经它转发升级请求）。
+    fn spawn_update_reporter(self: &Arc<Self>, sig: Arc<SignalClient>) {
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut last: Option<Option<galaxy_proto::peer::UpdateProgress>> = None;
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let Some(me) = weak.upgrade() else { break };
+                // 信令换了（重启信令、停了服务）：这个循环结束，新的信令有自己的
+                if !me.signal.read().as_ref().is_some_and(|s| Arc::ptr_eq(s, &sig)) {
+                    break;
+                }
+                let Some(u) = me.updater.read().clone() else { continue };
+                if !u.reports_progress() {
+                    continue;
+                }
+                if !sig.is_connected() {
+                    last = None;
+                    continue;
+                }
+                let p = u.progress();
+                if last.as_ref() != Some(&p) && sig.send(WsMsg::UpdateStatus { progress: p.clone() }) {
+                    last = Some(p);
+                }
+            }
+        });
+    }
+
+    /// 核对经服务器转发来的远程升级请求（规则见 update::check_upgrade_request）；返回发起人的名字（记日志用）
+    fn verify_upgrade_request(&self, cert_blob: &SignedBlob, req_blob: &SignedBlob) -> Result<String, String> {
+        let st = self.state.read();
+        crate::update::check_upgrade_request(&st, self.identity.device_id, cert_blob, req_blob, galaxy_proto::now_ms(), &mut self.upgrade_nonces.lock())
+    }
+
+    /// 主控端经服务器要本机升级（WsMsg::UpgradeRequest）：核对后与端到端的 MgmtReq::ApplyUpdate 同一条路，结果回给服务器
+    async fn on_upgrade_request(self: Arc<Self>, req_id: String, cert: SignedBlob, request: SignedBlob) {
+        let reply = |version: Option<String>, code: &str, message: String| WsMsg::UpgradeReply { req_id: req_id.clone(), version, code: code.into(), message };
+        let who = match self.verify_upgrade_request(&cert, &request) {
+            Ok(w) => w,
+            Err(msg) => {
+                tracing::warn!("拒绝经服务器转发的远程升级：{msg}");
+                self.log("", "", "update", &format!("拒绝远程升级：{msg}"), false);
+                self.send(reply(None, "denied", msg));
+                return;
+            }
+        };
+        let Some(u) = self.updater.read().clone() else {
+            self.send(reply(None, "unsupported", "被控端不支持远程升级".into()));
+            return;
+        };
+        let m = match u.start().await {
+            Ok(v) => {
+                let what = match &v {
+                    Some(v) => format!("远程升级到 {v}"),
+                    None => "远程升级：已是最新版本".into(),
+                };
+                self.log("", &who, "update", &what, false);
+                reply(v, "", String::new())
+            }
+            Err(e) => {
+                self.log("", &who, "update", &format!("远程升级失败：{e}"), false);
+                reply(None, "failed", e)
+            }
+        };
+        self.send(m);
     }
 
     async fn on_signal(self: Arc<Self>, m: WsMsg) {
         match m {
+            WsMsg::UpgradeRequest { req_id, cert, request } => {
+                // 升级要查新版本，放到单独的任务里，不挡别的信令
+                tokio::spawn(self.clone().on_upgrade_request(req_id, cert, request));
+            }
             WsMsg::Incoming { conn_id, mode, from_device, from_user, ticket, ticket_sig, relay_token, .. } => {
                 if !self.state.read().remote_enabled {
                     self.send(WsMsg::ConnClose { conn_id });

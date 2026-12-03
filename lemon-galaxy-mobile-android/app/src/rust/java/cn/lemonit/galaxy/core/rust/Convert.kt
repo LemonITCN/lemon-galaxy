@@ -21,6 +21,8 @@ import cn.lemonit.galaxy.core.bridge.CoreConfig
 import cn.lemonit.galaxy.core.bridge.CursorShapeInfo
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
 import cn.lemonit.galaxy.core.bridge.DeviceKind
+import cn.lemonit.galaxy.core.bridge.DeviceUpdateInfo
+import cn.lemonit.galaxy.core.bridge.DeviceUpdateStage
 import cn.lemonit.galaxy.core.bridge.DisplayInfo
 import cn.lemonit.galaxy.core.bridge.DisplayOptions
 import cn.lemonit.galaxy.core.bridge.EnvVar
@@ -77,6 +79,8 @@ import uniffi.galaxy_ffi.CoreConfig as FCoreConfig
 import uniffi.galaxy_ffi.CursorShapeInfo as FCursorShapeInfo
 import uniffi.galaxy_ffi.DeviceInfo as FDeviceInfo
 import uniffi.galaxy_ffi.DeviceKind as FDeviceKind
+import uniffi.galaxy_ffi.DeviceUpdateInfo as FDeviceUpdateInfo
+import uniffi.galaxy_ffi.DeviceUpdateStage as FDeviceUpdateStage
 import uniffi.galaxy_ffi.DisplayInfo as FDisplayInfo
 import uniffi.galaxy_ffi.DisplayOptions as FDisplayOptions
 import uniffi.galaxy_ffi.EnvVar as FEnvVar
@@ -145,6 +149,7 @@ internal fun Platform.toFfi() = FPlatform.valueOf(name)
 internal fun FPlatform.toBridge() = Platform.valueOf(name)
 internal fun DeviceKind.toFfi() = FDeviceKind.valueOf(name)
 internal fun FDeviceKind.toBridge() = DeviceKind.valueOf(name)
+internal fun FDeviceUpdateStage.toBridge() = DeviceUpdateStage.valueOf(name)
 internal fun FClientState.toBridge() = ClientState.valueOf(name)
 internal fun FLoginResult.toBridge() = LoginResult.valueOf(name)
 internal fun FPathKind.toBridge() = PathKind.valueOf(name)
@@ -167,7 +172,10 @@ internal fun FServerInfo.toBridge() = ServerInfo(address, name, version)
 internal fun FTotpSetup.toBridge() = TotpSetup(secret, otpauthUri)
 internal fun FTotpAuthenticator.toBridge() = TotpAuthenticator(id, name, createdAtMs, lastUsedAtMs)
 internal fun FQrScanInfo.toBridge() = QrScanInfo(deviceName, deviceKind, platform, osVersion, appVersion, ip, expiresAtMs, grantsControl)
-internal fun FDeviceInfo.toBridge() = DeviceInfo(id, kind.toBridge(), platform.toBridge(), hostname, osVersion, arch, appVersion, online, lanSeen, lastSeenAt, isSelf, updateVersion)
+internal fun FDeviceInfo.toBridge() =
+    DeviceInfo(id, kind.toBridge(), platform.toBridge(), hostname, osVersion, arch, appVersion, online, lanSeen, lastSeenAt, isSelf, updateVersion, updateState?.toBridge())
+internal fun FDeviceUpdateInfo.toBridge() =
+    DeviceUpdateInfo(stage.toBridge(), version, done, total, error, startedAtMs, updatedAtMs, speedBps, etaSecs, text)
 internal fun FPathInfo.toBridge() = PathInfo(kind.toBridge(), rttMs, remoteAddr)
 internal fun FPermissions.toBridge() = Permissions(view, control, files, terminal, clipboard, audio, aiCap.toBridge())
 internal fun FPeerInfo.toBridge() = PeerInfo(deviceId, hostname, platform.toBridge(), osVersion, arch, systemUser, shell, permissions.toBridge(), capabilities, path.toBridge())

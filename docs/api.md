@@ -299,8 +299,21 @@ action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.c
   ```json
   { "id": "hex32", "kind": "worker", "platform": "linux", "os_version": "", "arch": "", "hostname": "web-01",
     "app_version": "", "online": true, "last_seen_at": 0, "cert": "b64", "cert_signature": "b64",
-    "public_ip": "1.2.3.4", "last_ip": "1.2.3.4", "macs": ["AA:BB:CC:DD:EE:FF"] }
+    "public_ip": "1.2.3.4", "last_ip": "1.2.3.4", "macs": ["AA:BB:CC:DD:EE:FF"],
+    "update_version": "0.1.0.95",
+    "update_state": { "stage": "downloading", "version": "0.1.0.95", "done": 3145728, "total": 33554432, "error": "",
+                      "started_at": 0, "updated_at": 0 } }
   ```
+  `update_state`：正在进行或结束不到 10 分钟的升级（被控端经信令报的，谁发起的都有），没有时不出现。
+  `stage`：`checking` / `downloading` / `installing` / `restarting` / `done`（以新版本重新上线）/ `failed`（`error` 是原因，旧版本照常运行）。
+  变化时服务器向本账号各端推 `device_update`（docs/protocol.md 2.6）。
+- `POST /api/v1/devices/{id}/upgrade`（Bearer）`{ "cert": SignedBlob, "request": SignedBlob }` → `{ "version": "0.1.0.95" | null }`
+  经服务器让本账号下的被控端升级，不用先建端到端连接：`cert` 是本机设备证书，`request` 是本机设备密钥签名的
+  `UpgradeRequest { v, controller_device, target_device, account_id, nonce, issued_at }`（postcard，域 `lemon-galaxy/upgrade-request/v1`）。
+  服务器核对证书是这台设备、这个账号的，经被控端的信令转给它（`upgrade_request`），最多等 25 秒它的回复；签名与权限由被控端核对。
+  `version` 是开始升级到的版本，`null` 表示已是最新。失败：`409 offline`、`409 upgrade_unsupported`（被控端还没报过升级进度，是老版本：
+  主控端退回端到端的 `MgmtReq::ApplyUpdate`）、`403 upgrade_denied`（被控端拒绝，原因在 message）、`409 upgrade_failed`、`504 upgrade_timeout`。
+  审计 `device.upgrade`。老服务器没有这个接口（空的 404）时主控端同样退回端到端。
 - `DELETE /api/v1/devices/{id}`（Bearer）→ 从本账号移除该设备（远程注销）
 - `GET /api/v1/account/revocations`（Bearer）→ `{ "list": "b64", "signature": "b64" }`；`PUT` 同结构（由主控端用账号签名密钥签）
 

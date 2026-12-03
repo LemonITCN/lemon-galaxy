@@ -6,8 +6,8 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use galaxy_proto::cert::{
-    ConnTicket, DeviceCert, RevocationList, SignedBlob, CONN_TICKET_DOMAIN, DEVICE_CERT_DOMAIN,
-    REVOCATION_DOMAIN, SESSION_AUTH_DOMAIN,
+    ConnTicket, DeviceCert, RevocationList, SignedBlob, UpgradeRequest, CONN_TICKET_DOMAIN, DEVICE_CERT_DOMAIN,
+    REVOCATION_DOMAIN, SESSION_AUTH_DOMAIN, UPGRADE_REQUEST_DOMAIN,
 };
 use galaxy_proto::peer::PeerRole;
 use hkdf::Hkdf;
@@ -275,6 +275,19 @@ pub fn verify_revocations(account_pubkey: &[u8], blob: &SignedBlob) -> Result<Re
     RevocationList::from_bytes(&blob.data).ok_or(CryptoError::Malformed)
 }
 
+/// 主控端用自己的设备密钥签「远程升级」请求（经服务器转发给被控端）
+pub fn sign_upgrade_request(device: &SignKey, r: &UpgradeRequest) -> SignedBlob {
+    let data = r.to_bytes();
+    let sig = device.sign(UPGRADE_REQUEST_DOMAIN, &data);
+    SignedBlob { data, sig }
+}
+
+/// 被控端核对「远程升级」请求的签名（`device_pubkey` 取自已核对过的主控端设备证书）
+pub fn verify_upgrade_request(device_pubkey: &[u8], blob: &SignedBlob) -> Result<UpgradeRequest> {
+    verify(device_pubkey, UPGRADE_REQUEST_DOMAIN, &blob.data, &blob.sig)?;
+    UpgradeRequest::from_bytes(&blob.data).ok_or(CryptoError::Malformed)
+}
+
 fn role_byte(role: PeerRole) -> u8 {
     match role {
         PeerRole::Controller => 1,
@@ -405,6 +418,21 @@ mod tests {
         assert_eq!(verify_device_cert(&acct.public(), &blob).unwrap(), cert);
         let other = AccountSecrets::generate();
         assert!(verify_device_cert(&other.public(), &blob).is_err());
+    }
+
+    #[test]
+    fn upgrade_request_signed_by_device() {
+        let dev = SignKey::generate();
+        let r = UpgradeRequest { v: 1, controller_device: DeviceId::random(), target_device: DeviceId::random(), account_id: 3, nonce: random_bytes::<16>(), issued_at: 5 };
+        let blob = sign_upgrade_request(&dev, &r);
+        assert_eq!(verify_upgrade_request(&dev.public(), &blob).unwrap(), r);
+        // 别的设备的密钥核对不过；改了内容核对不过
+        assert!(verify_upgrade_request(&SignKey::generate().public(), &blob).is_err());
+        let mut bad = blob.clone();
+        bad.data[2] ^= 1;
+        assert!(verify_upgrade_request(&dev.public(), &bad).is_err());
+        // 同样的字节当设备证书签名用不了（域分开）
+        assert!(verify(&dev.public(), DEVICE_CERT_DOMAIN, &blob.data, &blob.sig).is_err());
     }
 
     #[test]
