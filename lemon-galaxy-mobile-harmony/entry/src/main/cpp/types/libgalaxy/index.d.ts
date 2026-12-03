@@ -36,6 +36,19 @@ export interface ServerJs {
   version: string;
 }
 
+/** 被控端经服务器报的升级状态（谁发起的都有） */
+export interface DeviceUpdateJs {
+  /** checking / downloading / installing / restarting / done / failed */
+  stage: string;
+  version: string;
+  done: number;
+  total: number;
+  error: string;
+  speedBps: number;
+  etaSecs: number;
+  text: string;
+}
+
 export interface DeviceJs {
   id: string;
   kind: string;
@@ -49,6 +62,7 @@ export interface DeviceJs {
   lastSeenAt: number;
   isSelf: boolean;
   updateVersion: string;
+  updateState?: DeviceUpdateJs;
   canWake: boolean;
 }
 
@@ -140,6 +154,8 @@ export class Client {
   vault(): VaultJs;
   saveDeviceMeta(deviceId: string, alias: string | null, favorite: boolean): Promise<void>;
   canWake(deviceId: string): boolean;
+  /** 远程升级被控端：{"type":"started",version} / {"type":"progress",text} / {"type":"offline"} / {"type":"finished",version,error} */
+  upgradeDevice(deviceId: string, listener: (json: string) => void): void;
   wakeDevice(deviceId: string): Promise<string[]>;
   connect(deviceId: string): Promise<Peer>;
   connectSsh(hostId: string, title: string): Promise<SshPeer>;

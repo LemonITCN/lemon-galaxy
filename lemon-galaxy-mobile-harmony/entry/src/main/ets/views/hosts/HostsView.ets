@@ -10,6 +10,7 @@ import { Card, Row1 } from '../../components/Lists';
 import { Chip, StatusDot, EmptyState } from '../../components/Controls';
 import { DeviceDetail } from './DeviceDetail';
 import { scanLoginCode } from '../qr/QrLogin';
+import { upgradeBadge, shownUpgrade, Badge } from '../../model/Upgrade';
 
 /** 设备的平台图标。 */
 export function platformIcon(platform: string, kind: string): string {
@@ -181,13 +182,37 @@ export struct HostsView {
       leading: () => {
         this.deviceTile(d);
       },
-      hasTrailing: this.favorite(d.id),
+      hasTrailing: this.favorite(d.id) || this.badge(d) !== null,
       trailing: () => {
-        this.star()
+        this.deviceTrailing(d)
       },
       onTap: () => this.openDevice(d)
     })
       .opacity(d.online ? 1 : 0.55)
+  }
+
+  private badge(d: DeviceJs): Badge | null {
+    return upgradeBadge(d, shownUpgrade(d, app.upgrades.get(d.id)));
+  }
+
+  /** 设备行右侧：升级小标记（可升级 / 升级中 40% / 正在重启 / 已升级 / 升级失败）与收藏星。 */
+  @Builder
+  deviceTrailing(d: DeviceJs) {
+    Row({ space: 6 }) {
+      if (this.badge(d) !== null) {
+        Text(this.badge(d)!.text)
+          .fontSize(Type.caption1)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.badge(d)!.tone === 'green' ? theme.c.green : (this.badge(d)!.tone === 'red' ? theme.c.red : theme.c.accent))
+          .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+          .borderRadius(9)
+          .backgroundColor(theme.c.tertiaryFill)
+          .maxLines(1)
+      }
+      if (this.favorite(d.id)) {
+        Icon({ d: Lucide.star, fillD: Lucide.starFill, iconSize: 16, color: theme.c.yellow })
+      }
+    }
   }
 
   @Builder
@@ -236,7 +261,8 @@ export struct HostsView {
         Card({ header: t('kind_device') }) {
           ForEach(this.devices(), (d: DeviceJs, i: number) => {
             this.deviceRow(d, i === 0)
-          }, (d: DeviceJs) => d.id + d.online + app.deviceName(d.id) + this.favorite(d.id) + (this.detailDevice === d.id))
+          }, (d: DeviceJs) => d.id + d.online + app.deviceName(d.id) + this.favorite(d.id) + (this.detailDevice === d.id)
+            + (this.badge(d)?.text ?? ''))
         }
       }
       if (this.sshHosts().length > 0) {

@@ -14,6 +14,7 @@ import { i18nState, t } from '../core/I18n';
 import { prefs } from './Prefs';
 import { theme } from '../theme/Theme';
 import { Connector, Sessions } from './Sessions';
+import { LocalUpgrade, UpStage, UpgradeEvent } from './Upgrade';
 
 const TAG = 'LemonGalaxy';
 
@@ -72,6 +73,8 @@ export class AppModel implements Connector {
     return !this.wide && this.tab === Tab.SETTINGS && this.settingsPage.length > 0;
   }
   sessions: Sessions = new Sessions();
+  /** 本机发起的远程升级（按设备记，关掉详情再打开还在；退出登录清掉） */
+  @Trace upgrades: Map<string, LocalUpgrade> = new Map();
 
   client: Client | null = null;
   window: window.Window | null = null;
@@ -250,6 +253,7 @@ export class AppModel implements Connector {
 
   private resetAfterSignOut(): void {
     this.sessions.closeAll();
+    this.upgrades = new Map();
     this.signedIn = false;
     this.user = null;
     this.server = null;
@@ -319,6 +323,53 @@ export class AppModel implements Connector {
       throw new Error(t('error_generic'));
     }
     return await c.connectSsh(hostId, title);
+  }
+
+  private setUpgrade(id: string, u: LocalUpgrade): void {
+    const m: Map<string, LocalUpgrade> = new Map(this.upgrades);
+    m.set(id, u);
+    this.upgrades = m;
+  }
+
+  /** 远程升级被控端：点了直接交给内核（经服务器发起，点完走开也行），进度按设备记。 */
+  startUpgrade(deviceId: string): void {
+    const c = this.client;
+    if (c === null) {
+      return;
+    }
+    this.setUpgrade(deviceId, new LocalUpgrade(UpStage.REQUESTING));
+    c.upgradeDevice(deviceId, (json: string) => {
+      const ev = JSON.parse(json) as UpgradeEvent;
+      const cur = this.upgrades.get(deviceId);
+      const version = ev.version ?? cur?.version ?? '';
+      switch (ev.type) {
+        case 'started':
+          this.setUpgrade(deviceId, new LocalUpgrade(UpStage.INSTALLING, version));
+          break;
+        case 'progress':
+          this.setUpgrade(deviceId, new LocalUpgrade(UpStage.INSTALLING, cur?.version ?? '', ev.text ?? ''));
+          break;
+        case 'offline':
+          this.setUpgrade(deviceId, new LocalUpgrade(UpStage.RESTARTING, cur?.version ?? ''));
+          break;
+        case 'finished': {
+          const name = this.deviceName(deviceId);
+          if (ev.error !== undefined && ev.error !== null && ev.error.length > 0) {
+            this.setUpgrade(deviceId, new LocalUpgrade(UpStage.FAILED, cur?.version ?? '', '', ev.error));
+            this.showToast(name + '：' + t('upgrade_failed_reason', ev.error), true);
+          } else {
+            // 没开始就结束：本来就是最新版本
+            const latest = cur === undefined || cur.stage === UpStage.REQUESTING;
+            this.setUpgrade(deviceId, new LocalUpgrade(UpStage.DONE, version, '', '', latest));
+            this.showToast(name + '：' + (latest ? t('upgrade_latest') : t('upgrade_done', version)));
+          }
+          this.refreshDevices();
+          break;
+        }
+        default:
+          break;
+      }
+    });
   }
 
   forgetPeer(deviceId: string): void {

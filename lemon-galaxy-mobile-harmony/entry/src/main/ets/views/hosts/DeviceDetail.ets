@@ -8,6 +8,7 @@ import { Icon, IconTile } from '../../components/Icon';
 import { Card, Row1, ToggleRow } from '../../components/Lists';
 import { StatusDot } from '../../components/Controls';
 import { platformIcon, platformName, osText, controllable, wakeDevice } from './HostsView';
+import { UpgradeCard } from './UpgradeCard';
 
 /** 设备详情：手机上是底部面板，平板上在右栏。信息、动作方块（远程桌面 / 终端 / 远程开机）、收藏。 */
 @ComponentV2
@@ -121,6 +122,7 @@ export struct DeviceDetail {
             Row1({ title: t('about_version'), value: this.device()!.appVersion })
             Row1({ title: t('field_hostname'), value: this.device()!.hostname })
           }
+          UpgradeCard({ deviceId: this.deviceId })
           Card({ header: '' }) {
             ToggleRow({
               title: t('action_favorite'),

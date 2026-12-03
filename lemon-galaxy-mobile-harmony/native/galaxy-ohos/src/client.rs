@@ -72,7 +72,61 @@ pub struct DeviceJs {
     pub last_seen_at: i64,
     pub is_self: bool,
     pub update_version: String,
+    pub update_state: Option<DeviceUpdateJs>,
     pub can_wake: bool,
+}
+
+/// 被控端经服务器报的升级状态（谁发起的都有，关页面、重开程序都还在）。
+#[napi(object)]
+pub struct DeviceUpdateJs {
+    /// checking / downloading / installing / restarting / done / failed
+    pub stage: String,
+    pub version: String,
+    pub done: f64,
+    pub total: f64,
+    pub error: String,
+    pub speed_bps: f64,
+    pub eta_secs: u32,
+    /// 内核按界面语言给好的一行文字
+    pub text: String,
+}
+
+fn update_js(u: g::DeviceUpdateInfo) -> DeviceUpdateJs {
+    DeviceUpdateJs {
+        stage: match u.stage {
+            g::DeviceUpdateStage::Checking => "checking",
+            g::DeviceUpdateStage::Downloading => "downloading",
+            g::DeviceUpdateStage::Installing => "installing",
+            g::DeviceUpdateStage::Restarting => "restarting",
+            g::DeviceUpdateStage::Done => "done",
+            g::DeviceUpdateStage::Failed => "failed",
+        }
+        .into(),
+        version: u.version,
+        done: u.done as f64,
+        total: u.total as f64,
+        error: u.error,
+        speed_bps: u.speed_bps as f64,
+        eta_secs: u.eta_secs,
+        text: u.text,
+    }
+}
+
+struct UpgradeEvents(Arc<JsCallback>);
+
+impl g::UpgradeListener for UpgradeEvents {
+    fn on_started(&self, version: String) {
+        emit(&self.0, serde_json::json!({ "type": "started", "version": version }));
+    }
+    fn on_progress(&self, text: String) {
+        emit(&self.0, serde_json::json!({ "type": "progress", "text": text }));
+    }
+    fn on_offline(&self) {
+        emit(&self.0, serde_json::json!({ "type": "offline" }));
+    }
+    fn on_finished(&self, version: Option<String>, error: Option<String>) {
+        emit(&self.0, serde_json::json!({ "type": "finished", "version": version, "error": error }));
+    }
 }
 
 #[napi(object)]
@@ -280,6 +334,7 @@ impl Client {
                     last_seen_at: d.last_seen_at,
                     is_self: d.is_self,
                     update_version: d.update_version,
+                    update_state: d.update_state.map(update_js),
                     can_wake,
                 }
             })
@@ -345,6 +400,13 @@ impl Client {
         };
         let entry = g::VaultEntry { id, folder_id, sort, data: g::VaultData::DeviceMeta { device_id, alias, tags, note, favorite }, updated_at: 0 };
         self.inner.vault_save(entry).await.map_err(core_err).map(|_| ())
+    }
+
+    /// 远程升级被控端（立即返回）：{"type":"started",version} / {"type":"progress",text} / {"type":"offline"} /
+    /// {"type":"finished",version,error}。进度另经服务器推到设备列表的 updateState。
+    #[napi]
+    pub fn upgrade_device(&self, device_id: String, listener: JsCallback) {
+        self.inner.upgrade_device(device_id, Arc::new(UpgradeEvents(Arc::new(listener))))
     }
 
     #[napi]
