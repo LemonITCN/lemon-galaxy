@@ -408,6 +408,10 @@ async fn login(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String]) -> i32
         }
     };
     if !st.server.is_empty() && st.server != server.to_string_full() && !st.accounts.is_empty() {
+        if flag(rest, "--qr-handoff").is_some() {
+            eprintln!("{}", t!("本机被控已登录了另一台服务器的账号，请先在本机被控里退出这些账号", "Local hosting is signed in to another server; sign those accounts out first"));
+            return 1;
+        }
         let ok = prompt(t!("更换服务器会退出所有已登录的账号，继续？(yes/no)", "Changing server signs out all accounts. Continue? (yes/no)"), Some("no"));
         if ok != "yes" {
             return 1;
@@ -416,7 +420,10 @@ async fn login(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String]) -> i32
     }
     let password_env = std::env::var("LEMON_GALAXY_PASSWORD").ok().filter(|s| !s.is_empty());
     // 扫码登录：--qr，或交互运行且没给用户名 / 密码时让用户选
-    let qr = rest.iter().any(|a| a == "--qr")
+    // 本机主控端代为授权（Windows 主控端「开启本机被控」）：二维码内容写进这个文件交给主控端，不显示、不问任何问题
+    let handoff = flag(rest, "--qr-handoff");
+    let qr = handoff.is_some()
+        || rest.iter().any(|a| a == "--qr")
         || (flag(rest, "--user").is_none()
             && password_env.is_none()
             && atty_stdin()
@@ -431,10 +438,19 @@ async fn login(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String]) -> i32
     let id = Identity::load_or_create(&store(dir));
     let m = meta(os, DeviceKind::Worker);
     let logged = if qr {
-        match qr_login(&api, &id, &m).await {
+        match qr_login(&api, &id, &m, handoff.as_deref()).await {
             Some(l) => {
+                // 本机主控端代为授权：只认指定的账号（链接只交给了本机主控端，确认过的就是启动这次登录的那个人）
+                if handoff.is_some() {
+                    let want = flag(rest, "--user").unwrap_or_default();
+                    if !l.user.username.eq_ignore_ascii_case(&want) {
+                        eprintln!("{} {}", t!("授权的账号不是", "Approved by an unexpected account, expected"), want);
+                        let _ = api.post::<_, serde_json::Value>("/auth/logout", &serde_json::json!({})).await;
+                        return 1;
+                    }
+                }
                 // 扫码的人不一定是你：交互运行时再确认一次是哪个账号（登录后它能远程控制这台电脑）
-                if atty_stdin() && !rest.iter().any(|a| a == "--yes") {
+                else if atty_stdin() && !rest.iter().any(|a| a == "--yes") {
                     let ok = prompt(
                         &format!("{} {}（{}）{}", t!("让账号", "Let account"), l.user.display_name, l.user.username, t!("登录这台电脑？登录后它可以远程控制这台电脑 (yes/no)", "sign in on this computer? It will be able to control this computer remotely (yes/no)")),
                         Some("yes"),
@@ -458,7 +474,8 @@ async fn login(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String]) -> i32
 }
 
 /// 扫码登录：终端里画二维码，等手机确认；过期自动换一张（最多五张）
-async fn qr_login(api: &Api, id: &Identity, m: &account::DeviceMeta) -> Option<account::LoggedIn> {
+/// `handoff`：不画二维码，把内容写进这个文件（本机主控端读了代为授权，见 Windows 主控端「开启本机被控」）。
+async fn qr_login(api: &Api, id: &Identity, m: &account::DeviceMeta, handoff: Option<&str>) -> Option<account::LoggedIn> {
     use galaxy_client::qr::{qr_terminal, QrLogin, QrPoll};
     for _ in 0..5 {
         let q = match QrLogin::start(api.clone(), id, m).await {
@@ -468,17 +485,27 @@ async fn qr_login(api: &Api, id: &Identity, m: &account::DeviceMeta) -> Option<a
                 return None;
             }
         };
-        println!("\n{}", qr_terminal(&q.text(), std::io::stdout().is_terminal()));
-        // 输出不是终端（写进日志、被脚本读）时另给文字内容
-        if !std::io::stdout().is_terminal() {
-            println!("QR: {}", q.text());
+        if let Some(path) = handoff {
+            // 先写临时文件再改名，主控端读不到半截内容；过期换新码时文件已经在，Windows 上改名不覆盖，先删
+            let tmp = format!("{path}.tmp");
+            let _ = std::fs::remove_file(path);
+            if let Err(e) = std::fs::write(&tmp, q.text()).and_then(|_| std::fs::rename(&tmp, path)) {
+                eprintln!("{}: {e}", t!("写不了授权文件", "Cannot write the handoff file"));
+                return None;
+            }
+        } else {
+            println!("\n{}", qr_terminal(&q.text(), std::io::stdout().is_terminal()));
+            // 输出不是终端（写进日志、被脚本读）时另给文字内容
+            if !std::io::stdout().is_terminal() {
+                println!("QR: {}", q.text());
+            }
+            println!(
+                "{}{}{}",
+                t!("用已登录的 LemonGalaxy 手机端「扫一扫」扫这个二维码，在手机上确认后自动登录（", "Scan this code with the LemonGalaxy mobile app and confirm on the phone (valid for "),
+                q.expires_in / 60,
+                t!(" 分钟内有效）。", " minutes)."),
+            );
         }
-        println!(
-            "{}{}{}",
-            t!("用已登录的 LemonGalaxy 手机端「扫一扫」扫这个二维码，在手机上确认后自动登录（", "Scan this code with the LemonGalaxy mobile app and confirm on the phone (valid for "),
-            q.expires_in / 60,
-            t!(" 分钟内有效）。", " minutes)."),
-        );
         let _ = std::io::stdout().flush();
         let mut known = 0;
         let mut errors = 0;
@@ -577,6 +604,7 @@ async fn login_save(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String], s
     let default_user = os.default_system_user();
     let sys = match flag(rest, "--system-user") {
         Some(s) => s,
+        None if flag(rest, "--qr-handoff").is_some() => default_user.clone(),
         None if is_admin() => prompt(t!("这个账号的远程终端和文件操作以哪个系统用户运行", "Run remote terminal and files as which system user"), Some(&default_user)),
         None => default_user.clone(),
     };

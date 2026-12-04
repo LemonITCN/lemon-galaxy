@@ -4,10 +4,10 @@ using System.Windows.Media;
 
 namespace LemonGalaxy.UI;
 
-/// <summary>左侧导航：标志、七个分区（文件管理不单独占分区，在设备、主机的「文件」里打开）、底部账号</summary>
+/// <summary>左侧导航：标志、六个分区（文件管理不单独占分区，在设备、主机的「文件」里打开）、底部「本机被控」开关与账号</summary>
 internal static class Sidebar
 {
-    private static readonly NavSection[] Sections = { NavSection.Hosts, NavSection.Ai, NavSection.Mcp, NavSection.Forwards, NavSection.Snippets, NavSection.Local, NavSection.Settings };
+    private static readonly NavSection[] Sections = { NavSection.Hosts, NavSection.Ai, NavSection.Mcp, NavSection.Forwards, NavSection.Snippets, NavSection.Settings };
 
     public static FrameworkElement Build(AppModel app)
     {
@@ -30,6 +30,7 @@ internal static class Sidebar
             items.Add(K.Gap(4));
             foreach (var sec in Sections) items.Add(Item(app, sec, compact));
             items.Add(K.Spacer());
+            items.Add(LocalHost(app, compact));
             items.Add(AccountChip(app, compact));
             var col = K.Col(2, items);
             return new Border
@@ -107,15 +108,6 @@ internal static class Sidebar
             // 有新版本（后台已检查到或已下载好）
             return app.Updater.HasUpdate ? UpdateDot() : null;
         }
-        if (sec == NavSection.Local)
-        {
-            return app.Worker.State switch
-            {
-                WorkerState.Running => K.StatusDot(DotState.Online, 7, Th.Sidebar),
-                WorkerState.Stopped or WorkerState.Starting => K.StatusDot(DotState.Busy, 7, Th.Sidebar),
-                _ => null,
-            };
-        }
         return null;
     }
 
@@ -132,6 +124,70 @@ internal static class Sidebar
             MinWidth = size + 7, Height = size + 7, CornerRadius = new CornerRadius((size + 7) / 2), Padding = new Thickness(4, 0, 4, 0),
             Background = Th.Danger, Child = K.Center(t), IsHitTestVisible = false,
         };
+    }
+
+    /// <summary>
+    /// 本机被控开关（头像上面）。Windows 上被控由系统服务 LemonGalaxyWorker 负责：打开只弹一次 UAC，后台用当前账号授权并装服务
+    /// （见 WorkerServiceModel.Enable），不开命令行、不要密码。收起的侧栏只放一个按钮，点了开启或关闭。
+    /// </summary>
+    private static FrameworkElement LocalHost(AppModel app, bool compact)
+    {
+        var w = app.Worker;
+        var installed = w.State is WorkerState.Running or WorkerState.Stopped or WorkerState.Starting;
+        var (text, color) = w.Busy ? (L.T(installed ? "local.win.st.disabling" : "local.win.st.enabling"), Th.P.Accent)
+            : w.LastError != null ? (L.T("local.win.st.failed"), Th.P.Danger)
+            : w.State switch
+            {
+                WorkerState.Running => (L.T("local.win.st.running"), Th.P.Success),
+                WorkerState.Starting => (L.T("local.win.starting"), Th.P.Warning),
+                WorkerState.Stopped => (L.T("local.win.st.notRunning"), Th.P.Warning),
+                WorkerState.NotInstalled => (L.T("local.win.st.offShort"), Th.P.TertiaryText),
+                _ => (L.T("local.win.unknown"), Th.P.TertiaryText),
+            };
+        var usable = (w.WorkerPresent || app.SelfTest) && w.State != WorkerState.Unknown && !w.Busy;
+        void Toggle(bool on)
+        {
+            if (on) w.Enable();
+            else app.Confirm(L.T("local.win.disable"), L.T("local.win.disable.message"), L.T("local.win.disable"), w.Disable);
+            // 开关先回到实际状态，开启 / 关闭完成后按服务状态刷新
+            w.Changed.Notify();
+        }
+        var tip = w.LastError ?? (!w.WorkerPresent && !app.SelfTest ? L.T("local.win.noWorker") : L.T("local.win.allow") + " · " + text);
+        var dot = K.StatusDot(w.State == WorkerState.Running ? DotState.Online : installed ? DotState.Busy : DotState.Offline, 7, Th.Sidebar);
+        if (compact)
+        {
+            var icon = new Grid { Width = 22, Children = { K.Center(K.Icon("power", 16, installed ? Th.Accent : Th.SidebarText, 1.9)) } };
+            dot.HorizontalAlignment = HorizontalAlignment.Right;
+            dot.VerticalAlignment = VerticalAlignment.Bottom;
+            dot.Margin = new Thickness(0, 0, -4, -2);
+            icon.Children.Add(dot);
+            var b = new Btn { Height = 34, CornerRadius = new CornerRadius(7), HoverBrush = Th.Hover2, Child = K.Center(w.Busy ? K.Spinner(14) : icon) };
+            b.UpdateLook();
+            b.IsEnabled = usable;
+            K.Tip(b, tip);
+            b.Click += () =>
+            {
+                if (w.State == WorkerState.Stopped) w.Start();
+                else Toggle(!installed);
+            };
+            return b;
+        }
+        var sw = K.Switch(installed, Toggle);
+        sw.IsEnabled = usable;
+        FrameworkElement status = w.State == WorkerState.Stopped && !w.Busy && w.LastError == null
+            ? K.Left(K.LinkButton(L.T("local.win.start"), w.Start, Th.Warning, 11))
+            : K.Text(text, 11, Th.B(color));
+        var row = new Border
+        {
+            Padding = new Thickness(10, 6, 6, 6), CornerRadius = new CornerRadius(7), Background = Brushes.Transparent,
+            Child = K.Row(10,
+                K.Width(K.Center(K.Icon("power", 16, installed ? Th.Accent : Th.SidebarText, 1.9)), 22),
+                K.Grow(K.Col(1, K.Text(L.T("nav.local"), 13, Th.SidebarText, FontWeights.Medium), status)),
+                w.Busy ? K.Spinner(13) : null,
+                sw),
+        };
+        K.Tip(row, tip);
+        return row;
     }
 
     private static FrameworkElement AccountChip(AppModel app, bool compact)

@@ -5,6 +5,8 @@
 //! 前台运行时数据目录默认是当前目录下的 lemon-galaxy-data；install-service 装成系统服务（Windows / Linux / macOS），见 service 模块。
 //! 在终端里不带任何参数运行时进交互菜单（menu 模块），脚本、systemd、Docker 里不带参数照常前台运行。
 
+#[cfg(windows)]
+mod console_utf8;
 mod admin;
 mod ai;
 mod audit;
@@ -174,6 +176,8 @@ impl ServeCtx {
 }
 
 fn main() {
+    #[cfg(windows)]
+    console_utf8::init();
     let _ = rustls::crypto::ring::default_provider().install_default();
     // Windows 上从资源管理器双击打开：控制台窗口是专门开的，出错时停住让人看清
     #[cfg(windows)]

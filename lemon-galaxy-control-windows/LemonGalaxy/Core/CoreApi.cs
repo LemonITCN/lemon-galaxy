@@ -23,6 +23,10 @@ internal interface ICoreClient
     Task<QrLoginState> QrLoginPoll(uint waitMs);
     /// <summary>关掉二维码（切回账号密码、改服务器地址）：作废这张票据</summary>
     void QrLoginCancel();
+    /// <summary>扫到别的设备的登录二维码：看是哪台设备（同时让它显示「已扫码」）。本机被控开启时代为授权也用它</summary>
+    Task<QrScanInfo> QrScan(string text);
+    /// <summary>确认让最近一次 QrScan 的那台设备用本账号登录（账号机密用二维码里的一次性密钥加密，不经服务器）</summary>
+    Task QrApprove();
     Task ChangePassword(string oldPassword, string newPassword, string? totp);
     Task Logout();
     /// <summary>生成一个新验证器的二维码（第一次开启或再加一台手机都用它；再调一次换一个）</summary>

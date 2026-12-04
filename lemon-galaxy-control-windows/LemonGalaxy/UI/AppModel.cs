@@ -7,7 +7,7 @@ using LemonGalaxy.Core;
 namespace LemonGalaxy.UI;
 
 /// <summary>侧栏分区。文件管理不单独占一个分区：在设备、SSH 主机的「文件」里打开文件标签</summary>
-internal enum NavSection { Hosts, Ai, Mcp, Forwards, Snippets, Local, Settings }
+internal enum NavSection { Hosts, Ai, Mcp, Forwards, Snippets, Settings }
 internal enum HostsListTab { Hosts, Credentials, KnownHosts }
 internal enum SettingsPage { Account, General, Appearance, Terminal, Connection, Ai, About }
 internal enum TabKind { Terminal, Sftp, Remote }

@@ -15,10 +15,13 @@ mod clipdesc;
 #[cfg(any(windows, test))]
 mod cursorimg;
 #[cfg(windows)]
+mod console_utf8;
+#[cfg(windows)]
 mod win;
 
 #[cfg(windows)]
 fn main() {
+    console_utf8::init();
     win::main()
 }
 

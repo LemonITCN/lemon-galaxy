@@ -186,6 +186,11 @@ internal sealed class MockClient : ICoreClient
         lock (lk) qr = null;
     }
 
+    public Task<QrScanInfo> QrScan(string text)
+        => Task.FromResult(new QrScanInfo("LemonGalaxy Worker", "worker", "windows", "Windows 11", "0.1.0", "127.0.0.1", Clock.NowMs + 180_000, true));
+
+    public Task QrApprove() => Task.CompletedTask;
+
     public async Task ChangePassword(string oldPassword, string newPassword, string? totp)
     {
         await Delay(400);

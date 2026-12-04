@@ -75,7 +75,6 @@ internal static class Shell
         NavSection.Mcp => McpViews.Middle(app),
         NavSection.Forwards => ForwardViews.Middle(app),
         NavSection.Snippets => SnippetViews.Middle(app),
-        NavSection.Local => LocalViews.Middle(app),
         _ => SettingsViews.Middle(app),
     };
 
@@ -131,7 +130,6 @@ internal static class Shell
         NavSection.Mcp => McpViews.Home(app),
         NavSection.Forwards => ForwardViews.Home(app),
         NavSection.Snippets => SnippetViews.Home(app),
-        NavSection.Local => LocalViews.Home(app),
         _ => SettingsViews.Home(app),
     };
 
@@ -142,7 +140,6 @@ internal static class Shell
         NavSection.Mcp => "plug",
         NavSection.Forwards => "forward",
         NavSection.Snippets => "code",
-        NavSection.Local => "display",
         _ => "gear",
     };
 
@@ -153,7 +150,6 @@ internal static class Shell
         NavSection.Mcp => "mcp",
         NavSection.Forwards => "forwards",
         NavSection.Snippets => "snippets",
-        NavSection.Local => "local",
         _ => "settings",
     };
 

@@ -66,7 +66,7 @@ internal static class SettingsViews
         => new Region(() => app.SettingsPage switch
         {
             SettingsPage.Account => Account(app),
-            SettingsPage.General => new Region(() => General(app)).On(app.Settings),
+            SettingsPage.General => new Region(() => General(app)).On(app.Settings, app.Worker.Changed),
             SettingsPage.Appearance => new Region(() => Appearance(app)).On(app.Settings),
             SettingsPage.Terminal => new Region(() => Terminal(app)).On(app.Settings),
             SettingsPage.Connection => new Region(() => Connection(app)).On(app.Settings),
@@ -524,8 +524,20 @@ internal static class SettingsViews
                 ToggleRow(L.T("settings.general.autostart"), auto, SetAuto, L.T("settings.general.autostart.info"))),
             Section(L.T("settings.general.window"), null,
                 K.Row(6, K.Text(L.T("settings.general.close"), 13.5), K.Info(L.T("settings.general.close.info")), K.Spacer(),
-                    K.Segmented(new[] { (true, L.T("settings.general.close.tray")), (false, L.T("settings.general.close.quit")) }, s.CloseToTray, v => s.CloseToTray = v, 96)))), 780)
+                    K.Segmented(new[] { (true, L.T("settings.general.close.tray")), (false, L.T("settings.general.close.quit")) }, s.CloseToTray, v => s.CloseToTray = v, 96))),
+            LocalHostSettings(app)), 780)
             .Also(e => e.Name = "GeneralPage");
+    }
+
+    /// <summary>本机被控的设置（开关在侧栏左下角）：开启后才显示「远程结束后自动锁屏」</summary>
+    private static FrameworkElement? LocalHostSettings(AppModel app)
+    {
+        var w = app.Worker;
+        if (w.State is not (WorkerState.Running or WorkerState.Stopped or WorkerState.Starting)) return null;
+        var sw = K.Switch(w.LockOnEnd, w.SetLockOnEnd);
+        sw.IsEnabled = !w.LockOnEndBusy && !w.Busy;
+        return Section(L.T("nav.local"), null,
+            K.Row(6, K.Text(L.T("local.win.lockOnEnd"), 13.5), K.Info(L.T("local.win.lockOnEnd.info")), K.Spacer(), w.LockOnEndBusy ? K.Spinner(14) : null, sw));
     }
 
     // ---------- 外观 ----------

@@ -402,7 +402,7 @@ internal static class HostsViews
                 K.SecondaryButton(L.T("hosts.edit"), () => { app.Editing = new EditTarget.Device(id); app.Nav.Notify(); }, icon: "pencil")),
             meta != null && meta.Tags.Length > 0 ? Tags(meta.Tags) : null,
         };
-        if (d.IsSelf) col.Add(K.Text(L.T("device.selfHint.win"), 13, Th.Secondary, wrap: true));
+        if (d.IsSelf) col.Add(K.Text(L.T("device.selfHint.local"), 13, Th.Secondary, wrap: true));
         else if (d.Kind == DeviceKind.Mobile) col.Add(K.Text(L.T("device.mobileHint"), 13, Th.Secondary, wrap: true));
         else
         {
@@ -417,7 +417,10 @@ internal static class HostsViews
             if (UpgradeHub.HasUpdate(d) || (UpgradeHub.Upgradable(d) && app.Upgrades.Shown(d) != null)) col.Add(UpgradeCard(app, d));
         }
         string status;
-        if (d.Online) status = d.LanSeen ? L.T("device.onlineLan") : L.T("device.online");
+        // 本机：Windows 上被控由同机的被控服务负责（它在列表里是单独一台被控设备），主控这一条本身不会「在线可被控」，
+        // 按服务状态显示，免得让人以为掉线了
+        if (d.IsSelf) status = app.Worker.State == WorkerState.Running ? L.T("local.win.st.runningSelf") : L.T("local.win.st.off");
+        else if (d.Online) status = d.LanSeen ? L.T("device.onlineLan") : L.T("device.online");
         else if (d.LanSeen) status = L.T("device.lanOnly");
         else status = L.T("device.offlineSince", Fmt.Relative(d.LastSeenAt));
         var kindKey = d.Kind switch { DeviceKind.Control => "control", DeviceKind.Worker => "worker", _ => "mobile" };

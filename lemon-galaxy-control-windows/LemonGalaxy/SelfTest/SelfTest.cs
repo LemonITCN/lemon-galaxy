@@ -1592,12 +1592,16 @@ internal static class SelfTest
         // 7c. 本机 MCP 服务
         RenderMcp(app, root, prefix, zh);
 
-        // 8. 本机被控（Windows 被控端系统服务）
-        app.SelectHome(NavSection.Local);
+        // 8. 本机被控（Windows 被控端系统服务）：设备详情里点「本机」，开关在那里，没有单独的页面
+        app.SelectHome(NavSection.Hosts);
+        app.Selection = "dev:dev-self";
+        app.Nav.Notify();
         app.Worker.Fake(WorkerState.Running);
         Capture($"{prefix}-70-local-running", root);
         app.Worker.Fake(WorkerState.NotInstalled);
         Capture($"{prefix}-71-local-not-installed", root);
+        app.Selection = null;
+        app.Nav.Notify();
 
         // 9. 设置
         var pages = new[] { SettingsPage.Account, SettingsPage.General, SettingsPage.Appearance, SettingsPage.Terminal, SettingsPage.Connection, SettingsPage.Ai, SettingsPage.About };

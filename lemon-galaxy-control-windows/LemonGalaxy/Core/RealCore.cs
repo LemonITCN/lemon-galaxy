@@ -20,6 +20,8 @@ internal sealed class RealClient : ICoreClient
     public Task<QrCodeImage> QrLoginStart(string server) => c.QrLoginStart(server);
     public Task<QrLoginState> QrLoginPoll(uint waitMs) => c.QrLoginPoll(waitMs);
     public void QrLoginCancel() => c.QrLoginCancel();
+    public Task<QrScanInfo> QrScan(string text) => c.QrScan(text);
+    public Task QrApprove() => c.QrApprove();
     public Task ChangePassword(string oldPassword, string newPassword, string? totp) => c.ChangePassword(oldPassword, newPassword, totp);
     public Task Logout() => c.Logout();
     public Task<TotpSetup> TotpSetup() => c.TotpSetup();
