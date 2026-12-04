@@ -6,6 +6,7 @@ extension SettingsPage {
     var icon: String {
         switch self {
         case .account: return "person.crop.circle"
+        case .general: return "gearshape"
         case .permissions: return "lock.shield"
         case .appearance: return "paintpalette"
         case .terminal: return "terminal"
@@ -57,6 +58,7 @@ struct SettingsPageView: View {
         PageScroll(maxWidth: 780) {
             switch app.settingsPage {
             case .account: AccountSettings()
+            case .general: GeneralSettings(item: app.loginItem)
             case .permissions: SystemPermissionsView()
             case .appearance: AppearanceSettings()
             case .terminal: TerminalSettings()
@@ -81,6 +83,43 @@ struct SettingsSection<Content: View>: View {
             }
             Card { VStack(alignment: .leading, spacing: 14) { content } }
         }
+    }
+}
+
+// MARK: 通用
+
+/// 登录时自动打开：登录 Mac 后只在菜单栏运行；关掉主窗口本来就留在菜单栏，不用另设
+struct GeneralSettings: View {
+    @EnvironmentObject var app: AppModel
+    @ObservedObject var item: LoginItem
+    @Environment(\.palette) var p
+    @Environment(\.loc) var loc
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            PageTitle(text: loc("settings.page.general"))
+            SettingsSection(title: loc("settings.general.startup")) {
+                ToggleRow(label: loc("settings.general.loginItem"), isOn: Binding(get: { item.state != .off }, set: { on in
+                    do { try item.set(on) } catch { app.showToast(loc("settings.general.loginItem.failed", error.localizedDescription), error: true) }
+                }), info: loc("settings.general.loginItem.info"))
+                if item.state == .needsApproval {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(p.warning)
+                        Text(loc("settings.general.loginItem.approval")).font(.system(size: 12.5)).foregroundStyle(p.secondaryText).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button(loc("settings.general.loginItem.openSettings")) { item.openSystemSettings() }.buttonStyle(SecondaryButtonStyle())
+                    }
+                }
+            }
+            SettingsSection(title: loc("settings.general.window")) {
+                HStack(spacing: 8) {
+                    Image(systemName: "menubar.rectangle").font(.system(size: 13)).foregroundStyle(p.secondaryText)
+                    Text(loc("settings.general.menuBar")).font(.system(size: 12.5)).foregroundStyle(p.secondaryText).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        // 用户可能刚在系统设置里改过
+        .onAppear { item.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in item.refresh() }
     }
 }
 

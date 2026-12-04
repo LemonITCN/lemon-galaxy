@@ -24,7 +24,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         StatusMenu.shared.install(app: app)
         // MCP 待批准的系统通知：点开回到 MCP 页
         MCPNotifier.install()
-        showMainWindow()
+        // 登录时由系统打开（设置 → 通用 → 登录时自动打开）：只在菜单栏运行，不打开主窗口
+        if LoginItem.launchedAtLogin {
+            NSApp.setActivationPolicy(.accessory)
+        } else {
+            showMainWindow()
+        }
         // 语言变化时重建菜单（菜单文字不是 SwiftUI，不会自动刷新）
         Localization.shared.$strings.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] strings in
             guard let self else { return }

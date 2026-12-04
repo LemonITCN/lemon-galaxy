@@ -8,7 +8,7 @@ namespace LemonGalaxy.UI;
 
 internal enum NavSection { Hosts, Sftp, Ai, Mcp, Forwards, Snippets, Local, Settings }
 internal enum HostsListTab { Hosts, Credentials, KnownHosts }
-internal enum SettingsPage { Account, Appearance, Terminal, Connection, Ai, About }
+internal enum SettingsPage { Account, General, Appearance, Terminal, Connection, Ai, About }
 internal enum TabKind { Terminal, Sftp, Remote }
 
 /// <summary>右侧编辑面板的目标</summary>

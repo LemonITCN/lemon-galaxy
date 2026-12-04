@@ -115,7 +115,44 @@ internal sealed class MainWindow : Window
         };
         if (s.WindowMaximized) WindowState = WindowState.Maximized;
         app.Mcp.Attention += OnMcpAttention;
-        Closing += (_, _) =>
+        // 托盘图标：「点关闭隐藏到托盘」开着、或窗口没显示（开机启动只在托盘）时常驻，否则只在有通知时出现
+        s.Watch(this, UpdateTrayVisible);
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) shownOnce = true;
+            UpdateTrayVisible();
+        };
+        UpdateTrayVisible();
+        Closing += (_, e) =>
+        {
+            // 点关闭按钮 / Alt+F4：隐藏到托盘继续运行（端口映射、MCP 服务、已打开的连接都保持）。
+            // 托盘菜单「退出」、更新、注销关机走 Quitting，照常退出
+            if (!Quitting && s.CloseToTray)
+            {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+            Cleanup();
+        };
+        // 系统切换深浅色时跟随（外观设为「跟随系统」时）
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
+        {
+            if (e.Category == Microsoft.Win32.UserPreferenceCategory.General && s.Appearance == "system")
+                Dispatcher.BeginInvoke(new Action(() => s.LookChanged.Notify()));
+        };
+    }
+
+    private bool shownOnce;
+    private bool cleanedUp;
+
+    /// <summary>退出前：记下窗口位置（显示过才记），断开所有标签、停掉端口映射、收起托盘图标。只做一次</summary>
+    private void Cleanup()
+    {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        var s = app.Settings;
+        if (shownOnce)
         {
             s.WindowMaximized = WindowState == WindowState.Maximized;
             if (WindowState == WindowState.Normal)
@@ -133,18 +170,12 @@ internal sealed class MainWindow : Window
                 s.WindowWidth = (int)rb.Width;
                 s.WindowHeight = (int)rb.Height;
             }
-            app.CloseAllTabs();
-            app.Forwards.StopAll();
-            app.Mcp.Attention -= OnMcpAttention;
-            tray?.Dispose();
-            tray = null;
-        };
-        // 系统切换深浅色时跟随（外观设为「跟随系统」时）
-        Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
-        {
-            if (e.Category == Microsoft.Win32.UserPreferenceCategory.General && s.Appearance == "system")
-                Dispatcher.BeginInvoke(new Action(() => s.LookChanged.Notify()));
-        };
+        }
+        app.CloseAllTabs();
+        app.Forwards.StopAll();
+        app.Mcp.Attention -= OnMcpAttention;
+        tray?.Dispose();
+        tray = null;
     }
 
     // ---------- MCP 待批准提醒 ----------
@@ -205,40 +236,142 @@ internal sealed class MainWindow : Window
         catch (Exception e) { Log.Error("闪任务栏按钮失败：" + e.Message); }
     }
 
-    /// <summary>托盘图标只在有通知时出现：点通知或图标把窗口带到前台并打开 MCP 页，通知收起后图标随之隐藏</summary>
-    private void ShowTrayNotice(McpAttention a)
+    // ---------- 托盘 ----------
+
+    /// <summary>真的要退出（托盘菜单「退出」、更新换文件、注销关机）：关闭时不再隐藏到托盘</summary>
+    public static bool Quitting;
+
+    /// <summary>托盘气泡正显示着</summary>
+    private bool noticeShowing;
+    /// <summary>点当前气泡要做的事（MCP 待批准 → 打开 MCP 页；隐藏提示 → 打开主窗口）</summary>
+    private Action? balloonAction;
+
+    private System.Windows.Forms.NotifyIcon EnsureTray()
+    {
+        if (tray != null) return tray;
+        var t = new System.Windows.Forms.NotifyIcon { Text = "LemonGalaxy", Icon = TrayIconImage() };
+        t.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            var a = balloonAction ?? ShowFromTray;
+            balloonAction = null;
+            noticeShowing = false;
+            a();
+        }));
+        t.BalloonTipClosed += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            noticeShowing = false;
+            balloonAction = null;
+            UpdateTrayVisible();
+        }));
+        t.MouseClick += (_, e) =>
+        {
+            if (e.Button != System.Windows.Forms.MouseButtons.Left) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                // 气泡还在时点图标等于点气泡（MCP 待批准直接到 MCP 页）
+                var a = noticeShowing ? balloonAction ?? ShowFromTray : ShowFromTray;
+                balloonAction = null;
+                noticeShowing = false;
+                a();
+            }));
+        };
+        var menu = new System.Windows.Forms.ContextMenuStrip { RenderMode = System.Windows.Forms.ToolStripRenderMode.System, ShowImageMargin = false };
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            var open = new System.Windows.Forms.ToolStripMenuItem(L.T("tray.open"));
+            open.Font = new System.Drawing.Font(open.Font, System.Drawing.FontStyle.Bold);
+            open.Click += (_, _) => Dispatcher.BeginInvoke(new Action(ShowFromTray));
+            menu.Items.Add(open);
+            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+            var quit = new System.Windows.Forms.ToolStripMenuItem(L.T("tray.quit"));
+            quit.Click += (_, _) => Dispatcher.BeginInvoke(new Action(Quit));
+            menu.Items.Add(quit);
+        };
+        // Opening 里清空后再加，第一次打开前必须有一项，否则菜单不弹
+        menu.Items.Add(new System.Windows.Forms.ToolStripMenuItem("LemonGalaxy"));
+        t.ContextMenuStrip = menu;
+        tray = t;
+        return t;
+    }
+
+    /// <summary>托盘图标：从内存里的 ico 按系统小图标尺寸取（不按路径加载，免得占着文件挡住更新）</summary>
+    private static System.Drawing.Icon TrayIconImage()
     {
         try
         {
-            if (tray == null)
-            {
-                tray = new System.Windows.Forms.NotifyIcon { Text = "LemonGalaxy" };
-                try
-                {
-                    var ico = IOPath.Combine(AppInfo.ResourcesDir, "LemonGalaxy.ico");
-                    tray.Icon = System.IO.File.Exists(ico) ? new System.Drawing.Icon(ico) : System.Drawing.SystemIcons.Application;
-                }
-                catch { tray.Icon = System.Drawing.SystemIcons.Application; }
-                tray.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(new Action(BringToMcp));
-                tray.MouseClick += (_, _) => Dispatcher.BeginInvoke(new Action(BringToMcp));
-                tray.BalloonTipClosed += (_, _) => Dispatcher.BeginInvoke(new Action(() => { if (tray != null) tray.Visible = false; }));
-            }
-            tray.Visible = true;
-            tray.ShowBalloonTip(8000, L.T("mcp.notify.title"), NoticeText(a), System.Windows.Forms.ToolTipIcon.Info);
+            if (AppIcon != null && appIconBytes != null)
+                return new System.Drawing.Icon(new System.IO.MemoryStream(appIconBytes, false), System.Windows.Forms.SystemInformation.SmallIconSize);
         }
-        catch (Exception e) { Log.Error("显示 MCP 通知失败：" + e.Message); }
+        catch { }
+        return System.Drawing.SystemIcons.Application;
     }
 
-    private void BringToMcp()
+    private void UpdateTrayVisible()
     {
-        if (tray != null) tray.Visible = false;
+        // 已经在退出：图标已收起，别再建一个（不然退出后托盘里留个点不动的图标）
+        if (cleanedUp) return;
+        var want = app.Settings.CloseToTray || noticeShowing || !IsVisible;
+        if (!want && tray == null) return;
+        try { EnsureTray().Visible = want; }
+        catch (Exception e) { Log.Error("显示托盘图标失败：" + e.Message); }
+    }
+
+    private void ShowBalloon(string title, string text, Action onClick)
+    {
+        if (cleanedUp) return;
+        try
+        {
+            var t = EnsureTray();
+            noticeShowing = true;
+            balloonAction = onClick;
+            t.Visible = true;
+            t.ShowBalloonTip(8000, title, text, System.Windows.Forms.ToolTipIcon.Info);
+        }
+        catch (Exception e) { Log.Error("显示托盘通知失败：" + e.Message); }
+    }
+
+    /// <summary>MCP 待批准的系统通知：点通知或图标把窗口带到前台并打开 MCP 页</summary>
+    private void ShowTrayNotice(McpAttention a) => ShowBalloon(L.T("mcp.notify.title"), NoticeText(a), BringToMcp);
+
+    /// <summary>点关闭：隐藏到托盘。第一次告诉用户程序还在运行、怎么退出</summary>
+    private void HideToTray()
+    {
+        Hide();
+        UpdateTrayVisible();
+        Log.Info("主窗口已隐藏到托盘");
+        if (!app.Settings.TrayHintShown)
+        {
+            app.Settings.TrayHintShown = true;
+            ShowBalloon(L.T("tray.hint.title"), L.T("tray.hint.body"), ShowFromTray);
+        }
+    }
+
+    /// <summary>从托盘或再次打开程序时：显示主窗口并带到最前</summary>
+    public void ShowFromTray()
+    {
+        if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = restoreState;
-        Show();
         Activate();
         // 别的程序在前台时 Activate 可能只闪按钮：临时置顶一下把窗口带到最前
         Topmost = true;
         Topmost = false;
         Focus();
+        UpdateTrayVisible();
+    }
+
+    /// <summary>托盘菜单「退出」：断开所有连接、停掉端口映射后退出</summary>
+    public void Quit()
+    {
+        Quitting = true;
+        Cleanup();
+        // 没显示过的窗口（开机启动只在托盘）也一样：直接结束应用
+        Application.Current?.Shutdown();
+    }
+
+    private void BringToMcp()
+    {
+        ShowFromTray();
         app.OpenMcp();
     }
 

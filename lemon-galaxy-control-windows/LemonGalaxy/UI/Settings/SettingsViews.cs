@@ -6,14 +6,15 @@ using System.Windows.Media;
 
 namespace LemonGalaxy.UI;
 
-/// <summary>设置：账号（改密码、两步验证）、外观（主题、配色、语言、布局）、终端、连接、AI、关于</summary>
+/// <summary>设置：账号（改密码、两步验证）、通用（开机启动、关闭窗口）、外观（主题、配色、语言、布局）、终端、连接、AI、关于</summary>
 internal static class SettingsViews
 {
-    private static readonly SettingsPage[] Pages = { SettingsPage.Account, SettingsPage.Appearance, SettingsPage.Terminal, SettingsPage.Connection, SettingsPage.Ai, SettingsPage.About };
+    private static readonly SettingsPage[] Pages = { SettingsPage.Account, SettingsPage.General, SettingsPage.Appearance, SettingsPage.Terminal, SettingsPage.Connection, SettingsPage.Ai, SettingsPage.About };
 
     private static string Key(SettingsPage p) => p switch
     {
         SettingsPage.Account => "account",
+        SettingsPage.General => "general",
         SettingsPage.Appearance => "appearance",
         SettingsPage.Terminal => "terminal",
         SettingsPage.Connection => "connection",
@@ -24,6 +25,7 @@ internal static class SettingsViews
     private static string Icon(SettingsPage p) => p switch
     {
         SettingsPage.Account => "userCircle",
+        SettingsPage.General => "sliders",
         SettingsPage.Appearance => "palette",
         SettingsPage.Terminal => "terminal",
         SettingsPage.Connection => "network",
@@ -64,6 +66,7 @@ internal static class SettingsViews
         => new Region(() => app.SettingsPage switch
         {
             SettingsPage.Account => Account(app),
+            SettingsPage.General => new Region(() => General(app)).On(app.Settings),
             SettingsPage.Appearance => new Region(() => Appearance(app)).On(app.Settings),
             SettingsPage.Terminal => new Region(() => Terminal(app)).On(app.Settings),
             SettingsPage.Connection => new Region(() => Connection(app)).On(app.Settings),
@@ -498,6 +501,32 @@ internal static class SettingsViews
             Build = () => TotpCodeCard(app, "TotpDisableCard", "shield", L.T("account.totp.turnOff"), L.T("account.totp.disableMessage"), L.T("account.totp.turnOff"),
                 code => app.Client.TotpDisable(code), L.T("account.totp.disabled"), reload),
         });
+
+    // ---------- 通用 ----------
+
+    private static FrameworkElement General(AppModel app)
+    {
+        var s = app.Settings;
+        var auto = AutoStart.Enabled;
+        void SetAuto(bool on)
+        {
+            try { AutoStart.Set(on); }
+            catch (Exception e)
+            {
+                Log.Error("设置开机启动失败：" + e.Message);
+                app.ShowToast(L.T("settings.general.autostart.failed", e.Message), true);
+            }
+            s.Notify();
+        }
+        return K.PageScroll(K.Col(22,
+            PageTitle(L.T("settings.page.general")),
+            Section(L.T("settings.general.startup"), null,
+                ToggleRow(L.T("settings.general.autostart"), auto, SetAuto, L.T("settings.general.autostart.info"))),
+            Section(L.T("settings.general.window"), null,
+                K.Row(6, K.Text(L.T("settings.general.close"), 13.5), K.Info(L.T("settings.general.close.info")), K.Spacer(),
+                    K.Segmented(new[] { (true, L.T("settings.general.close.tray")), (false, L.T("settings.general.close.quit")) }, s.CloseToTray, v => s.CloseToTray = v, 96)))), 780)
+            .Also(e => e.Name = "GeneralPage");
+    }
 
     // ---------- 外观 ----------
 

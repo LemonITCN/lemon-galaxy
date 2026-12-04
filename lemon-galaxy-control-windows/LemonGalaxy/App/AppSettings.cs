@@ -97,6 +97,11 @@ internal sealed class AppSettings : Observable
     public int WindowLeft { get => I("windowLeft", int.MinValue); set => Set("windowLeft", value); }
     public int WindowTop { get => I("windowTop", int.MinValue); set => Set("windowTop", value); }
 
+    /// <summary>点主窗口的关闭按钮：true 隐藏到托盘继续运行（默认），false 退出程序</summary>
+    public bool CloseToTray { get => B("closeToTray", true); set => Set("closeToTray", value); }
+    /// <summary>第一次隐藏到托盘时提示过「还在后台运行」（只提示一次）</summary>
+    public bool TrayHintShown { get => B("trayHintShown", false); set => Set("trayHintShown", value); }
+
     // 更新
     /// <summary>已经提示过「新版本已下载好」的版本（同一个版本只提示一次）</summary>
     public string UpdateAnnounced { get => S("updateAnnounced", ""); set => Set("updateAnnounced", value); }

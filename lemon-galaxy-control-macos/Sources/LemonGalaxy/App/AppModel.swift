@@ -22,7 +22,7 @@ enum NavSection: String, CaseIterable, Identifiable {
 }
 
 enum HostsListTab: String, CaseIterable { case hosts, credentials, knownHosts }
-enum SettingsPage: String, CaseIterable { case account, permissions, appearance, terminal, connection, ai, about }
+enum SettingsPage: String, CaseIterable { case account, general, permissions, appearance, terminal, connection, ai, about }
 enum LocalHostPage: String, CaseIterable { case overview, accounts, assist, events }
 
 /// 界面内的模态卡片（画在主窗口里，不用系统 sheet，这样 selftest 也能离屏渲染出来）
@@ -106,6 +106,8 @@ final class AppModel: ObservableObject {
     let core: CoreProvider.Context
     var client: GalaxyClient { core.client }
     let selfTest: Bool
+    /// 登录时自动打开（设置 → 通用）
+    let loginItem: LoginItem
 
     @Published var phase: Phase = .login
     @Published var clientState: ClientState = .loggedOut
@@ -169,6 +171,7 @@ final class AppModel: ObservableObject {
     init(settings: AppSettings, selfTest: Bool, forceMock: Bool = false, mockOptions: MockOptions = MockOptions()) {
         self.settings = settings
         self.selfTest = selfTest
+        self.loginItem = LoginItem(fake: selfTest)
         let adapter = ClientListenerAdapter()
         let wantsMock = forceMock || CoreProvider.wantsMock()
         // 模拟内核只存内存；真内核存本机安全存储（临时签名的包存文件不碰钥匙串，见 LocalSecureStore）

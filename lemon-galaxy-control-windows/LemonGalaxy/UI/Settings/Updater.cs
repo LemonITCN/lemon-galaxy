@@ -329,6 +329,8 @@ internal sealed class Updater : Observable
             }
             log.Write("已交给辅助程序，退出");
             NativeProcess.AllowForeground();
+            // 真的退出（不是点关闭隐藏到托盘）
+            MainWindow.Quitting = true;
             Application.Current?.Shutdown();
         });
     }

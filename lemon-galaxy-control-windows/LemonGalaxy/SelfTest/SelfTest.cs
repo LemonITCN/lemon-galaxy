@@ -52,12 +52,14 @@ internal static class SelfTest
             if (TerminalTheme.All.Count < 2) Problems.Add("终端主题少于 2 个（Resources\\TerminalThemes）");
             var settings = AppSettings.Shared;
             settings.ResetForSelfTest();
+            AutoStart.Fake = false;
             Th.Apply(settings);
             Styles.Install(app);
             if (Styles.LoadError != null) Problems.Add("控件模板解析失败：" + Styles.LoadError);
             CheckIcons();
             CheckForwardDraft();
             CheckMcpConfigs();
+            CheckSingleInstance();
             CheckMarkdown();
             CheckRemoteCursorMath();
             Clock.FrozenMs = 1_795_225_692_000;      // 2026-11-21 09:48:12（北京时间）
@@ -1276,9 +1278,61 @@ internal static class SelfTest
         Expect(result == "True|True|True|True|True", "二维码 → 已扫码 → 已登录 → 取消后不能再轮询：" + result);
     }
 
+    /// <summary>
+    /// 同一会话只开一个主控端：第一个拿到锁；第二个拿不到，通知第一个显示主窗口；开机启动撞上的不通知；第一个退出后又能拿到
+    /// </summary>
+    private static void CheckSingleInstance()
+    {
+        var name = "LemonGalaxy.SelfTest." + Guid.NewGuid().ToString("N");
+        var shown = 0;
+        using var done = new ManualResetEventSlim(false);
+        var first = SingleInstance.Acquire(name, 0, notify: true);
+        if (first == null)
+        {
+            Problems.Add("单实例：第一个进程没拿到锁");
+            return;
+        }
+        first.OnShowRequested(() => { Interlocked.Increment(ref shown); done.Set(); });
+        // 锁按线程归属：第二个、第三个在别的线程上抢，模拟另一个进程
+        SingleInstance? second = null, quiet = null;
+        var t = new Thread(() =>
+        {
+            second = SingleInstance.Acquire(name, 0, notify: true);
+            quiet = SingleInstance.Acquire(name, 0, notify: false);
+        });
+        t.Start();
+        t.Join();
+        if (second != null || quiet != null) Problems.Add("单实例：已有一个在运行时又拿到了锁");
+        if (!done.Wait(3000)) Problems.Add("单实例：再次打开时没有通知已在运行的那个显示主窗口");
+        Thread.Sleep(200);
+        if (shown != 1) Problems.Add($"单实例：显示主窗口的通知次数是 {shown}，开机启动撞上的不应通知");
+        first.Dispose();
+        SingleInstance? again = null;
+        var t2 = new Thread(() => { again = SingleInstance.Acquire(name, 0, notify: false); again?.Dispose(); });
+        t2.Start();
+        t2.Join();
+        if (again == null) Problems.Add("单实例：第一个退出后再打开拿不到锁");
+    }
+
+    /// <summary>设置 → 通用：开机启动打开、点关闭退出程序的样子；开关改的是开机启动本身（selftest 不碰注册表）</summary>
+    private static void RenderGeneral(AppModel app, FrameworkElement root, string prefix)
+    {
+        app.SettingsPage = SettingsPage.General;
+        app.SelectHome(NavSection.Settings);
+        if (AutoStart.Enabled) Problems.Add("通用：开机启动默认应是关的");
+        if (!app.Settings.CloseToTray) Problems.Add("通用：点关闭默认应隐藏到托盘");
+        AutoStart.Set(true);
+        app.Settings.CloseToTray = false;
+        Capture($"{prefix}-81b-settings-general-on", root);
+        if (!AutoStart.Enabled) Problems.Add("通用：打开开机启动后读回来不是开的");
+        AutoStart.Set(false);
+        app.Settings.CloseToTray = true;
+    }
+
     private static void RenderAll(AppSettings settings, string lang, string theme)
     {
         settings.ResetForSelfTest();
+        AutoStart.Fake = false;
         settings.Language = lang;
         settings.Appearance = theme;
         settings.Palette = "galaxy";
@@ -1546,13 +1600,14 @@ internal static class SelfTest
         Capture($"{prefix}-71-local-not-installed", root);
 
         // 9. 设置
-        var pages = new[] { SettingsPage.Account, SettingsPage.Appearance, SettingsPage.Terminal, SettingsPage.Connection, SettingsPage.Ai, SettingsPage.About };
+        var pages = new[] { SettingsPage.Account, SettingsPage.General, SettingsPage.Appearance, SettingsPage.Terminal, SettingsPage.Connection, SettingsPage.Ai, SettingsPage.About };
         for (var i = 0; i < pages.Length; i++)
         {
             app.SettingsPage = pages[i];
             app.SelectHome(NavSection.Settings);
             Capture($"{prefix}-8{i}-settings-{pages[i].ToString().ToLowerInvariant()}", root);
         }
+        RenderGeneral(app, root, prefix);
         RenderUpdate(app, root, prefix, zh);
         RenderTotp(app, root, prefix, zh);
 

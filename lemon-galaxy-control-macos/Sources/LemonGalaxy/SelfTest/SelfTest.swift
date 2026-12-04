@@ -1106,6 +1106,15 @@ enum SelfTest {
             shot("\(prefix)-8\(SettingsPage.allCases.firstIndex(of: page)!)-settings-\(page.rawValue)", app, window: window, host: host)
         }
 
+        // 通用：登录时自动打开默认关；打开后读回来是开；系统里还要用户允许时的提示（selftest 不碰系统登录项）
+        app.settingsPage = .general
+        if app.loginItem.state != .off { problems.append("通用：登录时自动打开默认应是关的") }
+        try? app.loginItem.set(true)
+        if app.loginItem.state != .on { problems.append("通用：打开登录时自动打开后读回来不是开的") }
+        app.loginItem.fakeNeedsApproval()
+        shot("\(prefix)-81b-settings-general-approval", app, window: window, host: host)
+        try? app.loginItem.set(false)
+
         // 两步验证：两台手机的验证器、添加面板（再加一台要已有验证器的验证码）、删除确认、未开启
         let day: Int64 = 86_400_000
         let demo = [

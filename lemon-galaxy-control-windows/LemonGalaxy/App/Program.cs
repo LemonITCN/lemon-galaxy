@@ -9,6 +9,8 @@ namespace LemonGalaxy;
 /// 入口。
 ///   LemonGalaxy.exe                       正常运行（exe 同目录有 galaxy_ffi.dll 时用 Rust 内核，否则退回模拟内核）
 ///   LemonGalaxy.exe --mock                用模拟内核（假设备、假文件、假 AI），用于界面开发与演示
+///   LemonGalaxy.exe --autostart           开机自动启动（App/AutoStart.cs 写进注册表的）：只在托盘运行，不打开主窗口
+///   同一会话里只开一个；已经在运行时再打开，会让那个显示主窗口后自己退出（SingleInstance）
 ///   LemonGalaxy.exe --selftest &lt;目录&gt;   用模拟内核把主要界面离屏渲染成 PNG，跑完退出；退出码 0 成功
 ///       可选 --scale 1.5、--only 名称片段、--lang zh-Hans|en、--theme light|dark
 ///   LemonGalaxy.exe --mcp-stdio           MCP stdio 桥接（Claude Desktop 等只支持 stdio 的外部智能体启动它）：不建窗口，
@@ -65,11 +67,24 @@ internal static class Program
                 if (ProcessLauncher.Instance.Start(moved, UpdateStartup.JoinArgs(args), IOPath.GetDirectoryName(moved)!, recoverLog)) return 0;
             }
         }
+        // 同一会话里只开一个：已经在运行（多半是关了窗口在托盘里）就把它的主窗口叫出来，这个退出。
+        // 开机启动撞上已在运行的不叫窗口；更新后由辅助程序打开的新程序多等旧程序退干净，等不到也照常启动（不能让更新失败）
+        var autostart = Array.IndexOf(args, AutoStart.Arg) >= 0;
+        var single = SingleInstance.Acquire(CoreProvider.WantsMock(args) ? "LemonGalaxy.Control.Mock" : "LemonGalaxy.Control",
+            updateToken != null ? 15_000 : 0, notify: updateToken == null && !autostart);
+        if (single == null && updateToken == null)
+        {
+            Log.Info("主控端已经在运行，" + (autostart ? "开机启动不再重复打开" : "已让它显示主窗口"));
+            return 0;
+        }
+        ThreadPool.QueueUserWorkItem(_ => AutoStart.Refresh());
         ThreadPool.QueueUserWorkItem(_ => UpdateStartup.Cleanup(updateEnv, AppInfo.BaseDir));
         Region.RequireAttached = true;
         // 旧版本远程桌面复制粘贴文件的下载缓存（现在粘贴时才传，不再写入）：一天前的在后台删掉
         ThreadPool.QueueUserWorkItem(_ => ClipFiles.CleanStale(AppInfo.ClipboardDir));
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+        // 注销、关机：照常退出，不能隐藏到托盘挡住
+        app.SessionEnding += (_, _) => MainWindow.Quitting = true;
         app.DispatcherUnhandledException += (_, e) =>
         {
             Log.Error("界面线程未处理的异常：" + e.Exception);
@@ -97,7 +112,13 @@ internal static class Program
         var window = new MainWindow(model);
         if (updateToken != null) model.Updater.AfterRelaunch(window, updateToken, updateFailed);
         app.MainWindow = window;
-        var code = app.Run(window);
+        // 再次打开程序时（另一个进程通知过来）：显示主窗口
+        single?.OnShowRequested(() => window.Dispatcher.BeginInvoke(new Action(window.ShowFromTray)));
+        // 开机启动：只在托盘运行，不打开主窗口（刚更新完重新打开的照常显示）
+        var hidden = autostart && updateToken == null;
+        if (hidden) Log.Info("开机启动：只在托盘运行");
+        var code = hidden ? app.Run() : app.Run(window);
+        single?.Dispose();
         // 剪贴板里放着的对方文件随本进程失效，退出前清掉
         VirtualClipboard.Shutdown();
         return code;
