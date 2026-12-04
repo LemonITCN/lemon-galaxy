@@ -63,7 +63,6 @@
     <!-- Navigation -->
     <string name="nav_hosts">Hosts</string>
     <string name="nav_ai">AI</string>
-    <string name="nav_files">Files</string>
     <string name="nav_settings">Settings</string>
     <string name="select_item">Select an item</string>
 
@@ -218,9 +217,10 @@
 
     <!-- Files -->
     <string name="files_title">Files</string>
-    <string name="files_tab_title">SFTP</string>
     <string name="files_open_on">Browse</string>
     <string name="files_transfers">Transfers</string>
+    <string name="settings_group_files">Files</string>
+    <string name="settings_transfers">Transfers</string>
     <string name="files_sort">Sort</string>
     <string name="sort_name">Name</string>
     <string name="sort_size">Size</string>
@@ -267,7 +267,6 @@
     <string name="transfer_clear_finished">Clear finished</string>
     <string name="transfer_to">to %s</string>
     <string name="transfer_from">from %s</string>
-    <string name="files_targets_empty">No online devices or SSH hosts</string>
 
     <!-- Remote desktop -->
     <string name="rd_privacy">Privacy</string>
@@ -574,6 +573,14 @@
     <string name="update_downloaded">The package was downloaded and verified. Opening the system installer.</string>
     <string name="update_download">Download and install</string>
     <string name="update_install">Install</string>
+    <string name="update_background">Download in background</string>
+    <string name="update_background_note">You can switch to other apps; the download continues and shows its progress in the notification shade. If it stops, tapping Retry continues where it left off.</string>
+    <string name="update_notify_channel">Update downloads</string>
+    <string name="update_notify_downloading">Downloading LemonGalaxy %1$s</string>
+    <string name="update_notify_done">LemonGalaxy %1$s is ready</string>
+    <string name="update_notify_done_body">Tap to install</string>
+    <string name="update_notify_failed">Update download stopped</string>
+    <string name="update_notify_failed_body">Tap to retry. It continues where it left off.</string>
     <string name="update_later">Later</string>
     <string name="update_unknown_title">Allow app installs</string>
     <string name="update_unknown_body">Android has not allowed LemonGalaxy to install apps yet. Turn on “Allow from this source” on the next screen, then come back and tap Install.</string>
@@ -682,8 +689,6 @@
     <string name="terminal_resume_title">Resume a session</string>
 
     <!-- Files & terminal (iOS-style redesign) -->
-    <string name="files_group_devices">Devices</string>
-    <string name="files_group_ssh">SSH hosts</string>
     <string name="files_search">Search this folder</string>
     <string name="files_search_content">Search file contents</string>
     <string name="files_search_results">Search results</string>
@@ -719,6 +724,10 @@
     <string name="rd_keyboard_hide">Hide keyboard</string>
     <string name="rd_view_only">View only: you don\'t have control permission on this device</string>
     <!-- 两步验证：一个账号多个验证器 -->
+    <plurals name="settings_transfers_active">
+        <item quantity="one">%d in progress</item>
+        <item quantity="other">%d in progress</item>
+    </plurals>
     <plurals name="totp_status_on">
         <item quantity="one">On · %d authenticator</item>
         <item quantity="other">On · %d authenticators</item>

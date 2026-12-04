@@ -61,7 +61,6 @@
     <!-- 导航 -->
     <string name="nav_hosts">主机</string>
     <string name="nav_ai">AI</string>
-    <string name="nav_files">文件</string>
     <string name="nav_settings">设置</string>
     <string name="select_item">选择左侧的一项</string>
 
@@ -216,9 +215,10 @@
 
     <!-- 文件 -->
     <string name="files_title">文件</string>
-    <string name="files_tab_title">文件与传输</string>
     <string name="files_open_on">浏览</string>
     <string name="files_transfers">传输</string>
+    <string name="settings_group_files">文件</string>
+    <string name="settings_transfers">传输记录</string>
     <string name="files_sort">排序</string>
     <string name="sort_name">名称</string>
     <string name="sort_size">大小</string>
@@ -265,7 +265,6 @@
     <string name="transfer_clear_finished">清除已完成</string>
     <string name="transfer_to">到 %s</string>
     <string name="transfer_from">来自 %s</string>
-    <string name="files_targets_empty">没有在线的设备或 SSH 主机</string>
 
     <!-- 远程桌面 -->
     <string name="rd_privacy">隐私屏</string>
@@ -570,6 +569,14 @@
     <string name="update_downloaded">安装包已下载并通过校验，正在打开系统安装器。</string>
     <string name="update_download">下载并安装</string>
     <string name="update_install">安装</string>
+    <string name="update_background">后台下载</string>
+    <string name="update_background_note">可以切到别的应用，下载会在后台继续，进度显示在通知栏；中途断了点「重试」会从断开处接着下。</string>
+    <string name="update_notify_channel">更新下载</string>
+    <string name="update_notify_downloading">正在下载 LemonGalaxy %1$s</string>
+    <string name="update_notify_done">LemonGalaxy %1$s 已下载好</string>
+    <string name="update_notify_done_body">点此安装</string>
+    <string name="update_notify_failed">更新包下载中断了</string>
+    <string name="update_notify_failed_body">点此重试，会从断开处接着下载。</string>
     <string name="update_later">稍后</string>
     <string name="update_unknown_title">需要允许安装应用</string>
     <string name="update_unknown_body">系统还没允许 LemonGalaxy 安装应用。请在接下来的设置页打开「允许来自此来源的应用」，回来后再点「安装」。</string>
@@ -678,8 +685,6 @@
     <string name="terminal_resume_title">接续会话</string>
 
     <!-- 文件与终端（iOS 风格改版） -->
-    <string name="files_group_devices">设备</string>
-    <string name="files_group_ssh">SSH 主机</string>
     <string name="files_search">在此文件夹中搜索</string>
     <string name="files_search_content">搜文件内容</string>
     <string name="files_search_results">搜索结果</string>
@@ -715,6 +720,9 @@
     <string name="rd_keyboard_hide">收起键盘</string>
     <string name="rd_view_only">只能查看：你在这台设备上没有控制权限</string>
     <!-- 两步验证：一个账号多个验证器 -->
+    <plurals name="settings_transfers_active">
+        <item quantity="other">%d 个进行中</item>
+    </plurals>
     <plurals name="totp_status_on">
         <item quantity="other">已开启 · %d 个验证器</item>
     </plurals>

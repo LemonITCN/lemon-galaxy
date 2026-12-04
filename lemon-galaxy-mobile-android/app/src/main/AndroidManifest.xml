@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- 检查更新：下载的新版本 APK 交给系统安装器 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 下载更新包时开前台服务：切到别的应用也照常下载，通知栏显示进度（app/UpdateDownloadService.kt） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
@@ -79,6 +83,11 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
         </provider>
+
+        <service
+            android:name=".app.UpdateDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Android 12 及以下：应用内切换语言后由 AppCompat 自动保存 -->
         <service

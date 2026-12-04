@@ -71,7 +71,6 @@ internal static class Shell
     private static FrameworkElement MiddleFor(AppModel app) => app.Section switch
     {
         NavSection.Hosts => HostsViews.Middle(app),
-        NavSection.Sftp => SftpViews.Middle(app),
         NavSection.Ai => AiViews.Middle(app),
         NavSection.Mcp => McpViews.Middle(app),
         NavSection.Forwards => ForwardViews.Middle(app),
@@ -128,7 +127,6 @@ internal static class Shell
     private static FrameworkElement HomeFor(AppModel app) => app.Section switch
     {
         NavSection.Hosts => HostsViews.Home(app),
-        NavSection.Sftp => SftpViews.Home(app),
         NavSection.Ai => AiViews.Home(app),
         NavSection.Mcp => McpViews.Home(app),
         NavSection.Forwards => ForwardViews.Home(app),
@@ -140,7 +138,6 @@ internal static class Shell
     public static string SectionIcon(NavSection s) => s switch
     {
         NavSection.Hosts => "server",
-        NavSection.Sftp => "folder",
         NavSection.Ai => "sparkles",
         NavSection.Mcp => "plug",
         NavSection.Forwards => "forward",
@@ -152,7 +149,6 @@ internal static class Shell
     public static string SectionKey(NavSection s) => "nav." + s switch
     {
         NavSection.Hosts => "hosts",
-        NavSection.Sftp => "sftp",
         NavSection.Ai => "ai",
         NavSection.Mcp => "mcp",
         NavSection.Forwards => "forwards",

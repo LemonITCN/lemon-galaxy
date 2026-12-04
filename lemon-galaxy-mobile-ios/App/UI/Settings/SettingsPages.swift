@@ -6,6 +6,7 @@ import GalaxyKit
 
 struct SettingsPageView: View {
     let page: SettingsPage
+    @Environment(\.loc) private var loc
 
     var body: some View {
         switch page {
@@ -15,6 +16,7 @@ struct SettingsPageView: View {
         case .language: LanguagePage()
         case .remote: RemoteSettingsPage()
         case .ai: AiSettingsPage()
+        case .transfers: TransfersView(title: loc(page.titleKey))
         case .privacy: PrivacyPage()
         case .about: AboutPage()
         }

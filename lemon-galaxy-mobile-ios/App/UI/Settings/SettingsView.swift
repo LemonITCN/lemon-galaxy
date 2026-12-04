@@ -9,7 +9,7 @@ import GalaxyKit
 
 /// 设置的二级页（首页分组行的顺序）
 enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
-    case account, appearance, terminal, language, remote, ai, privacy, about
+    case account, appearance, terminal, language, remote, ai, transfers, privacy, about
     var id: String { rawValue }
 
     var titleKey: String {
@@ -20,6 +20,7 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         case .language: return "settings.language"
         case .remote: return "settings.remoteDesktop"
         case .ai: return "settings.aiAssistant"
+        case .transfers: return "settings.transfers"
         case .privacy: return "settings.privacyPermissions"
         case .about: return "settings.aboutApp"
         }
@@ -33,6 +34,7 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         case .language: return "globe"
         case .remote: return "display"
         case .ai: return "sparkles"
+        case .transfers: return "arrow.up.arrow.down"
         case .privacy: return "lock.fill"
         case .about: return "info.circle"
         }
@@ -46,6 +48,7 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         case .language: return Color(uiColor: .systemTeal)
         case .remote: return Color(uiColor: .systemOrange)
         case .ai: return Color(uiColor: .systemPurple)
+        case .transfers: return Color(uiColor: .systemCyan)
         case .privacy: return Color(uiColor: .systemGreen)
         case .about: return Color(uiColor: .systemGray)
         }
@@ -123,6 +126,7 @@ struct SettingsHomeView: View {
     @EnvironmentObject var account: GalaxyAccount
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var model: SettingsModel
+    @EnvironmentObject var transfers: TransferCenter
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
     @Environment(\.splitLayout) private var split
@@ -162,6 +166,12 @@ struct SettingsHomeView: View {
                     Text(loc("quality." + settings.defaultQuality.rawValue) + " · " + loc(settings.remoteMouseMode ? "remote.modeMouse" : "remote.modeTouch"))
                 }
                 row(.ai) { Text(loc("mode." + settings.defaultAiMode.key)) }
+            }
+            // 全部上传下载（与文件页导航栏的「传输」同一页）：不进文件页也能找到
+            Section(loc("settings.files")) {
+                row(.transfers) {
+                    if transfers.activeCount > 0 { Text(loc("transfers.active", transfers.activeCount)) }
+                }
             }
             Section(loc("settings.privacy")) {
                 row(.privacy) {

@@ -1,11 +1,6 @@
 import SwiftUI
 import GalaxyKit
 
-enum HostsPage: String, CaseIterable, Identifiable {
-    case hosts, credentials, snippets, knownHosts
-    var id: String { rawValue }
-}
-
 /// 加密库编辑器
 enum EditorTarget: Identifiable {
     case folder(VaultEntry?, parent: String?)
@@ -36,7 +31,6 @@ struct HostsView: View {
     @EnvironmentObject var account: GalaxyAccount
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
-    @State private var page: HostsPage = .hosts
     @State private var query = ""
     @State private var favoritesOnly = false
     @State private var tag: String?
@@ -60,28 +54,14 @@ struct HostsView: View {
     var body: some View {
         List {
             Section {
-                Picker("", selection: $page) {
-                    ForEach(HostsPage.allCases) { Text(loc("hosts.page." + $0.rawValue)).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                // 筛选胶囊（与安卓一致）：全部、收藏、#标签；和分段放在同一组，中间不留分组间距
-                if page == .hosts {
-                    filterChips
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 2, trailing: 0))
-                }
+                // 筛选胶囊（与安卓一致）：全部、收藏、#标签；和下面的列表之间只留小间距
+                filterChips
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0))
             }
             .tightSectionSpacing()
-            switch page {
-            case .hosts: hostsSection
-            case .credentials: CredentialsSection(query: query, editor: $editor, confirm: $confirm)
-            case .snippets: SnippetsSection(query: query, editor: $editor, confirm: $confirm)
-            case .knownHosts: KnownHostsSection(query: query, confirm: $confirm)
-            }
+            hostsSection
         }
         .listStyle(.insetGrouped)
         .galaxyList()
@@ -94,6 +74,7 @@ struct HostsView: View {
                 Button { app.startQrScan() } label: { Image(systemName: "qrcode.viewfinder") }
                     .accessibilityLabel(loc("qr.scan"))
                 addMenu
+                moreMenu
             }
         }
         .onAppear { account.setLanDiscovery(true) }
@@ -165,12 +146,19 @@ struct HostsView: View {
             Button { editor = .rdp(nil, folder: nil) } label: { Label(loc("add.rdp"), systemImage: "display") }
             Button { editor = .folder(nil, parent: nil) } label: { Label(loc("add.folder"), systemImage: "folder.badge.plus") }
             Divider()
-            Button { editor = .credential(nil) } label: { Label(loc("add.credential"), systemImage: "key") }
-            Button { editor = .snippet(nil) } label: { Label(loc("add.snippet"), systemImage: "chevron.left.forwardslash.chevron.right") }
-            Divider()
             Button { app.assistShown = true } label: { Label(loc("add.assist"), systemImage: "person.badge.key") }
         } label: { Image(systemName: "plus") }
         .accessibilityLabel(loc("hosts.add"))
+    }
+
+    /// 「更多」：凭据、片段、已知主机各是一页，选了压进主机页的导航栈（添加凭据 / 片段在各自页面的右上角）
+    private var moreMenu: some View {
+        Menu {
+            Button { app.hostsPath.append(.credentials) } label: { Label(loc("hosts.page.credentials"), systemImage: "key") }
+            Button { app.hostsPath.append(.snippets) } label: { Label(loc("hosts.page.snippets"), systemImage: "chevron.left.forwardslash.chevron.right") }
+            Button { app.hostsPath.append(.knownHosts) } label: { Label(loc("hosts.page.knownHosts"), systemImage: "checkmark.shield") }
+        } label: { Image(systemName: "ellipsis.circle") }
+        .accessibilityLabel(loc("hosts.more"))
     }
 
     // MARK: 主机树

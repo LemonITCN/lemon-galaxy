@@ -89,7 +89,7 @@ import cn.lemonit.galaxy.ui.components.Clock
 import cn.lemonit.galaxy.ui.files.FileBrowserActions
 import cn.lemonit.galaxy.ui.files.FileBrowserScreen
 import cn.lemonit.galaxy.ui.files.FileMenuContent
-import cn.lemonit.galaxy.ui.files.FilesHomeScreen
+import cn.lemonit.galaxy.ui.files.TransfersScreen
 import cn.lemonit.galaxy.ui.files.SortKey
 import cn.lemonit.galaxy.ui.files.TransferActions
 import cn.lemonit.galaxy.ui.hosts.AddKind
@@ -100,7 +100,8 @@ import cn.lemonit.galaxy.ui.hosts.HostKeyDialog
 import cn.lemonit.galaxy.ui.hosts.HostsActions
 import cn.lemonit.galaxy.ui.hosts.HostsFilter
 import cn.lemonit.galaxy.ui.hosts.HostsScreen
-import cn.lemonit.galaxy.ui.hosts.HostsSubTab
+import cn.lemonit.galaxy.ui.hosts.VaultKind
+import cn.lemonit.galaxy.ui.hosts.VaultScreen
 import cn.lemonit.galaxy.ui.hosts.sshViaText
 import cn.lemonit.galaxy.ui.login.LoginScreen
 import cn.lemonit.galaxy.ui.remote.CursorShapes
@@ -286,8 +287,11 @@ class ScreenshotTest {
 
     @Test fun hostsSearchZhLight() = hosts(false, HostsFilter(query = "prod"), "hosts_search")
 
+    /** 设备与主机页右上角「更多」里的片段页（凭据、已知主机同一个页面结构） */
     @Test @Config(qualifiers = PHONE_EN)
-    fun hostsSnippetsEnDark() = hosts(true, HostsFilter(subTab = HostsSubTab.SNIPPETS), "hosts_snippets")
+    fun hostsSnippetsEnDark() = shot("hosts_snippets", true) { VaultScreen(VaultKind.SNIPPETS, Fixtures.hosts, noHostsActions, onBack = {}) }
+
+    @Test fun hostsCredentialsZhLight() = shot("hosts_credentials", false) { VaultScreen(VaultKind.CREDENTIALS, Fixtures.hosts, noHostsActions, onBack = {}) }
 
     private fun hostSheet(dark: Boolean, deviceId: String, name: String) = shot(name, dark) {
         val item = HostTree.items(Fixtures.hosts).first { it is HostItem.Device && it.device.id == deviceId }
@@ -567,7 +571,8 @@ class ScreenshotTest {
         override fun onClearFinished() = Unit
     }
 
-    private fun files(dark: Boolean) = shot("files", dark) { FileBrowserScreen("web-01 (nginx)", Fixtures.files(zh), noFileActions) }
+    /** 右上角「传输」带进行中的个数角标 */
+    private fun files(dark: Boolean) = shot("files", dark) { FileBrowserScreen("web-01 (nginx)", Fixtures.files(zh), noFileActions, activeTransfers = 2) }
 
     @Test fun filesZhLight() = files(false)
 
@@ -584,21 +589,17 @@ class ScreenshotTest {
     @Test @Config(qualifiers = PHONE_EN)
     fun fileMenuEnLight() = fileMenu(false)
 
-    private fun filesHome(dark: Boolean, name: String = "files_home", transfers: Boolean = true) = shot(name, dark) {
-        // 与 FilesTab 一致：设备（在线在前，离线置灰）、SSH 主机
-        val targets = HostTree.items(Fixtures.hosts).filter { it is HostItem.Device || it is HostItem.Ssh }
-            .sortedWith(compareBy({ it !is HostItem.Device }, { !(it is HostItem.Device && (it.device.online || it.device.lanSeen)) }, { it.title.lowercase() }))
-        FilesHomeScreen(targets, if (transfers) Fixtures.transfers(zh) else emptyList(), onBrowse = {}, actions = noTransferActions)
+    /** 传输页（文件页右上角「传输」、设置里「传输记录」进） */
+    private fun transfers(dark: Boolean, name: String = "transfers", items: Boolean = true) = shot(name, dark) {
+        TransfersScreen(if (items) Fixtures.transfers(zh) else emptyList(), noTransferActions, onBack = {})
     }
 
-    @Test fun filesHomeZhDark() = filesHome(true)
+    @Test fun transfersZhDark() = transfers(true)
 
     @Test @Config(qualifiers = PHONE_EN)
-    fun filesHomeEnLight() = filesHome(false)
+    fun transfersEnLight() = transfers(false)
 
-    /** 没有传输任务：设备在上，传输组排到最下面。 */
-    @Test @Config(qualifiers = PHONE_LONG_ZH)
-    fun filesHomeNoTransfersZhLight() = filesHome(false, "files_home_idle", transfers = false)
+    @Test fun transfersEmptyZhLight() = transfers(false, "transfers_empty", items = false)
 
     /** 在当前目录下搜索的结果（显示完整路径）。 */
     @Test fun fileSearchZhDark() = shot("file_search", true) {
@@ -1131,9 +1132,10 @@ class ScreenshotTest {
         ),
         canExportLog = true,
         totpList = TotpListState.Loaded(if (totpOn) totpAuths() else emptyList()),
+        activeTransfers = 2,
     )
 
-    /** 设置首页：账号卡 + 两步验证状态卡 + 分组行。 */
+    /** 设置首页：账号卡 + 两步验证状态卡 + 分组行（「传输记录」一行显示进行中的个数）。 */
     private fun settingsHome(dark: Boolean, name: String = "settings_home", totpOn: Boolean = true) = shot(name, dark) {
         SettingsHomeScreen(settingsModel(dark, totpOn), noSettingsActions)
     }
@@ -1326,7 +1328,7 @@ class ScreenshotTest {
     fun tabletFilesZhLight() {
         val c = appContainer(false)
         c.transfers.seed(Fixtures.transfers(true))
-        val nav = Navigator(Tab.FILES).apply { push(Route.Files(TargetRef.Device(MockData.DEV_BUILD_MAC))) }
+        val nav = Navigator(Tab.HOSTS).apply { push(Route.Files(TargetRef.Device(MockData.DEV_BUILD_MAC))) }
         app("app_files", false, c, nav, settle = 1500)
     }
 

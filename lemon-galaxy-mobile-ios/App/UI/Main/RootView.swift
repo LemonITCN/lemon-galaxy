@@ -81,18 +81,38 @@ struct MainView: View {
             }
         }
         .environmentObject(settingsModel)
+        .onAppear { app.splitLayout = sizeClass == .regular }
+        .onChange(of: sizeClass) { app.splitLayout = $0 == .regular }
     }
 }
 
-/// 页面内容（iPhone 的标签页与 iPad 的详情区共用）
+/// 页面内容（iPhone 的标签页与 iPad 的中栏共用）
 struct PageView: View {
     let tab: MainTab
     var body: some View {
         switch tab {
-        case .hosts: NavigationStack { HostsView() }
-        case .files: NavigationStack { FilesView() }
+        case .hosts: HostsStack()
         case .ai: AIView()
         case .settings: SettingsView()
+        }
+    }
+}
+
+/// 主机页的导航栈：「更多」里的凭据 / 片段 / 已知主机，iPhone 上还有文件浏览（iPad 的文件浏览在右栏）
+struct HostsStack: View {
+    @EnvironmentObject var app: AppModel
+
+    var body: some View {
+        NavigationStack(path: $app.hostsPath) {
+            HostsView()
+                .navigationDestination(for: HostsRoute.self) { route in
+                    switch route {
+                    case .credentials: CredentialsPage()
+                    case .snippets: SnippetsPage()
+                    case .knownHosts: KnownHostsPage()
+                    case .files(let t): FileBrowserPage(app: app, target: t).id(t)
+                    }
+                }
         }
     }
 }
@@ -151,7 +171,7 @@ struct TabMainView: View {
 }
 
 /// iPad：三栏（与安卓平板一致）——左侧浮动侧栏（标签 + 打开中的会话 + 账号状态）、中间列表、右侧详情。
-/// 详情：会话显示中时是会话；否则文件页是浏览器、AI 页是对话（没选时是新对话）、设置页是二级页（没选时是账号与安全）、主机页是提示。
+/// 详情：会话显示中时是会话；否则主机页是打开着的文件浏览（没打开时是提示）、AI 页是对话（没选时是新对话）、设置页是二级页（没选时是账号与安全）。
 struct SplitMainView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var sessions: SessionStore
@@ -181,16 +201,20 @@ struct SplitMainView: View {
             SessionsView(store: sessions)
         } else {
             switch app.tab {
-            case .files: NavigationStack { FilesDetailView() }
+            case .hosts:
+                if let t = app.filesTarget {
+                    NavigationStack { FileBrowserPage(app: app, target: t, onClose: { app.filesTarget = nil }) }
+                        .id(t)
+                } else {
+                    Text(loc("split.selectItem"))
+                        .foregroundStyle(p.tertiaryText)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(p.background)
+                }
             case .ai: NavigationStack { AIDetailView() }
             case .settings:
                 NavigationStack { SettingsPageView(page: settingsModel.splitPage) }
                     .id(settingsModel.splitPage)
-            default:
-                Text(loc("split.selectItem"))
-                    .foregroundStyle(p.tertiaryText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(p.background)
             }
         }
     }

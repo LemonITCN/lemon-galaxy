@@ -1,6 +1,87 @@
 import SwiftUI
 import GalaxyKit
 
+// 凭据、片段、已知主机：主机页「更多」里进入的三个独立页面（压进主机页的导航栈）。
+// 列表、搜索、编辑、删除与原来主机页的分段子页面一样；添加凭据 / 片段在各自页面的右上角。
+
+struct CredentialsPage: View {
+    @Environment(\.loc) private var loc
+    @State private var query = ""
+    @State private var editor: EditorTarget?
+    @State private var confirm: HostsView.ConfirmAction?
+
+    var body: some View {
+        List { CredentialsSection(query: query, editor: $editor, confirm: $confirm) }
+            .modifier(VaultPage(title: loc("hosts.page.credentials"), prompt: loc("credentials.search"), query: $query, editor: $editor, confirm: $confirm))
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { editor = .credential(nil) } label: { Image(systemName: "plus") }
+                        .accessibilityLabel(loc("add.credential"))
+                }
+            }
+    }
+}
+
+struct SnippetsPage: View {
+    @Environment(\.loc) private var loc
+    @State private var query = ""
+    @State private var editor: EditorTarget?
+    @State private var confirm: HostsView.ConfirmAction?
+
+    var body: some View {
+        List { SnippetsSection(query: query, editor: $editor, confirm: $confirm) }
+            .modifier(VaultPage(title: loc("hosts.page.snippets"), prompt: loc("snippets.search"), query: $query, editor: $editor, confirm: $confirm))
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { editor = .snippet(nil) } label: { Image(systemName: "plus") }
+                        .accessibilityLabel(loc("add.snippet"))
+                }
+            }
+    }
+}
+
+struct KnownHostsPage: View {
+    @Environment(\.loc) private var loc
+    @State private var query = ""
+    @State private var confirm: HostsView.ConfirmAction?
+
+    var body: some View {
+        List { KnownHostsSection(query: query, confirm: $confirm) }
+            .modifier(VaultPage(title: loc("hosts.page.knownHosts"), prompt: loc("knownHosts.search"), query: $query, editor: .constant(nil), confirm: $confirm))
+    }
+}
+
+/// 三个页面共用：分组列表、行内标题、搜索、下拉刷新、编辑面板与删除确认（与主机页同一套）
+private struct VaultPage: ViewModifier {
+    let title: String
+    let prompt: String
+    @Binding var query: String
+    @Binding var editor: EditorTarget?
+    @Binding var confirm: HostsView.ConfirmAction?
+    @EnvironmentObject var app: AppModel
+    @EnvironmentObject var account: GalaxyAccount
+    @Environment(\.loc) private var loc
+
+    func body(content: Content) -> some View {
+        content
+            .listStyle(.insetGrouped)
+            .galaxyList()
+            .searchable(text: $query, prompt: prompt)
+            .refreshable { do { try await account.refreshDevices() } catch { app.showError(error) } }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $editor) { target in
+                EditorSheet(target: target)
+                    .environmentObject(app)
+                    .environmentObject(account)
+            }
+            .alert(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { c in
+                Button(c.button, role: .destructive) { c.action() }
+                Button(loc("common.cancel"), role: .cancel) {}
+            } message: { c in Text(c.message) }
+    }
+}
+
 struct CredentialsSection: View {
     let query: String
     @Binding var editor: EditorTarget?

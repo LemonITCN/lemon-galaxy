@@ -1666,7 +1666,7 @@ internal static class SelfTest
 
         // 更新前记下的界面状态
         var resume = UpdateResume.Capture(app);
-        var expected = app.Tabs.Count(t => !(t.DeviceId?.StartsWith("assist:", StringComparison.Ordinal) ?? false) && (t.DeviceId != null || t.SshHostId != null || t.Kind == TabKind.Sftp));
+        var expected = app.Tabs.Count(t => !(t.DeviceId?.StartsWith("assist:", StringComparison.Ordinal) ?? false) && (t.DeviceId != null || t.SshHostId != null));
         if (resume.Tabs.Count != expected || resume.Tabs.Count == 0) Problems.Add($"更新：记下的标签页数不对（{resume.Tabs.Count}，应为 {expected}）");
         var path = IOPath.Combine(IOPath.GetTempPath(), "lemongalaxy-selftest-resume-" + Guid.NewGuid().ToString("N") + ".json");
         resume.Save(path);
@@ -1678,6 +1678,15 @@ internal static class SelfTest
         app.Section = NavSection.Hosts;
         back?.ApplyNav(app);
         if (app.Section != NavSection.Settings || app.SettingsPage != SettingsPage.About) Problems.Add("更新：恢复分区与设置页不对");
+        // 老版本更新前停在已去掉的「SFTP」分区、开着本机 ↔ 本机的文件标签：分区回「设备与主机」，那个标签不恢复
+        var old = new UpdateResume { Section = "Sftp", SettingsPage = "About", Tabs = { new ResumeTab { Kind = nameof(TabKind.Sftp) } } };
+        old.ApplyNav(app);
+        if (app.Section != NavSection.Hosts) Problems.Add($"更新：老版本停在 SFTP 分区，恢复后应回到设备与主机（{app.Section}）");
+        var tabsBefore = app.Tabs.Count;
+        var restoring = old.RestoreSessions(app);
+        if (Wait("更新：恢复老版本记下的标签页", () => restoring.IsCompleted, 70_000) && app.Tabs.Count != tabsBefore)
+            Problems.Add("更新：老版本记下的本机 ↔ 本机文件标签不该再恢复");
+        app.SelectHome(NavSection.Settings);
     }
 
     /// <summary>

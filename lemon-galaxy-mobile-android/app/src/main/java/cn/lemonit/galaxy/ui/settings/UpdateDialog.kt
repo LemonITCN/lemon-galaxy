@@ -52,7 +52,8 @@ fun UpdateDialog(state: UpdateState, current: String, actions: UpdateActions) {
     val c = Galaxy.colors
     val downloading = state is UpdateState.Downloading
     val buttons = buildList {
-        if (!downloading) add(AlertAction(stringResource(R.string.update_later), AlertRole.Cancel, onClick = actions::onDismiss))
+        // 下载中也能关掉：下载在后台继续（前台服务 + 通知栏进度）
+        add(AlertAction(stringResource(if (downloading) R.string.update_background else R.string.update_later), AlertRole.Cancel, onClick = actions::onDismiss))
         when (state) {
             is UpdateState.Available -> add(AlertAction(stringResource(R.string.update_download), AlertRole.Preferred, onClick = actions::onDownload))
             is UpdateState.Downloaded -> add(AlertAction(stringResource(R.string.update_install), AlertRole.Preferred, onClick = actions::onInstall))
@@ -61,7 +62,7 @@ fun UpdateDialog(state: UpdateState, current: String, actions: UpdateActions) {
         }
     }
     IosAlert(
-        onDismissRequest = { if (!downloading) actions.onDismiss() },
+        onDismissRequest = actions::onDismiss,
         dismissOnOutside = !downloading,
         title = stringResource(R.string.update_title),
         message = stringResource(R.string.update_versions, current, info.version) + " · " + formatBytes(info.size.toLong()),
@@ -94,6 +95,8 @@ fun UpdateDialog(state: UpdateState, current: String, actions: UpdateActions) {
                     style = Galaxy.type.footnote,
                     color = c.secondaryLabel,
                 )
+                Spacer(Modifier.height(4.dp))
+                Text(stringResource(R.string.update_background_note), style = Galaxy.type.footnote, color = c.secondaryLabel)
             }
             is UpdateState.Downloaded -> StatusLine(true, c.green, stringResource(R.string.update_downloaded))
             is UpdateState.Failed -> StatusLine(false, c.red, state.message)

@@ -115,18 +115,15 @@ final class SFTPTabModel: TabModel {
     @Published var queueOpen = true
 
     init(app: AppModel) {
-        super.init(app: app, kind: .sftp, title: L("nav.sftp"))
+        super.init(app: app, kind: .sftp, title: L("connect.files"))
         left.tab = self
         right.tab = self
     }
 
-    func start(remote: FileEndpoint?) {
+    /// 左本机、右设备或 SSH 主机（之后每一栏都能在顶上换成别的设备、主机或本机）
+    func start(remote: FileEndpoint) {
         Task { await left.connect(.local) }
-        if let remote {
-            Task { await right.connect(remote); live = right.error == nil }
-        } else {
-            Task { await right.connect(.local) }
-        }
+        Task { await right.connect(remote); live = right.error == nil }
     }
 
     func other(_ pane: FilePane) -> FilePane { pane === left ? right : left }

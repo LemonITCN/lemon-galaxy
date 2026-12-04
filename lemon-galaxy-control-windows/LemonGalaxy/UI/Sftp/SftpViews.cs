@@ -5,62 +5,10 @@ using System.Windows.Media;
 
 namespace LemonGalaxy.UI;
 
-/// <summary>文件管理（Termius SFTP 式）：分区列表、双栏、传输队列、对话卡片</summary>
+/// <summary>文件管理（Termius SFTP 式）：双栏、传输队列、对话卡片。没有单独的分区，从设备、SSH 主机的「文件」打开</summary>
 internal static class SftpViews
 {
     private const string PaneFormat = "LemonGalaxy.Files";
-
-    // ---------- 分区 ----------
-
-    public static FrameworkElement Middle(AppModel app)
-    {
-        var list = new Region(() =>
-        {
-            var items = new List<UIElement?> { K.Margin(K.SectionLabel(L.T("hosts.devices")), 10, 8, 0, 4) };
-            foreach (var d in app.Devices.Where(x => !x.IsSelf && x.Kind != DeviceKind.Mobile))
-            {
-                var id = d.Id;
-                items.Add(TargetRow(K.PlatformGlyph(d.Platform, 14), app.DeviceName(d.Id), d.Hostname, K.StatusDot(K.DotOf(d), 7), d.Online || d.LanSeen, () => app.OpenSftp(id)));
-            }
-            items.Add(K.Margin(K.SectionLabel(L.T("hosts.sshHosts")), 10, 12, 0, 4));
-            foreach (var e in app.SshHosts)
-            {
-                if (e.Data is not VaultData.SshHost h) continue;
-                var id = e.Id;
-                items.Add(TargetRow(K.ProtocolBadge("SSH", Th.P.Accent, 22, 7), h.Label, $"{h.Username}@{h.Host}", null, true, () => app.OpenSftp(sshHostId: id)));
-            }
-            return K.Margin(K.Col(1, items), 6);
-        }).On(app.Data);
-        var dock = new DockPanel();
-        var top = K.Col(0, Shell.ColumnHeader(L.T("nav.sftp"), K.IconButton("columns", L.T("sftp.newLocal"), () => app.OpenSftp(), size: 15)), K.HLine());
-        DockPanel.SetDock(top, Dock.Top);
-        dock.Children.Add(top);
-        dock.Children.Add(K.Scroll(list));
-        return dock;
-    }
-
-    private static FrameworkElement TargetRow(UIElement icon, string title, string subtitle, UIElement? state, bool enabled, Action a)
-    {
-        var b = new Btn
-        {
-            Height = 42, CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 0, 10, 0), HoverBrush = Th.Hover,
-            Child = K.Row(9, K.Width(K.Center(icon), 24), K.Grow(K.Col(1, K.Text(title, 13, Th.Text, FontWeights.Medium), K.Text(subtitle, 11.5, Th.Tertiary))), state),
-        };
-        b.UpdateLook();
-        b.IsEnabled = enabled;
-        b.Click += a;
-        return b;
-    }
-
-    public static FrameworkElement Home(AppModel app)
-    {
-        var dock = new DockPanel();
-        var queue = QueueView(app, () => true, null);
-        DockPanel.SetDock(queue, Dock.Bottom);
-        dock.Children.Add(queue);
-        dock.Children.Add(K.EmptyState("columns", L.T("sftp.home.title"), (L.T("sftp.newLocal"), () => app.OpenSftp())));
-        return dock;
-    }
 
     // ---------- 标签 ----------
 

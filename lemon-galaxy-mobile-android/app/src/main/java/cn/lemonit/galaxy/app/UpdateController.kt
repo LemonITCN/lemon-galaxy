@@ -23,8 +23,10 @@ sealed class UpdateState {
 }
 
 /**
- * 检查更新（ffi.md 5.0）：向自己的服务器查询 mobile/android 的新版本（内核已验发布签名），
+ * 检查更新（ffi.md 5.0）：向自己的服务器与官网查询 mobile/android 的新版本（内核已验发布签名），
  * 下载到缓存目录（内核核对 SHA-256），由界面经 FileProvider 交给系统安装器。
+ * 下载时开前台服务（[UpdateDownloadService]）：切到别的应用也照常下载，通知栏显示进度；
+ * 中途断了再点下载时从断开处接着下（内核把没下完的部分留在 `<文件名>.<摘要>.part`）。
  */
 class UpdateController(
     private val client: GalaxyClientInterface,
@@ -43,6 +45,24 @@ class UpdateController(
     val dialog: StateFlow<Boolean> = _dialog.asStateFlow()
 
     private fun str(id: Int, vararg args: Any): String = appContext?.getString(id, *args) ?: ""
+
+    private val _openRequests = MutableStateFlow(0)
+    /** 从通知点进来的次数：界面据此切到设置并打开更新框 */
+    val openRequests: StateFlow<Int> = _openRequests.asStateFlow()
+
+    fun requestOpen() {
+        _openRequests.value += 1
+        openDialog()
+    }
+
+    private var autoInstalled: String? = null
+
+    /** 下载完成后自动交给系统安装器，每个安装包只自动一次（之后点「安装」） */
+    fun takeAutoInstall(file: File): Boolean {
+        if (autoInstalled == file.path) return false
+        autoInstalled = file.path
+        return true
+    }
 
     val busy: Boolean get() = _state.value is UpdateState.Checking || _state.value is UpdateState.Downloading
 
@@ -73,13 +93,15 @@ class UpdateController(
             is UpdateState.Failed -> s.info
             else -> null
         } ?: return
-        val dir = appContext?.cacheDir?.resolve("updates") ?: return
+        val context = appContext ?: return
+        val dir = context.cacheDir.resolve("updates")
         dir.mkdirs()
-        // 只留这一个安装包，旧的删掉
-        dir.listFiles()?.forEach { it.delete() }
         val name = File(info.fileName).name.ifEmpty { "LemonGalaxy-${info.version}.apk" }
         val dest = dir.resolve(name)
+        // 只留这一个安装包没下完的部分（断点续传），别的都删掉
+        dir.listFiles()?.forEach { if (!(it.name.startsWith("$name.") && it.name.endsWith(".part"))) it.delete() }
         _state.value = UpdateState.Downloading(info, 0, info.size.toLong())
+        UpdateDownloadService.start(context)
         client.downloadUpdate(
             info, dest.path,
             object : TransferListener {

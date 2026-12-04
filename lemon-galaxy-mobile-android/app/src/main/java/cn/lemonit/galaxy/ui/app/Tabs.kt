@@ -28,12 +28,14 @@ import cn.lemonit.galaxy.core.platform.HoldMulticastLock
 import cn.lemonit.galaxy.ui.ai.ConversationListScreen
 import cn.lemonit.galaxy.ui.components.ConfirmDialog
 import cn.lemonit.galaxy.ui.components.IosSheet
-import cn.lemonit.galaxy.ui.files.FilesHomeScreen
+import cn.lemonit.galaxy.ui.files.TransfersScreen
 import cn.lemonit.galaxy.ui.files.TransferActions
 import cn.lemonit.galaxy.ui.hosts.AddKind
 import cn.lemonit.galaxy.ui.hosts.AssistSheet
 import cn.lemonit.galaxy.ui.hosts.AssistState
 import cn.lemonit.galaxy.ui.hosts.FolderDialog
+import cn.lemonit.galaxy.ui.hosts.VaultKind
+import cn.lemonit.galaxy.ui.hosts.VaultScreen
 import cn.lemonit.galaxy.ui.hosts.hasDisplay
 import cn.lemonit.galaxy.ui.hosts.FolderAction
 import cn.lemonit.galaxy.ui.hosts.HostAction
@@ -53,7 +55,6 @@ fun TabContent(tab: Tab, container: AppContainer, nav: Navigator, openUrl: (Stri
     when (tab) {
         Tab.HOSTS -> HostsTab(container, nav)
         Tab.AI -> AiTab(container, nav)
-        Tab.FILES -> FilesTab(container, nav)
         Tab.SETTINGS -> SettingsTab(nav)
     }
 }
@@ -195,6 +196,10 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
             override fun onCredential(entry: VaultEntry) = nav.push(Route.EditEntry(EntryKind.CREDENTIAL, entry.id, null))
             override fun onSnippet(entry: VaultEntry) = nav.push(Route.EditEntry(EntryKind.SNIPPET, entry.id, null))
             override fun onScan() = nav.push(Route.QrScan)
+            override fun onOpenVault(kind: VaultKind) {
+                val r = Route.Vault(kind)
+                if (nav.top is Route.Vault) nav.replace(r) else nav.push(r)
+            }
             override fun onDeleteEntry(entry: VaultEntry) {
                 deleteEntry = entry
             }
@@ -377,27 +382,15 @@ fun AiTab(container: AppContainer, nav: Navigator) {
     )
 }
 
+/** 传输页（文件页右上角「传输」、设置里「传输记录」进） */
 @Composable
-fun FilesTab(container: AppContainer, nav: Navigator) {
+fun TransfersRoute(container: AppContainer, nav: Navigator, showBack: Boolean) {
     val context = LocalContext.current
-    val data by container.hosts.data.collectAsState()
     val transfers by container.transfers.items.collectAsState()
-    val refreshing by container.hosts.refreshing.collectAsState()
     val shareTitle = stringResource(R.string.files_share)
-    // 设备与 SSH 主机分组列出；离线设备也列出（置灰、不能点），能看到它还在
-    val targets = HostTree.items(data).filter { it is HostItem.Device || it is HostItem.Ssh }
-        .sortedWith(compareBy({ it !is HostItem.Device }, { !(it is HostItem.Device && it.reachable()) }, { it.title.lowercase() }))
-    val selected = (nav.top as? Route.Files)?.target?.let { if (it is TargetRef.Device) "device:${it.deviceId}" else "ssh:${(it as TargetRef.Ssh).hostId}" }
-    FilesHomeScreen(
-        targets = targets,
+    TransfersScreen(
         transfers = transfers,
-        selectedKey = selected,
-        refreshing = refreshing,
-        onRefresh = container.hosts::refresh,
-        onBrowse = { item ->
-            val r = Route.Files(if (item is HostItem.Device) TargetRef.Device(item.device.id) else TargetRef.Ssh((item as HostItem.Ssh).entry.id))
-            if (nav.top is Route.Files) nav.replace(r) else nav.push(r)
-        },
+        onBack = if (showBack) ({ nav.pop() }) else null,
         actions = object : TransferActions {
             override fun onPause(id: Long) = container.transfers.pause(id)
             override fun onResume(id: Long) = container.transfers.resume(id)
@@ -412,6 +405,63 @@ fun FilesTab(container: AppContainer, nav: Navigator) {
             }
         },
     )
+}
+
+/** 凭据 / 片段 / 已知主机页（设备与主机页右上角「更多」进）：添加、编辑、删除与原来一样 */
+@Composable
+fun VaultRoute(kind: VaultKind, container: AppContainer, nav: Navigator, showBack: Boolean) {
+    val context = LocalContext.current
+    val data by container.hosts.data.collectAsState()
+    val copied = stringResource(R.string.copied)
+    var deleteEntry by remember { mutableStateOf<VaultEntry?>(null) }
+    VaultScreen(
+        kind = kind,
+        data = data,
+        onBack = if (showBack) ({ nav.pop() }) else null,
+        actions = object : HostsActions {
+            override fun onFilter(f: HostsFilter) = Unit
+            override fun onRefresh() = container.hosts.refresh()
+            override fun onItem(item: HostItem) = Unit
+            override fun onFolderToggle(folder: VaultEntry, expanded: Boolean) = Unit
+            override fun onFolderMenu(folder: VaultEntry, action: FolderAction) = Unit
+            override fun onAdd(kind: AddKind) {
+                when (kind) {
+                    AddKind.CREDENTIAL -> nav.push(Route.EditEntry(EntryKind.CREDENTIAL, null, null))
+                    AddKind.SNIPPET -> nav.push(Route.EditEntry(EntryKind.SNIPPET, null, null))
+                    else -> Unit
+                }
+            }
+
+            override fun onCredential(entry: VaultEntry) = nav.push(Route.EditEntry(EntryKind.CREDENTIAL, entry.id, null))
+            override fun onSnippet(entry: VaultEntry) = nav.push(Route.EditEntry(EntryKind.SNIPPET, entry.id, null))
+            override fun onDeleteEntry(entry: VaultEntry) {
+                deleteEntry = entry
+            }
+
+            override fun onCopy(text: String) {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("snippet", text))
+                container.toast(copied)
+            }
+        },
+    )
+    deleteEntry?.let { e ->
+        val known = e.data as? VaultData.KnownHost
+        val label = when (val d = e.data) {
+            is VaultData.Credential -> d.label
+            is VaultData.Snippet -> d.label
+            is VaultData.KnownHost -> d.host
+            else -> ""
+        }
+        ConfirmDialog(
+            title = stringResource(if (known != null) R.string.known_hosts_forget else R.string.delete),
+            message = if (known != null) stringResource(R.string.known_hosts_forget_message, label) else stringResource(R.string.delete_item_message, label),
+            confirmText = stringResource(if (known != null) R.string.known_hosts_forget else R.string.delete),
+            destructive = true,
+            onConfirm = { container.hosts.delete(e.id) },
+            onDismiss = { deleteEntry = null },
+        )
+    }
 }
 
 /**

@@ -3,13 +3,14 @@ import SwiftUI
 import AppKit
 import SystemConfiguration
 
+/// 侧栏分区。文件管理不单独占一个分区：在设备、SSH 主机的「文件」里打开文件标签。
+/// 顺序就是主菜单「显示」里 ⌘1… 的顺序（AppDelegate 按下标编号）。
 enum NavSection: String, CaseIterable, Identifiable {
-    case hosts, sftp, forwards, ai, mcp, snippets, local, settings
+    case hosts, forwards, ai, mcp, snippets, local, settings
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .hosts: return "server.rack"
-        case .sftp: return "folder"
         case .forwards: return "arrow.left.arrow.right"
         case .ai: return "wand.and.stars"
         case .mcp: return "point.3.connected.trianglepath.dotted"
@@ -524,12 +525,21 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func openSFTP(deviceId: String? = nil, sshHostId: String? = nil) {
+    /// 设备的「文件」：双栏文件标签，左本机、右这台设备
+    func openSFTP(deviceId: String) {
         let tab = SFTPTabModel(app: self)
-        if let deviceId { tab.title = deviceName(deviceId); tab.deviceId = deviceId }
-        if let sshHostId { tab.title = sshLabel(sshHostId) }
+        tab.title = deviceName(deviceId)
+        tab.deviceId = deviceId
         addTab(tab)
-        tab.start(remote: deviceId.map { .device($0) } ?? sshHostId.map { .ssh($0) })
+        tab.start(remote: .device(deviceId))
+    }
+
+    /// SSH 主机的「SFTP」：双栏文件标签，左本机、右这台主机
+    func openSFTP(sshHostId: String) {
+        let tab = SFTPTabModel(app: self)
+        tab.title = sshLabel(sshHostId)
+        addTab(tab)
+        tab.start(remote: .ssh(sshHostId))
     }
 
     func openRemoteDesktop(deviceId: String) {

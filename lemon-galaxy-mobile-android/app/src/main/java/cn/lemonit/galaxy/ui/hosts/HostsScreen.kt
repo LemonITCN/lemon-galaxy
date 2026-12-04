@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +66,6 @@ import cn.lemonit.galaxy.ui.components.LargeTitlePage
 import cn.lemonit.galaxy.ui.components.ListRow
 import cn.lemonit.galaxy.ui.components.PageMargin
 import cn.lemonit.galaxy.ui.components.SearchField
-import cn.lemonit.galaxy.ui.components.SegmentedControl
 import cn.lemonit.galaxy.ui.components.StatusDot
 import cn.lemonit.galaxy.ui.components.SwipeAction
 import cn.lemonit.galaxy.ui.components.SwipeActionsRow
@@ -77,8 +77,8 @@ import cn.lemonit.galaxy.ui.icons.Glyphs
 import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
 
-enum class HostsSubTab(val label: Int) {
-    HOSTS(R.string.nav_hosts),
+/** 设备与主机页右上角「更多」里的三个页面 */
+enum class VaultKind(val title: Int) {
     CREDENTIALS(R.string.hosts_section_credentials),
     SNIPPETS(R.string.hosts_section_snippets),
     KNOWN_HOSTS(R.string.hosts_section_known),
@@ -89,7 +89,6 @@ data class HostsFilter(
     val query: String = "",
     val tag: String? = null,
     val favoritesOnly: Boolean = false,
-    val subTab: HostsSubTab = HostsSubTab.HOSTS,
 )
 
 /** 列表页对外的操作。 */
@@ -107,6 +106,9 @@ interface HostsActions {
 
     /** 扫一扫（扫码确认别的设备登录） */
     fun onScan() = Unit
+
+    /** 「更多」里打开凭据 / 片段 / 已知主机 */
+    fun onOpenVault(kind: VaultKind) = Unit
 
     /** 长按菜单 / 滑动操作里的条目操作（连接、编辑、收藏、移动、删除、开机）。 */
     fun onItemAction(item: HostItem, action: HostAction) = Unit
@@ -126,8 +128,8 @@ enum class FolderAction { RENAME, NEW_SUBFOLDER, NEW_SSH, MOVE, DELETE }
 enum class AddKind { FOLDER, SSH, RDP, CREDENTIAL, SNIPPET, ASSIST }
 
 /**
- * 设备与主机页（两端同一结构）：大标题 + 搜索框 + 分段（主机 / 凭据 / 片段 / 已知主机）+ 筛选胶囊 + 列表。
- * 导航栏左侧是账号连接状态，右侧是扫一扫与「+」；下拉刷新。
+ * 设备与主机页（两端同一结构）：大标题 + 搜索框 + 筛选胶囊 + 列表。
+ * 导航栏左侧是账号连接状态，右侧是扫一扫、「+」和「更多」（凭据、片段、已知主机，不常用，收在这里）；下拉刷新。
  */
 @Composable
 fun HostsScreen(
@@ -151,6 +153,7 @@ fun HostsScreen(
             GlassGroup {
                 BarIcon(Lucide.ScanQrCode, stringResource(R.string.qr_scan_title), actions::onScan)
                 AddMenu(actions::onAdd)
+                VaultMenu(actions::onOpenVault)
             }
         },
     ) {
@@ -162,23 +165,56 @@ fun HostsScreen(
                 Modifier.padding(horizontal = PageMargin).padding(bottom = 12.dp),
             )
         }
-        item("segments") {
-            SegmentedControl(
-                HostsSubTab.entries.map { stringResource(it.label) },
-                filter.subTab.ordinal,
-                { actions.onFilter(filter.copy(subTab = HostsSubTab.entries[it])) },
-                Modifier.padding(horizontal = PageMargin).padding(bottom = 14.dp),
-            )
-        }
-        when (filter.subTab) {
-            HostsSubTab.HOSTS -> {
-                item("chips") { FilterChips(data, filter, actions) }
-                if (rdpForwards.isNotEmpty()) item("rdp") { RdpForwardsSection(rdpForwards, actions) }
-                item("tree") { HostsTree(data, filter, actions, selectedKey, upgrades) }
+        item("chips") { FilterChips(data, filter, actions) }
+        if (rdpForwards.isNotEmpty()) item("rdp") { RdpForwardsSection(rdpForwards, actions) }
+        item("tree") { HostsTree(data, filter, actions, selectedKey, upgrades) }
+    }
+}
+
+/** 「更多」：凭据、片段、已知主机（各自一页） */
+@Composable
+private fun VaultMenu(onOpen: (VaultKind) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        BarIcon(Glyphs.Ellipsis, stringResource(R.string.more), { open = true })
+        IosMenu(open, onDismissRequest = { open = false }) {
+            fun pick(k: VaultKind) {
+                open = false
+                onOpen(k)
             }
-            HostsSubTab.CREDENTIALS -> item("credentials") { CredentialsList(data, filter.query, actions) }
-            HostsSubTab.SNIPPETS -> item("snippets") { SnippetsList(data, filter.query, actions) }
-            HostsSubTab.KNOWN_HOSTS -> item("known") { KnownHostsList(data, filter.query, actions) }
+            IosMenuItem(stringResource(R.string.hosts_section_credentials), { pick(VaultKind.CREDENTIALS) }, icon = Lucide.KeyRound)
+            IosMenuItem(stringResource(R.string.hosts_section_snippets), { pick(VaultKind.SNIPPETS) }, icon = Lucide.Code)
+            IosMenuItem(stringResource(R.string.hosts_section_known), { pick(VaultKind.KNOWN_HOSTS) }, icon = Lucide.ShieldCheck)
+        }
+    }
+}
+
+/**
+ * 凭据 / 片段 / 已知主机页（从设备与主机页「更多」进）：大标题 + 搜索 + 列表；凭据和片段右上角可以添加。
+ * 点条目、左滑删除与原来设备与主机页里的分段一样。
+ */
+@Composable
+fun VaultScreen(kind: VaultKind, data: HostsData, actions: HostsActions, onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
+    var query by rememberSaveable { mutableStateOf("") }
+    LargeTitlePage(
+        title = stringResource(kind.title),
+        modifier = modifier,
+        onBack = onBack,
+        actions = {
+            when (kind) {
+                VaultKind.CREDENTIALS -> GlassGroup { BarIcon(Glyphs.Plus, stringResource(R.string.add_credential), { actions.onAdd(AddKind.CREDENTIAL) }) }
+                VaultKind.SNIPPETS -> GlassGroup { BarIcon(Glyphs.Plus, stringResource(R.string.add_snippet), { actions.onAdd(AddKind.SNIPPET) }) }
+                VaultKind.KNOWN_HOSTS -> Unit
+            }
+        },
+    ) {
+        item("search") {
+            SearchField(query, { query = it }, stringResource(R.string.search), Modifier.padding(horizontal = PageMargin).padding(bottom = 12.dp))
+        }
+        when (kind) {
+            VaultKind.CREDENTIALS -> item("credentials") { CredentialsList(data, query, actions) }
+            VaultKind.SNIPPETS -> item("snippets") { SnippetsList(data, query, actions) }
+            VaultKind.KNOWN_HOSTS -> item("known") { KnownHostsList(data, query, actions) }
         }
     }
 }
@@ -236,9 +272,7 @@ private fun AddMenu(onAdd: (AddKind) -> Unit) {
             IosMenuItem(stringResource(R.string.add_rdp), { pick(AddKind.RDP) }, icon = Lucide.Monitor)
             IosMenuItem(stringResource(R.string.add_folder), { pick(AddKind.FOLDER) }, icon = Lucide.FolderPlus)
             IosMenuDivider()
-            IosMenuItem(stringResource(R.string.add_credential), { pick(AddKind.CREDENTIAL) }, icon = Lucide.KeyRound)
-            IosMenuItem(stringResource(R.string.add_snippet), { pick(AddKind.SNIPPET) }, icon = Lucide.Code)
-            IosMenuDivider()
+            // 凭据、片段在各自页面（「更多」里）右上角添加（与 iOS 一致）
             IosMenuItem(stringResource(R.string.add_assist), { pick(AddKind.ASSIST) }, icon = Lucide.Link)
         }
     }

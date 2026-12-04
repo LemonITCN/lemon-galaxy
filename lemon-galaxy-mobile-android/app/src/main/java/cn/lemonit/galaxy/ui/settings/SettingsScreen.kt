@@ -84,6 +84,9 @@ interface SettingsActions {
     /** 打开设置的二级页（手机上压栈，平板换右栏）。 */
     fun onOpen(page: SettingsPage) = Unit
 
+    /** 打开传输页（全部上传下载） */
+    fun onOpenTransfers() = Unit
+
     /** 关于 - 检查更新；有新版本时点它重新打开更新弹框。 */
     fun onCheckUpdate() = Unit
 
@@ -126,6 +129,8 @@ data class SettingsModel(
     val permissions: List<PermissionState> = emptyList(),
     val canExportLog: Boolean = false,
     val totpList: TotpListState = TotpListState.Loading,
+    /** 进行中的传输个数（首页「传输记录」一行显示） */
+    val activeTransfers: Int = 0,
 ) {
     /** 当前终端配色（找不到时用列表第一个）。 */
     val terminalTheme: TerminalTheme? get() = themes.firstOrNull { it.id == prefs.terminalTheme } ?: themes.firstOrNull()
@@ -227,6 +232,17 @@ fun SettingsHomeScreen(model: SettingsModel, actions: SettingsActions, selected:
                         prefs.appLock -> stringResource(R.string.settings_app_lock_on)
                         else -> null
                     },
+                )
+            }
+        }
+        item("group_files") {
+            GroupedSection(header = stringResource(R.string.settings_group_files)) {
+                LinkRow(
+                    stringResource(R.string.settings_transfers),
+                    icon = Lucide.ArrowDownUp,
+                    tile = c.blue,
+                    onClick = actions::onOpenTransfers,
+                    valueText = if (model.activeTransfers > 0) pluralStringResource(R.plurals.settings_transfers_active, model.activeTransfers, model.activeTransfers) else null,
                 )
             }
         }

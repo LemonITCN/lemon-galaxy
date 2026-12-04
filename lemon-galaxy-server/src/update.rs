@@ -325,19 +325,65 @@ pub fn update_version_for(latest: &std::collections::HashMap<String, String>, ch
 }
 
 /// 下载更新文件。
-pub async fn file(State(st): State<St>, _u: crate::auth::User, Path(id): Path<i64>) -> AppResult<Response> {
+/// 更新文件下载。支持断点续传：请求头 `Range: bytes=起点-` / `bytes=起点-终点`（只认一段）回 206，
+/// 起点超出文件回 416；不带或看不懂的 Range 照常回整个文件（200）。
+pub async fn file(State(st): State<St>, _u: crate::auth::User, Path(id): Path<i64>, headers: axum::http::HeaderMap) -> AppResult<Response> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let row: Option<(String, String)> = st.db.call(move |c| c.query_row("SELECT version, file_name FROM update_packages WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?))).optional()).await?;
     let Some((version, name)) = row else { return Err(AppError::new(StatusCode::NOT_FOUND, "not_found")) };
     let path = updates_dir(&st).join(&version).join(&name);
-    let f = tokio::fs::File::open(&path).await.map_err(|_| AppError::new(StatusCode::NOT_FOUND, "not_found"))?;
+    let mut f = tokio::fs::File::open(&path).await.map_err(|_| AppError::new(StatusCode::NOT_FOUND, "not_found"))?;
     let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
-    let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(f, 256 * 1024));
-    Response::builder()
+    let internal = |e: String| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal").detail(e);
+    let b = Response::builder()
         .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CONTENT_LENGTH, len)
-        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))
-        .body(body)
-        .map_err(|e| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal").detail(e.to_string()))
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""));
+    match headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|v| byte_range(v, len)) {
+        Some(Ok((start, end))) => {
+            f.seek(std::io::SeekFrom::Start(start)).await.map_err(|e| internal(e.to_string()))?;
+            let n = end - start + 1;
+            let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(f.take(n), 256 * 1024));
+            b.status(StatusCode::PARTIAL_CONTENT)
+                .header(header::CONTENT_LENGTH, n)
+                .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"))
+                .body(body)
+                .map_err(|e| internal(e.to_string()))
+        }
+        Some(Err(())) => b
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+            .body(Body::empty())
+            .map_err(|e| internal(e.to_string())),
+        None => {
+            let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(f, 256 * 1024));
+            b.header(header::CONTENT_LENGTH, len).body(body).map_err(|e| internal(e.to_string()))
+        }
+    }
+}
+
+/// 解析一段字节范围（`bytes=起点-`、`bytes=起点-终点`、`bytes=-末尾长度`）。看不懂或多段的返回 None（当没带），
+/// 起点不在文件里返回 Some(Err)。终点超出文件按文件末尾算。
+fn byte_range(v: &str, len: u64) -> Option<Result<(u64, u64), ()>> {
+    let spec = v.trim().strip_prefix("bytes=")?.trim();
+    if spec.contains(',') {
+        return None;
+    }
+    let (a, b) = spec.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() {
+        let tail: u64 = b.parse().ok()?;
+        if tail == 0 || len == 0 {
+            return Some(Err(()));
+        }
+        return Some(Ok((len.saturating_sub(tail), len - 1)));
+    }
+    let start: u64 = a.parse().ok()?;
+    let end: u64 = if b.is_empty() { len.saturating_sub(1) } else { b.parse().ok()? };
+    if start >= len || end < start {
+        return Some(Err(()));
+    }
+    Some(Ok((start, end.min(len - 1))))
 }
 
 /// 从发布文件名里取版本号（第一个形如 0.1.0.5 的段）。rpm 的版本后面直接跟「.架构.rpm」（`lemon-galaxy-worker-0.1.0.5.x86_64.rpm`），
@@ -570,6 +616,19 @@ pub fn zip_extract(data: &[u8], want: &str) -> anyhow::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn byte_range_for_resume() {
+        use super::byte_range;
+        assert_eq!(byte_range("bytes=100-", 1000), Some(Ok((100, 999))));
+        assert_eq!(byte_range("bytes=0-99", 1000), Some(Ok((0, 99))));
+        assert_eq!(byte_range("bytes=900-5000", 1000), Some(Ok((900, 999))));
+        assert_eq!(byte_range("bytes=-100", 1000), Some(Ok((900, 999))));
+        assert_eq!(byte_range("bytes=1000-", 1000), Some(Err(())));
+        assert_eq!(byte_range("bytes=5-1", 1000), Some(Err(())));
+        assert_eq!(byte_range("bytes=0-1,5-9", 1000), None);
+        assert_eq!(byte_range("items=0-1", 1000), None);
+    }
+
     use super::*;
     use std::io::Write;
 

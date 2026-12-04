@@ -250,14 +250,31 @@ fn sha256_file(p: &Path) -> Result<String, String> {
     Ok(hex::encode(h.finalize()))
 }
 
+/// 清空 staging，只留 `name` 没下完的部分（断点续传）
+fn clear_staging_keep_part(staging: &Path, name: &str) {
+    let Ok(rd) = std::fs::read_dir(staging) else { return };
+    let prefix = format!("{name}.");
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let p = e.path();
+        if p.is_dir() {
+            files::remove_dir_best_effort(&p);
+        } else if !(n.starts_with(&prefix) && n.ends_with(".part")) {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
 /// 下载到 update/staging。返回（实际下载到的版本，文件）。
 async fn download(dir: &Path, mut found: Found) -> Result<(Found, PathBuf), String> {
     let api = crate::api_for(dir)?;
     let staging = update_dir(dir).join("staging");
-    files::remove_dir_best_effort(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| format!("{}：{e}", staging.display()))?;
     let name: String = found.info.file_name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).collect();
-    let file = staging.join(if name.is_empty() { "update.bin".to_string() } else { name });
+    let name = if name.is_empty() { "update.bin".to_string() } else { name };
+    // 上次的东西清掉，但这个文件没下完的部分（<文件名>.<摘要>.part）留着：内核从断开处接着下
+    clear_staging_keep_part(&staging, &name);
+    std::fs::create_dir_all(&staging).map_err(|e| format!("{}：{e}", staging.display()))?;
+    let file = staging.join(name);
     let version = found.info.version.clone();
     galaxy_client::update::download(&api, &found.info, &file, &|done, total| set_progress(UpdateStage::Downloading, &version, done, total, "")).await.map_err(|e| e.to_string())?;
     // 检查之后服务器清掉了那个版本、又有了更新的版本时，download 会改下最新的：按文件的 SHA-256 认出实际是哪个版本

@@ -116,19 +116,20 @@ internal sealed class SftpTab : TabModel
     public bool QueueOpen = true;
     public AppModel AppRef => App;
 
-    public SftpTab(AppModel app) : base(app, TabKind.Sftp, L.T("nav.sftp"))
+    public SftpTab(AppModel app) : base(app, TabKind.Sftp, L.T("connect.files"))
     {
         LeftPane = new FilePane(this, FileEndpoint.Local);
         RightPane = new FilePane(this, FileEndpoint.Local);
     }
 
-    public void Start(FileEndpoint? remote)
+    /// <summary>左本机、右设备或 SSH 主机（之后每一栏都能在顶上换成别的设备、主机或本机）</summary>
+    public void Start(FileEndpoint remote)
     {
         Ui.Run(() => LeftPane.Connect(FileEndpoint.Local));
         Ui.Run(async () =>
         {
-            await RightPane.Connect(remote ?? FileEndpoint.Local);
-            if (remote != null) Live = RightPane.Error == null;
+            await RightPane.Connect(remote);
+            Live = RightPane.Error == null;
         });
     }
 

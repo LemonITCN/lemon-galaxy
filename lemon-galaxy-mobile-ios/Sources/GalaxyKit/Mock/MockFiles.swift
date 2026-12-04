@@ -296,8 +296,8 @@ final class MockTransfer: Transfer, @unchecked Sendable {
         self.completion = completion
         self.timer = DispatchSource.makeTimerSource(queue: queue)
         super.init(noHandle: NoHandle())
-        // 每 100 毫秒推进一次；小文件至少走 3 步，好看到进度
-        let step = speedScale == 0 ? total / 3 + 1 : max(total / 3, UInt64(4_000_000))
+        // 每 100 毫秒推进一次（每次 4 MB，约 40 MB/s）；小文件至少走 3 步，好看到进度
+        let step = speedScale == 0 ? total / 3 + 1 : min(total / 3 + 1, UInt64(4_000_000))
         timer.schedule(deadline: .now() + 0.1, repeating: speedScale == 0 ? 0.001 : 0.1)
         timer.setEventHandler { [weak self] in
             guard let self, !self.paused, !self.cancelled, !self.finished else { return }

@@ -3,172 +3,29 @@ import PhotosUI
 import UniformTypeIdentifiers
 import GalaxyKit
 
-/// 文件页：先选目标（在线设备或 SSH 主机），再浏览远端文件。
-/// iPad 三栏时本页只是目标列表，浏览器在右侧详情（FilesDetailView）。
-struct FilesView: View {
-    @EnvironmentObject var app: AppModel
-    @EnvironmentObject var account: GalaxyAccount
-    @EnvironmentObject var transfers: TransferCenter
-    @Environment(\.palette) private var p
-    @Environment(\.loc) private var loc
-    @Environment(\.splitLayout) private var split
-    @State private var showTransfers = false
-    @State private var browser: FileBrowserModel?
-    @State private var share: URL?
+/// 一台设备 / 一个 SSH 主机的文件浏览页（从主机的「文件」进入）：iPhone 压在主机页的导航栈里，iPad 在三栏的右栏。
+/// 浏览模型跟着页面走；页面关掉后由 AppModel 断开不再使用的连接。
+struct FileBrowserPage: View {
+    @StateObject private var model: FileBrowserModel
+    /// iPad 右栏：左上角的关闭（iPhone 是导航栈自带的返回）
+    var onClose: (() -> Void)?
+
+    init(app: AppModel, target: RemoteTarget, onClose: (() -> Void)? = nil) {
+        _model = StateObject(wrappedValue: FileBrowserModel(app: app, target: target))
+        self.onClose = onClose
+    }
 
     var body: some View {
-        Group {
-            if !split, let browser {
-                FileBrowserView(model: browser, onChangeTarget: { app.filesTarget = nil })
-            } else {
-                targetList
-            }
-        }
-        .toolbar {
-            if split || browser == nil {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showTransfers = true } label: {
-                        Image(systemName: transfers.activeCount > 0 ? "arrow.up.arrow.down.circle.fill" : "arrow.up.arrow.down.circle")
-                    }
-                    .accessibilityLabel(loc("files.transfers"))
-                }
-            }
-        }
-        .sheet(isPresented: $showTransfers) {
-            TransfersView().environmentObject(app).environmentObject(transfers)
-        }
-        .sheet(item: Binding(get: { share.map { ShareItem(url: $0) } }, set: { if $0 == nil { share = nil } })) { s in ShareSheet(items: [s.url]) }
-        .onAppear { if !split { sync() } }
-        .onChange(of: app.filesTarget) { _ in if !split { sync() } }
-    }
-
-    private func sync() {
-        guard let t = app.filesTarget else {
-            if let old = browser?.target { browser = nil; app.releaseIfUnused(old) }
-            return
-        }
-        if browser?.target != t {
-            let old = browser?.target
-            browser = FileBrowserModel(app: app, target: t)
-            if let old { app.releaseIfUnused(old) }
-        }
-    }
-
-    /// 首页上方的传输（与安卓一致：有任务时排在最上面，进行中的在前，最多 3 条，其余点「全部」）
-    @ViewBuilder private var transfersSection: some View {
-        if !transfers.items.isEmpty {
-            let shown = Array(transfers.items.sorted { ($0.isActive ? 0 : 1) < ($1.isActive ? 0 : 1) }.prefix(3))
-            Section {
-                ForEach(shown) { item in TransferRow(item: item, share: { share = $0 }).galaxyRow() }
-            } header: {
-                HStack {
-                    Text(loc("files.transfers"))
-                    Spacer()
-                    if transfers.items.count > shown.count || transfers.items.contains(where: { !$0.isActive }) {
-                        Button(loc("files.transfersAll")) { showTransfers = true }.font(.footnote.weight(.semibold)).textCase(nil)
-                    }
-                }
-            }
-        }
-    }
-
-    private func targetRowBackground(_ t: RemoteTarget) -> Color {
-        split && app.filesTarget == t ? p.accent.opacity(p.isDark ? 0.28 : 0.14) : p.card
-    }
-
-    private var targetList: some View {
-        let devices = account.devices.filter { $0.kind != .mobile && !$0.isSelf }
-            .sorted { ($0.online || $0.lanSeen ? 0 : 1, account.deviceName($0.id).lowercased()) < ($1.online || $1.lanSeen ? 0 : 1, account.deviceName($1.id).lowercased()) }
-        let ssh = account.hosts.sshHosts
-        return List {
-            transfersSection
-            if devices.isEmpty && ssh.isEmpty {
-                EmptyState(icon: "folder", title: loc("files.targetsEmpty")).listRowBackground(Color.clear)
-            }
-            if !devices.isEmpty {
-                Section(loc("files.devices")) {
-                    ForEach(devices, id: \.id) { d in
-                        let ok = d.online || d.lanSeen
-                        Button { app.filesTarget = .device(d.id) } label: {
-                            HStack(spacing: 12) {
-                                PlatformBadge(symbol: Icons.platform(d.platform), tint: ok ? p.accent : p.offline, size: 30)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(account.deviceName(d.id)).foregroundStyle(p.text)
-                                    Text(ok ? d.osVersion : loc("status.offline")).font(.caption).foregroundStyle(p.secondaryText)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(p.tertiaryText)
-                            }
-                        }
-                        .disabled(!ok)
-                        .opacity(ok ? 1 : 0.55)
-                        .listRowBackground(targetRowBackground(.device(d.id)))
-                    }
-                }
-            }
-            if !ssh.isEmpty {
-                Section(loc("files.sshHosts")) {
-                    ForEach(ssh, id: \.id) { e in
-                        Button { app.filesTarget = .ssh(e.id) } label: {
-                            HStack(spacing: 12) {
-                                PlatformBadge(symbol: "terminal", tint: p.success, size: 30)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(account.hosts.sshLabel(e.id)).foregroundStyle(p.text)
-                                    Text(HostItem.ssh(e).subtitle).font(.caption).foregroundStyle(p.secondaryText)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(p.tertiaryText)
-                            }
-                        }
-                        .listRowBackground(targetRowBackground(.ssh(e.id)))
-                    }
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .galaxyList()
-        .navigationTitle(loc("nav.files"))
-    }
-}
-
-/// iPad 三栏右侧：当前选中目标的浏览器；没选时提示。
-struct FilesDetailView: View {
-    @EnvironmentObject var app: AppModel
-    @Environment(\.palette) private var p
-    @Environment(\.loc) private var loc
-    @State private var browser: FileBrowserModel?
-
-    var body: some View {
-        Group {
-            if let browser {
-                FileBrowserView(model: browser, onChangeTarget: { app.filesTarget = nil }).id(browser.target)
-            } else {
-                Text(loc("split.selectItem")).foregroundStyle(p.tertiaryText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(p.background)
-            }
-        }
-        .onAppear(perform: sync)
-        .onChange(of: app.filesTarget) { _ in sync() }
-    }
-
-    private func sync() {
-        guard let t = app.filesTarget else {
-            if let old = browser?.target { browser = nil; app.releaseIfUnused(old) }
-            return
-        }
-        if browser?.target != t {
-            let old = browser?.target
-            browser = FileBrowserModel(app: app, target: t)
-            if let old { app.releaseIfUnused(old) }
-        }
+        FileBrowserView(model: model, onClose: onClose)
     }
 }
 
 struct FileBrowserView: View {
     @ObservedObject var model: FileBrowserModel
-    var onChangeTarget: () -> Void
+    var onClose: (() -> Void)?
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var transfers: TransferCenter
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
     @State private var selected: FileEntry?
@@ -183,6 +40,7 @@ struct FileBrowserView: View {
     @State private var searchContent = false
     @State private var shareURL: URL?
     @State private var exportURL: URL?
+    @State private var showTransfers = false
 
     struct NamePrompt: Identifiable {
         let id = UUID()
@@ -235,22 +93,25 @@ struct FileBrowserView: View {
             .onSubmit(of: .search) { Task { await model.search(query, content: searchContent) } }
             .onChange(of: query) { (q: String) in if q.isEmpty { model.searchResults = nil } }
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button(action: onChangeTarget) { Image(systemName: "chevron.left") }
-                        .accessibilityLabel(loc("files.changeTarget"))
+                if let onClose {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button(action: onClose) { Image(systemName: "xmark") }
+                            .accessibilityLabel(loc("common.close"))
+                    }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
-                    // 上传、新建文件夹直接放在导航栏（与安卓一致），其余收进 ⋯
+                    // 上传、传输直接放在导航栏，新建文件夹和其余的收进 ⋯（与安卓一致；按钮少了长主机名才放得下）
                     Menu {
                         Button { importing = true } label: { Label(loc("files.uploadFiles"), systemImage: "doc.badge.plus") }
                         Button { photoPicker = true } label: { Label(loc("files.uploadPhotos"), systemImage: "photo.badge.plus") }
                     } label: { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel(loc("files.upload"))
-                    Button { prompt = NamePrompt(title: loc("files.newFolder"), initial: "", entry: nil) } label: { Image(systemName: "folder.badge.plus") }
-                        .accessibilityLabel(loc("files.newFolder"))
+                    transfersButton
                     moreMenu
                 }
             }
+            // 全部传输（与设置里的「传输记录」同一页）
+            .navigationDestination(isPresented: $showTransfers) { TransfersView(title: loc("files.transfers")) }
             .task { await model.start() }
     }
 
@@ -374,8 +235,20 @@ struct FileBrowserView: View {
         .overlay(Divider(), alignment: .bottom)
     }
 
+    /// 全部传输；有进行中的（传输中、已暂停）时带个数角标
+    private var transfersButton: some View {
+        let n: Int = transfers.activeCount
+        let value: String = n > 0 ? loc("transfers.active", n) : ""
+        return Button { showTransfers = true } label: { TransfersIcon(count: n) }
+            .accessibilityLabel(loc("files.transfers"))
+            .accessibilityValue(value)
+    }
+
     private var moreMenu: some View {
         Menu {
+            Section {
+                Button { prompt = NamePrompt(title: loc("files.newFolder"), initial: "", entry: nil) } label: { Label(loc("files.newFolder"), systemImage: "folder.badge.plus") }
+            }
             Section {
                 Picker(loc("files.sort"), selection: $settings.fileSort) {
                     Text(loc("sort.name")).tag(FileSort.name)

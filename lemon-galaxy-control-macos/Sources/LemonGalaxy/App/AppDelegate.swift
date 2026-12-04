@@ -106,7 +106,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: L("menu.file"))
-        fileMenu.addItem(item(L("menu.newLocalSftp"), #selector(newSftp), "n", mods: [.command, .shift], target: self))
         fileMenu.addItem(item(L("menu.closeTab"), #selector(closeTab), "w", target: self))
         fileItem.submenu = fileMenu
         main.addItem(fileItem)
@@ -157,7 +156,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showMainWindow()
     }
     @objc func openMain() { showMainWindow() }
-    @objc func newSftp() { app.openSFTP() }
     @objc func closeTab() {
         if let id = app.activeTabId { app.closeTab(id) } else { window?.performClose(nil) }
     }

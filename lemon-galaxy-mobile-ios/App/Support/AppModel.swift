@@ -4,17 +4,27 @@ import UIKit
 import GalaxyKit
 
 enum MainTab: String, CaseIterable, Identifiable {
-    case hosts, files, ai, settings
+    case hosts, ai, settings
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .hosts: return "server.rack"
-        case .files: return "folder"
         case .ai: return "sparkles"
         case .settings: return "gearshape"
         }
     }
     var titleKey: String { "nav." + rawValue }
+}
+
+/// 主机页导航栈上压的页面：主机页「更多」里的凭据 / 片段 / 已知主机，以及 iPhone 上从主机进入的文件浏览
+enum HostsRoute: Hashable {
+    case credentials, snippets, knownHosts
+    case files(RemoteTarget)
+
+    var filesTarget: RemoteTarget? {
+        if case .files(let t) = self { return t }
+        return nil
+    }
 }
 
 /// 应用的根状态：账号（内核）、AI、传输、打开中的会话、导航与提示。
@@ -38,8 +48,29 @@ final class AppModel: ObservableObject {
     @Published var openConversationId: String?
     /// iPad 三栏：右侧显示的对话（nil 时是新对话）
     @Published var aiSelection: AIRoute?
-    /// 文件页要打开的目标
-    @Published var filesTarget: RemoteTarget?
+    /// 主机页的导航栈（iPhone 是主机标签；iPad 是三栏的中栏）
+    @Published var hostsPath: [HostsRoute] = [] {
+        didSet { releaseClosedFiles(Set(oldValue.compactMap(\.filesTarget)).union(filesTarget.map { [$0] } ?? [])) }
+    }
+    /// iPad 三栏：右侧打开着的文件浏览（iPhone 上文件浏览压在主机页的导航栈里）
+    @Published var filesTarget: RemoteTarget? {
+        didSet { releaseClosedFiles(Set(hostsPath.compactMap(\.filesTarget)).union(oldValue.map { [$0] } ?? [])) }
+    }
+    /// 当前是不是 iPad 三栏布局（MainView 按尺寸类别设置）：决定文件浏览放在哪里，切换时把打开着的文件浏览搬过去
+    var splitLayout = false {
+        didSet {
+            guard splitLayout != oldValue else { return }
+            if splitLayout {
+                if let t = hostsPath.compactMap(\.filesTarget).last {
+                    filesTarget = t
+                    hostsPath.removeAll { $0.filesTarget != nil }
+                }
+            } else if let t = filesTarget {
+                hostsPath = [.files(t)]
+                filesTarget = nil
+            }
+        }
+    }
     @Published var locked = false {
         // 锁着时收到的扫码登录链接：解锁后再打开确认页
         didSet { if !locked, let e = pendingQrLogin { pendingQrLogin = nil; presentQrLogin(e) } }
@@ -89,6 +120,8 @@ final class AppModel: ObservableObject {
             self.transfers.cancelAll()
             self.sessionsShown = false
             self.tab = .hosts
+            self.hostsPath = []
+            self.filesTarget = nil
             self.qrLogin = nil
             self.pendingQrLogin = nil
         }
@@ -262,10 +295,15 @@ final class AppModel: ObservableObject {
         s.start()
     }
 
+    /// 打开某台设备 / 主机的文件：切到主机页，iPhone 压进主机页的导航栈，iPad 放到右栏
     func openFiles(_ t: RemoteTarget) {
-        filesTarget = t
-        tab = .files
+        tab = .hosts
         sessionsShown = false
+        if splitLayout {
+            filesTarget = t
+        } else {
+            hostsPath = [.files(t)]
+        }
     }
 
     func openAI(_ targets: [AgentTarget]) {
@@ -317,8 +355,20 @@ final class AppModel: ObservableObject {
 
     /// 会话关掉后，没有界面在用这台设备 / 主机就断开端到端会话
     func releaseIfUnused(_ t: RemoteTarget) {
-        guard !sessions.uses(t), filesTarget != t else { return }
+        guard !sessions.uses(t), !openFileTargets.contains(t) else { return }
         account.release(t)
+    }
+
+    /// 打开着的文件浏览的目标
+    private var openFileTargets: Set<RemoteTarget> {
+        var s = Set(hostsPath.compactMap(\.filesTarget))
+        if let filesTarget { s.insert(filesTarget) }
+        return s
+    }
+
+    /// 文件浏览关掉了（返回、换目标、切布局）：没别的界面在用就断开
+    private func releaseClosedFiles(_ before: Set<RemoteTarget>) {
+        for t in before.subtracting(openFileTargets) { releaseIfUnused(t) }
     }
 
     // MARK: 扫码确认登录

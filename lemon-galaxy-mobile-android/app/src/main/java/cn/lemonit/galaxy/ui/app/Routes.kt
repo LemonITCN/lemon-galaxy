@@ -114,6 +114,8 @@ fun RouteContent(route: Route, container: AppContainer, nav: Navigator, showBack
         is Route.NewConversation -> ChatRoute(null, route.target, container, nav, showBack)
         is Route.EditEntry -> EditorRoute(route, container, nav)
         Route.Licenses -> LicensesScreen(onBack = { nav.pop() }, onOpen = openUrl)
+        is Route.Vault -> VaultRoute(route.kind, container, nav, showBack || !isWideLayout())
+        Route.Transfers -> TransfersRoute(container, nav, showBack || !isWideLayout())
         is Route.Settings -> SettingsPageRoute(route.page, nav, showBack)
         Route.QrScan -> QrScanRoute(container, nav)
         Route.QrConfirm -> QrConfirmRoute(container, nav)
@@ -345,14 +347,18 @@ fun FilesRoute(target: TargetRef, container: AppContainer, nav: Navigator, showB
         }
     }
 
+    val transfers by container.transfers.items.collectAsState()
     FileBrowserScreen(
         title = title,
         state = state,
         showBack = showBack || !isWideLayout(),
+        activeTransfers = transfers.count { !it.state.finished },
         actions = object : FileBrowserActions {
             override fun onBack() {
                 nav.pop()
             }
+
+            override fun onTransfers() = nav.push(Route.Transfers)
 
             override fun onOpen(entry: FileEntry) {
                 when {

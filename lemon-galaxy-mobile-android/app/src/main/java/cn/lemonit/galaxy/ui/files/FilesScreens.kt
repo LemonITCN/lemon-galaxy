@@ -41,7 +41,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -59,7 +58,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cn.lemonit.galaxy.R
-import cn.lemonit.galaxy.app.HostItem
 import cn.lemonit.galaxy.app.TransferDirection
 import cn.lemonit.galaxy.app.TransferItem
 import cn.lemonit.galaxy.app.TransferState
@@ -99,11 +97,7 @@ import cn.lemonit.galaxy.ui.components.SectionHeaderText
 import cn.lemonit.galaxy.ui.components.SectionShape
 import cn.lemonit.galaxy.ui.components.SwipeAction
 import cn.lemonit.galaxy.ui.components.SwipeActionsRow
-import cn.lemonit.galaxy.ui.components.deviceKindIcon
-import cn.lemonit.galaxy.ui.components.deviceStatusColor
 import cn.lemonit.galaxy.ui.components.formatBytes
-import cn.lemonit.galaxy.ui.components.relativeTime
-import cn.lemonit.galaxy.ui.components.SshIcon
 import cn.lemonit.galaxy.ui.icons.Glyphs
 import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
@@ -116,6 +110,9 @@ enum class FileAction { EDIT, DOWNLOAD, SHARE, COPY_PATH, RENAME, PERMISSIONS, D
 
 interface FileBrowserActions {
     fun onBack()
+
+    /** 右上角「传输」：全部上传下载 */
+    fun onTransfers() = Unit
 
     /** 点按条目：文件夹进入、符号链接跟过去、文本文件进编辑器，其他文件弹操作面板（由调用方决定）。 */
     fun onOpen(entry: FileEntry)
@@ -178,6 +175,8 @@ fun FileBrowserScreen(
     state: FileBrowserState,
     actions: FileBrowserActions,
     showBack: Boolean = true,
+    /** 进行中的传输个数（「传输」按钮上的角标） */
+    activeTransfers: Int = 0,
 ) {
     val c = Galaxy.colors
     var query by rememberSaveable { mutableStateOf("") }
@@ -194,7 +193,10 @@ fun FileBrowserScreen(
         actions = {
             GlassGroup {
                 BarIcon(Lucide.Upload, stringResource(R.string.files_upload), actions::onUpload)
-                BarIcon(Lucide.FolderPlus, stringResource(R.string.files_new_folder), actions::onNewFolder)
+                BarIcon(
+                    Lucide.ArrowDownUp, stringResource(R.string.files_transfers), actions::onTransfers,
+                    badgeText = if (activeTransfers > 0) activeTransfers.toString() else null,
+                )
                 Box {
                     BarIcon(Glyphs.Ellipsis, stringResource(R.string.more), { moreOpen = true })
                     MoreMenu(moreOpen, { moreOpen = false }, state, searchContent, { searchContent = it }, actions)
@@ -334,6 +336,11 @@ private fun MoreMenu(
         IosMenuItem(stringResource(R.string.files_upload_photos), icon = Lucide.Image, onClick = {
             onDismiss()
             actions.onUploadPhotos()
+        })
+        // 导航栏放了「传输」后，新建文件夹收进这里（标题才放得下）
+        IosMenuItem(stringResource(R.string.files_new_folder), icon = Lucide.FolderPlus, onClick = {
+            onDismiss()
+            actions.onNewFolder()
         })
         IosMenuDivider()
         IosMenuHeader(stringResource(R.string.files_sort))
@@ -687,106 +694,27 @@ fun TransferRow(t: TransferItem, actions: TransferActions) {
     }
 }
 
-/** 「文件」标签页的一行目标：设备或 SSH 主机；离线设备置灰、不能点。 */
-@Composable
-private fun TargetRow(item: HostItem, selected: Boolean, onBrowse: (HostItem) -> Unit) {
-    val c = Galaxy.colors
-    when (item) {
-        is HostItem.Device -> {
-            val d = item.device
-            val reachable = d.online || d.lanSeen
-            val status = when {
-                d.online -> stringResource(R.string.status_online)
-                d.lanSeen -> stringResource(R.string.status_lan)
-                else -> stringResource(R.string.status_last_seen, relativeTime(d.lastSeenAt))
-            }
-            ListRow(
-                title = item.title,
-                subtitle = "$status  ·  ${d.osVersion}",
-                leading = { EntryAvatar(deviceKindIcon(d.kind, d.platform), tint = if (reachable) c.accent else c.offline, status = deviceStatusColor(d), size = 36.dp) },
-                leadingWidth = 36.dp,
-                chevron = reachable,
-                selected = selected,
-                modifier = Modifier.alpha(if (reachable) 1f else 0.5f),
-                onClick = if (reachable) ({ onBrowse(item) }) else null,
-            )
-        }
-        is HostItem.Ssh -> ListRow(
-            title = item.title,
-            subtitle = item.address,
-            subtitleStyle = Galaxy.type.footnote.copy(fontFamily = FontFamily.Monospace),
-            leading = { EntryAvatar(SshIcon, tint = c.green, size = 36.dp) },
-            leadingWidth = 36.dp,
-            chevron = true,
-            selected = selected,
-            onClick = { onBrowse(item) },
-        )
-        is HostItem.Rdp -> Unit
-    }
-}
-
 /**
- * 「文件」标签页：有传输任务时排在最上面；下面按设备、SSH 主机分两组列出可浏览的目标（离线设备置灰）。
- * 没有传输任务时传输组放在最下面。可下拉刷新设备列表。
+ * 传输页：全部上传下载（新的在上），可以暂停、继续、取消、重试、分享下载好的文件；右上角清除已结束的。
+ * 从任一主机文件页右上角「传输」或设置里「传输记录」进。
  */
 @Composable
-fun FilesHomeScreen(
-    targets: List<HostItem>,
-    transfers: List<TransferItem>,
-    onBrowse: (HostItem) -> Unit,
-    actions: TransferActions,
-    selectedKey: String? = null,
-    refreshing: Boolean = false,
-    onRefresh: (() -> Unit)? = null,
-) {
-    val c = Galaxy.colors
-    val devices = targets.filterIsInstance<HostItem.Device>()
-    val ssh = targets.filterIsInstance<HostItem.Ssh>()
-    val transfersSection: LazyListScope.() -> Unit = {
-        item("transfers") {
-            GroupedSection(
-                header = stringResource(R.string.files_transfers),
-                headerTrailing = if (transfers.any { it.state.finished }) {
-                    {
-                        Text(
-                            stringResource(R.string.transfer_clear_finished),
-                            style = Galaxy.type.footnote,
-                            color = c.accent,
-                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = actions::onClearFinished).padding(horizontal = 4.dp),
-                        )
-                    }
-                } else {
-                    null
-                },
-            ) {
-                if (transfers.isEmpty()) {
-                    ListRow(stringResource(R.string.transfers_empty), titleColor = c.secondaryLabel)
-                } else {
+fun TransfersScreen(transfers: List<TransferItem>, actions: TransferActions, onBack: (() -> Unit)?) {
+    LargeTitlePage(
+        stringResource(R.string.files_transfers),
+        onBack = onBack,
+        actions = {
+            if (transfers.any { it.state.finished }) BarTextButton(stringResource(R.string.transfer_clear_finished), actions::onClearFinished)
+        },
+    ) {
+        if (transfers.isEmpty()) {
+            item("empty") { EmptyState(Lucide.ArrowDownUp, stringResource(R.string.transfers_empty)) }
+        } else {
+            item("list") {
+                GroupedSection {
                     transfers.reversed().forEach { TransferRow(it, actions) }
                 }
             }
         }
-    }
-    LargeTitlePage(stringResource(R.string.files_tab_title), refreshing = refreshing, onRefresh = onRefresh) {
-        // 有传输任务时放在最上面（手机上一眼看到进度），没有时放在最下面
-        if (transfers.isNotEmpty()) transfersSection()
-        if (devices.isEmpty() && ssh.isEmpty()) {
-            item("t-empty") { EmptyState(Lucide.FolderX, stringResource(R.string.files_targets_empty)) }
-        }
-        if (devices.isNotEmpty()) {
-            item("devices") {
-                GroupedSection(header = stringResource(R.string.files_group_devices)) {
-                    devices.forEach { TargetRow(it, it.key == selectedKey, onBrowse) }
-                }
-            }
-        }
-        if (ssh.isNotEmpty()) {
-            item("ssh") {
-                GroupedSection(header = stringResource(R.string.files_group_ssh)) {
-                    ssh.forEach { TargetRow(it, it.key == selectedKey, onBrowse) }
-                }
-            }
-        }
-        if (transfers.isEmpty()) transfersSection()
     }
 }

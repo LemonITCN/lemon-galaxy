@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-enum class Tab { HOSTS, AI, FILES, SETTINGS }
+enum class Tab { HOSTS, AI, SETTINGS }
 
 /** 设置的二级页（与 iOS 端同一组、同一顺序）。 */
 enum class SettingsPage { ACCOUNT, APPEARANCE, TERMINAL, LANGUAGE, REMOTE, AI, PRIVACY, ABOUT }
@@ -19,6 +19,12 @@ sealed class Route {
     data class Conversation(val id: String) : Route()
     data class NewConversation(val target: TargetRef?) : Route()
     data class EditEntry(val kind: EntryKind, val id: String?, val folderId: String?) : Route()
+
+    /** 凭据 / 片段 / 已知主机（设备与主机页右上角「更多」里进） */
+    data class Vault(val kind: cn.lemonit.galaxy.ui.hosts.VaultKind) : Route()
+
+    /** 全部上传下载（文件页右上角「传输」、设置里「传输记录」进） */
+    data object Transfers : Route()
     data object Licenses : Route()
 
     /** 设置的二级页：手机上压栈打开，平板横屏时显示在右栏。 */

@@ -260,6 +260,40 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(partial("common.cancel"), "Cancel")
     }
 
+    /// App 界面里写死的键（loc("…") / L("…") / strings("…")）两种语言都要有：删键、改页面时漏掉的会在这里报出来。
+    /// 拼出来的键（"theme." + 值）查不到，只查字面量
+    func testAppLiteralKeysExist() throws {
+        let en = try load("en"), zh = try load("zh-Hans")
+        // 本文件在 lemon-galaxy-mobile-ios/Tests/GalaxyKitTests/，往上三级是工程目录
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { root.deleteLastPathComponent() }
+        let app = root.appendingPathComponent("App", isDirectory: true)
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        XCTAssertFalse(files.isEmpty, "没找到界面源码 \(app.path)")
+        let re = try NSRegularExpression(pattern: #"\b(?:loc|L|strings)\("([A-Za-z0-9_]+\.[A-Za-z0-9_.]*[A-Za-z0-9_])""#)
+        var keys: [String: String] = [:]
+        for f in files {
+            let s = try String(contentsOf: f, encoding: .utf8)
+            for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+                keys[String(s[Range(m.range(at: 1), in: s)!])] = f.lastPathComponent
+            }
+        }
+        XCTAssertGreaterThan(keys.count, 100)
+        for (k, file) in keys.sorted(by: { $0.key < $1.key }) {
+            XCTAssertNotNil(en.strings[k], "英文缺键 \(k)（\(file)）")
+            XCTAssertNotNil(zh.strings[k], "中文缺键 \(k)（\(file)）")
+        }
+        // 主机页「更多」的三个页面、文件页的「传输」按钮与角标、设置首页的「文件」分组
+        for k in ["hosts.more", "hosts.page.credentials", "hosts.page.snippets", "hosts.page.knownHosts",
+                  "files.transfers", "transfers.active", "settings.files"] {
+            XCTAssertNotNil(keys[k], "界面没用到 \(k)")
+        }
+        // 「传输记录」行的标题经 SettingsPage.titleKey 取
+        XCTAssertNotNil(en.strings["settings.transfers"])
+        XCTAssertNotNil(zh.strings["settings.transfers"])
+    }
+
     func testResolveLanguage() throws {
         let packs = [try load("en"), try load("zh-Hans")]
         XCTAssertEqual(Localization.resolve("system", packs: packs, preferred: ["zh-Hant-TW"]), "zh-Hans")

@@ -93,9 +93,20 @@ impl Api {
 
     /// 流式 GET（下载文件）。`path` 可以是 /api/v1 下的相对路径，也可以是以 /api/ 开头的完整路径。
     pub async fn get_stream(&self, path: &str) -> Result<reqwest::Response> {
+        self.get_stream_from(path, 0).await
+    }
+
+    /// 从第 `offset` 字节起取（断点续传，带 `Range: bytes=offset-`）。服务器支持时回 206，老服务器不认 Range 回 200 整个文件，
+    /// 由调用方按状态码区分。offset 为 0 时不带 Range。
+    pub async fn get_stream_from(&self, path: &str, offset: u64) -> Result<reqwest::Response> {
         let p = path.strip_prefix("/api/v1").unwrap_or(path);
-        let resp = self.req(reqwest::Method::GET, p).timeout(Duration::from_secs(3600)).send().await?;
-        if resp.status().is_success() {
+        let mut r = self.req(reqwest::Method::GET, p).timeout(Duration::from_secs(3600));
+        if offset > 0 {
+            r = r.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+        }
+        let resp = r.send().await?;
+        // 续传起点不在文件里（416）也交给调用方：它丢掉已有部分从头下
+        if resp.status().is_success() || (offset > 0 && resp.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE) {
             Ok(resp)
         } else {
             Err(Self::parse::<serde_json::Value>(resp).await.err().unwrap_or(ClientError::Other("请求失败".into())))

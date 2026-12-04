@@ -428,7 +428,7 @@ internal sealed class UpdateResume
         foreach (var t in app.Tabs)
         {
             if (t.DeviceId is { } d && d.StartsWith("assist:", StringComparison.Ordinal)) continue;
-            if (t.DeviceId == null && t.SshHostId == null && t.Kind != TabKind.Sftp) continue;
+            if (t.DeviceId == null && t.SshHostId == null) continue;
             if (t.Id == app.ActiveTabId) r.ActiveTab = r.Tabs.Count;
             r.Tabs.Add(new ResumeTab { Kind = t.Kind.ToString(), Device = t.DeviceId, Ssh = t.SshHostId, Session = (t as TerminalTab)?.SessionId });
         }
@@ -449,7 +449,8 @@ internal sealed class UpdateResume
 
     public void ApplyNav(AppModel app)
     {
-        if (Enum.TryParse<NavSection>(Section, out var s)) app.Section = s;
+        // 认不出的分区回「设备与主机」（老版本停在已去掉的「SFTP」分区时就是这样）
+        app.Section = Enum.TryParse<NavSection>(Section, out var s) && Enum.IsDefined(typeof(NavSection), s) ? s : NavSection.Hosts;
         if (Enum.TryParse<SettingsPage>(SettingsPage, out var p)) app.SettingsPage = p;
         app.Nav.Notify();
     }
@@ -505,7 +506,8 @@ internal sealed class UpdateResume
             case nameof(TabKind.Terminal) when t.Ssh is { } id:
                 app.OpenSshTerminal(id);
                 break;
-            case nameof(TabKind.Sftp):
+            case nameof(TabKind.Sftp) when t.Device != null || t.Ssh != null:
+                // 老版本可能记下过本机 ↔ 本机的文件标签（两个都空），现在没有这种标签了，不恢复
                 app.OpenSftp(t.Device, t.Ssh);
                 break;
             case nameof(TabKind.Remote) when t.Device is { } id:

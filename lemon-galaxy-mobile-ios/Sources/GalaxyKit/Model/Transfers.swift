@@ -16,13 +16,17 @@ public final class TransferItem: ObservableObject, Identifiable {
     public let startedAt = Date()
     @Published public private(set) var done: UInt64 = 0
     @Published public private(set) var total: UInt64 = 0
-    @Published public private(set) var status: Status = .running
+    @Published public private(set) var status: Status = .running {
+        didSet { if status != oldValue { onStatusChange?() } }
+    }
     @Published public private(set) var bytesPerSecond: Double = 0
 
     fileprivate var transfer: Transfer?
     fileprivate let adapter = TransferListenerAdapter()
     private var lastSample: (Date, UInt64) = (Date(), 0)
     var onFinish: ((TransferItem) -> Void)?
+    /// 状态变了（队列据此重算进行中的个数）
+    var onStatusChange: (() -> Void)?
 
     init(direction: Direction, deviceId: String, deviceName: String, remotePath: String, localURL: URL) {
         self.direction = direction
@@ -90,13 +94,20 @@ public final class TransferItem: ObservableObject, Identifiable {
 /// 传输队列：上传、下载都支持断点续传（内核负责），这里管进度、暂停、继续、取消、重试。
 @MainActor
 public final class TransferCenter: ObservableObject {
-    @Published public private(set) var items: [TransferItem] = []
+    @Published public private(set) var items: [TransferItem] = [] {
+        didSet { recount() }
+    }
+    /// 进行中（传输中或已暂停）的个数。任何一项的状态变化都会更新，文件页「传输」按钮的角标看它
+    @Published public private(set) var activeCount = 0
     /// 一项完成（界面弹提示、下载完可以分享）
     public var onFinished: ((TransferItem) -> Void)?
 
     public init() {}
 
-    public var activeCount: Int { items.filter(\.isActive).count }
+    private func recount() {
+        let n = items.filter(\.isActive).count
+        if n != activeCount { activeCount = n }
+    }
 
     @discardableResult
     public func download(_ files: FileClient, deviceId: String, deviceName: String, remote: String, to local: URL) -> TransferItem {
@@ -118,6 +129,7 @@ public final class TransferCenter: ObservableObject {
     private func start(_ item: TransferItem, _ files: FileClient) {
         clients[item.id] = files
         item.onFinish = { [weak self] it in self?.onFinished?(it) }
+        item.onStatusChange = { [weak self] in self?.recount() }
         items.insert(item, at: 0)
         item.restart(makeTransfer(item, files))
     }

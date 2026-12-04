@@ -129,6 +129,8 @@ fun BarIcon(
     enabled: Boolean = true,
     iconSize: Dp = 21.dp,
     badge: Boolean = false,
+    /** 数字角标（比如进行中的传输个数）；为空不显示 */
+    badgeText: String? = null,
 ) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -142,6 +144,7 @@ fun BarIcon(
     ) {
         Icon(icon, null, tint = tint.copy(alpha = if (!enabled) 0.3f else if (pressed) 0.5f else 1f), modifier = Modifier.size(iconSize))
         if (badge) BadgeDot(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 5.dp))
+        if (badgeText != null) BadgeDot(Modifier.align(Alignment.TopEnd).padding(top = 3.dp), text = badgeText)
     }
 }
 

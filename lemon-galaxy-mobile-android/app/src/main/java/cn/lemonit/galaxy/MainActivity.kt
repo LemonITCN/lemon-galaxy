@@ -1,5 +1,6 @@
 package cn.lemonit.galaxy
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +14,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import cn.lemonit.galaxy.app.UpdateDownloadService
 import cn.lemonit.galaxy.ui.app.GalaxyApp
 
 /**
@@ -44,6 +46,20 @@ class MainActivity : AppCompatActivity() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(processObserver)
         setContent {
             GalaxyApp(container(), locked = locked.value, onUnlock = { unlock(userInitiated = true) })
+        }
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** 更新下载的通知点进来：切到设置、打开更新框（已下载好的接着交给安装器） */
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action == UpdateDownloadService.ACTION_OPEN_UPDATE) {
+            intent.action = null
+            container().updates.requestOpen()
         }
     }
 

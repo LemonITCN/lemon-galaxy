@@ -208,7 +208,6 @@ struct MiddleColumn: View {
         Group {
             switch app.section {
             case .hosts: HostsList()
-            case .sftp: SFTPTargetsList()
             case .forwards: PortForwardList()
             case .ai: AIConversationList()
             case .mcp: MCPNav()
@@ -282,7 +281,6 @@ struct HomePage: View {
     var body: some View {
         switch app.section {
         case .hosts: HostsHome()
-        case .sftp: SFTPHome()
         case .forwards: PortForwardHome()
         case .ai: AIHomePage()
         case .mcp: MCPPage()

@@ -193,7 +193,6 @@ private data class TabSpec(val tab: Tab, val label: Int, val icon: ImageVector, 
 // 与 iOS 端同一顺序：主机、文件、AI、设置
 private val TABS = listOf(
     TabSpec(Tab.HOSTS, R.string.nav_hosts, Lucide.Server, Lucide.ServerFill),
-    TabSpec(Tab.FILES, R.string.nav_files, Lucide.Folder, Lucide.FolderFill),
     TabSpec(Tab.AI, R.string.nav_ai, Lucide.Sparkles, Lucide.SparklesFill),
     TabSpec(Tab.SETTINGS, R.string.nav_settings, Lucide.Settings, Lucide.Settings),
 )
@@ -232,6 +231,13 @@ fun MainRoute(container: AppContainer, navigator: Navigator = remember { Navigat
     val openUrl: (String) -> Unit = { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
     val wide = isWideLayout()
     val top = nav.top
+    // 更新下载的通知点进来：切到设置标签（更新框在设置里弹），回到首页
+    val updateOpens by container.updates.openRequests.collectAsState()
+    LaunchedEffect(updateOpens) {
+        if (updateOpens == 0) return@LaunchedEffect
+        while (nav.stack.isNotEmpty() && nav.top !is Route.Remote) nav.pop()
+        nav.selectTab(Tab.SETTINGS)
+    }
     // 系统相机 / 浏览器打开的扫码登录链接：进确认页（不是登录二维码时提示）
     val pendingLink by container.qr.pendingLink.collectAsState()
     val notLoginCode = stringResource(R.string.qr_scan_not_ours)

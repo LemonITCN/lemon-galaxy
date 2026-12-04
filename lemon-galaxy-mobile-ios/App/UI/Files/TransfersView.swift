@@ -1,39 +1,67 @@
 import SwiftUI
 import GalaxyKit
 
+/// 全部传输（上传、下载）：暂停、继续、取消、重试、清除已结束，下载完的可以分享。
+/// 两个入口压进同一页：文件页导航栏的「传输」、设置首页的「传输记录」。
 struct TransfersView: View {
+    /// 导航栏标题（跟入口的名字一致）
+    let title: String
     @EnvironmentObject var transfers: TransferCenter
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
     @State private var share: URL?
 
     var body: some View {
-        NavigationStack {
-            List {
-                if transfers.items.isEmpty {
-                    EmptyState(icon: "arrow.up.arrow.down", title: loc("transfers.empty")).listRowBackground(Color.clear)
+        List {
+            if transfers.items.isEmpty {
+                EmptyState(icon: "arrow.up.arrow.down", title: loc("transfers.empty")).listRowBackground(Color.clear)
+            } else {
+                Section {
+                    ForEach(transfers.items) { item in
+                        TransferRow(item: item, share: { share = $0 })
+                            .galaxyRow()
+                    }
+                } footer: {
+                    HStack { Spacer(); InfoButton(text: loc("transfers.info"), size: 13) }
                 }
-                ForEach(transfers.items) { item in
-                    TransferRow(item: item, share: { share = $0 })
-                        .galaxyRow()
-                }
-            }
-            .galaxyList()
-            .navigationTitle(loc("files.transfers"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(loc("common.close")) { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    Button(loc("transfer.clearFinished")) { transfers.clearFinished() }
-                        .disabled(!transfers.items.contains { !$0.isActive })
-                }
-                ToolbarItem(placement: .bottomBar) { InfoButton(text: loc("transfers.info")) }
-            }
-            .sheet(item: Binding(get: { share.map { ShareItem(url: $0) } }, set: { if $0 == nil { share = nil } })) { s in
-                ShareSheet(items: [s.url])
             }
         }
+        .listStyle(.insetGrouped)
+        .galaxyList()
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(loc("transfer.clearFinished")) { transfers.clearFinished() }
+                    .disabled(!transfers.items.contains { !$0.isActive })
+            }
+        }
+        .sheet(item: Binding(get: { share.map { ShareItem(url: $0) } }, set: { if $0 == nil { share = nil } })) { s in
+            ShareSheet(items: [s.url])
+        }
+    }
+}
+
+/// 文件页导航栏的「传输」图标：有进行中的传输时右上角带个数角标
+struct TransfersIcon: View {
+    let count: Int
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        Image(systemName: "arrow.up.arrow.down")
+            .overlay(alignment: .topTrailing) {
+                if count > 0 {
+                    Text(count > 99 ? "99+" : "\(count)")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(p.accentText)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(Capsule().fill(p.accent))
+                        .fixedSize()
+                        .offset(x: 10, y: -8)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 }
 

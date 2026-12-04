@@ -6,7 +6,8 @@ using LemonGalaxy.Core;
 
 namespace LemonGalaxy.UI;
 
-internal enum NavSection { Hosts, Sftp, Ai, Mcp, Forwards, Snippets, Local, Settings }
+/// <summary>侧栏分区。文件管理不单独占一个分区：在设备、SSH 主机的「文件」里打开文件标签</summary>
+internal enum NavSection { Hosts, Ai, Mcp, Forwards, Snippets, Local, Settings }
 internal enum HostsListTab { Hosts, Credentials, KnownHosts }
 internal enum SettingsPage { Account, General, Appearance, Terminal, Connection, Ai, About }
 internal enum TabKind { Terminal, Sftp, Remote }
@@ -504,13 +505,16 @@ internal sealed class AppModel
     public void ShowTerminalSessions(string deviceId, TerminalSessionInfo[] sessions)
         => ShowModal(new ModalSpec { Width = 460, Build = () => Modals.TerminalSessionsCard(this, deviceId, sessions) });
 
+    /// <summary>设备或 SSH 主机的「文件」：双栏文件标签，左本机、右这台设备或主机（两个给一个；都没给什么也不做）</summary>
     public void OpenSftp(string? deviceId = null, string? sshHostId = null)
     {
+        var remote = deviceId != null ? FileEndpoint.ForDevice(deviceId) : sshHostId != null ? FileEndpoint.ForSsh(sshHostId) : null;
+        if (remote == null) return;
         var tab = new SftpTab(this);
         if (deviceId != null) { tab.Title = DeviceName(deviceId); tab.DeviceId = deviceId; }
-        if (sshHostId != null) { tab.Title = SshLabel(sshHostId); tab.SshHostId = sshHostId; }
+        else if (sshHostId != null) { tab.Title = SshLabel(sshHostId); tab.SshHostId = sshHostId; }
         AddTab(tab);
-        tab.Start(deviceId != null ? FileEndpoint.ForDevice(deviceId) : sshHostId != null ? FileEndpoint.ForSsh(sshHostId) : null);
+        tab.Start(remote);
     }
 
     public void OpenRemoteDesktop(string deviceId)

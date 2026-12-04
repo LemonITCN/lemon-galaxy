@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 import CoreVideo
 @testable import GalaxyKit
 
@@ -158,6 +159,41 @@ final class MockCoreTests: XCTestCase {
         XCTAssertEqual(center.activeCount, 0)
         center.clearFinished()
         XCTAssertTrue(center.items.isEmpty)
+    }
+
+    /// 进行中的个数（文件页「传输」按钮的角标）跟着每一项的状态变：开始 +1，取消、完成、失败 -1，重试再 +1
+    func testTransfersActiveCountFollowsStatus() async throws {
+        let a = makeAccount()
+        _ = try await a.login(server: server, username: "alice", password: "x", totp: nil)
+        let files = try await a.files(.device("dev-build"))
+        let list = try await files.list(path: try await files.home())
+        let file = try XCTUnwrap(list.first { $0.kind == .file && !$0.name.contains("fail") })
+        let center = TransferCenter()
+        var published: [Int] = []
+        let sub = center.$activeCount.sink { published.append($0) }
+        defer { sub.cancel() }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("galaxy-test-\(UUID().uuidString)")
+        let one = center.download(files, deviceId: "dev-build", deviceName: "build", remote: file.path, to: dir.appendingPathComponent("1-" + file.name))
+        let two = center.download(files, deviceId: "dev-build", deviceName: "build", remote: file.path, to: dir.appendingPathComponent("2-" + file.name))
+        XCTAssertEqual(center.activeCount, 2)
+        // 取消是同步生效的：角标马上少一个
+        one.cancel()
+        XCTAssertEqual(one.status, .cancelled)
+        XCTAssertEqual(center.activeCount, 1)
+        try await waitFor("第二项下载完成", timeout: 10) { !two.isActive }
+        XCTAssertEqual(two.status, .done)
+        XCTAssertEqual(center.activeCount, 0)
+        // 重试：又算进行中，结束后归零
+        center.retry(one)
+        XCTAssertEqual(center.activeCount, 1)
+        try await waitFor("重试的下载完成", timeout: 10) { !one.isActive }
+        XCTAssertEqual(center.activeCount, 0)
+        XCTAssertEqual(published.first, 0)
+        XCTAssertTrue(published.contains(2))
+        XCTAssertEqual(published.last, 0)
+        center.clearFinished()
+        XCTAssertTrue(center.items.isEmpty)
+        XCTAssertEqual(center.activeCount, 0)
     }
 
     func testAgentConversationNeedsApproval() async throws {

@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.withResumed
 import cn.lemonit.galaxy.BuildConfig
 import cn.lemonit.galaxy.R
 import cn.lemonit.galaxy.app.AppContainer
@@ -101,6 +102,7 @@ private fun rememberActiveSettings(container: AppContainer, nav: Navigator, open
     val totp by container.account.totpEnabled.collectAsState()
     val totpList by container.account.totpList.collectAsState()
     val updateState by container.updates.state.collectAsState()
+    val transfers by container.transfers.items.collectAsState()
     var language by remember { mutableStateOf(container.settings.language()) }
     val dialogs = remember { SettingsDialogState() }
     val wide = isWideLayout()
@@ -146,6 +148,15 @@ private fun rememberActiveSettings(container: AppContainer, nav: Navigator, open
         override fun onLanguage(lang: AppLanguage) {
             language = lang
             container.settings.setLanguage(lang)
+        }
+
+        override fun onOpenTransfers() {
+            if (!wide) {
+                nav.push(Route.Transfers)
+            } else if (nav.stack.size != 1 || nav.top != Route.Transfers) {
+                nav.stack.clear()
+                nav.push(Route.Transfers)
+            }
         }
 
         // 手机上压栈；平板右栏换成这一页（不叠在别的页面上）
@@ -253,6 +264,7 @@ private fun rememberActiveSettings(container: AppContainer, nav: Navigator, open
         permissions = permissions,
         canExportLog = canExportLog,
         totpList = totpList,
+        activeTransfers = transfers.count { !it.state.finished },
     )
     return ActiveSettings(SettingsHost(model, actions, refreshTotp), dialogs)
 }
@@ -275,12 +287,21 @@ private fun SettingsDialogs(settings: ActiveSettings, container: AppContainer, n
     val tfOff = stringResource(R.string.totp_disabled_toast)
     val tfAdded = stringResource(R.string.totp_added_toast)
     val tfRemoved = stringResource(R.string.totp_removed_toast)
+    val notifyPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     if (updateDialog) {
         UpdateDialog(
             updateState,
             current = model.about.appVersion,
             actions = object : UpdateActions {
-                override fun onDownload() = container.updates.download()
+                override fun onDownload() {
+                    // Android 13 起要通知权限才能在通知栏显示下载进度（没给也照样后台下载）
+                    if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                        androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    container.updates.download()
+                }
                 override fun onInstall() {
                     (updateState as? UpdateState.Downloaded)?.let { installApk(context, it.file, onNeedPermission = { d.unknownSources = true }, onError = container::toast) }
                 }
@@ -289,10 +310,16 @@ private fun SettingsDialogs(settings: ActiveSettings, container: AppContainer, n
             },
         )
     }
-    // 下载完成后直接交给系统安装器（只自动弹一次，之后点「安装」）
+    // 下载完成后直接交给系统安装器（每个安装包只自动弹一次，之后点「安装」）。
+    // 在后台下完的等回到前台再弹：后台打开安装器会被系统拦下，而且这次自动弹就白白用掉了
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(updateState) {
         val s = updateState
-        if (s is UpdateState.Downloaded) installApk(context, s.file, onNeedPermission = { d.unknownSources = true }, onError = container::toast)
+        if (s is UpdateState.Downloaded) {
+            lifecycle.withResumed {
+                if (container.updates.takeAutoInstall(s.file)) installApk(context, s.file, onNeedPermission = { d.unknownSources = true }, onError = container::toast)
+            }
+        }
     }
     if (d.unknownSources) {
         UnknownSourcesDialog(
