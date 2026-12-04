@@ -21,9 +21,14 @@ bytes.workspace = true
 rustls.workspace = true
 rcgen.workspace = true
 quinn.workspace = true
+quinn-proto.workspace = true
 socket2.workspace = true
 if-addrs.workspace = true
 tokio-tungstenite.workspace = true
+
+# TCP 中转限制系统发送缓冲里没发出去的量（TCP_NOTSENT_LOWAT，见 relay_tcp.rs）
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 # 远程开机要上报网卡 MAC：只有能被控的桌面系统需要（手机端不被控，iOS 上这个库也编不过）
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]

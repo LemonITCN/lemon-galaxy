@@ -390,12 +390,14 @@ async fn main() -> anyhow::Result<()> {
                         let (w, h) = *sink.size.lock().unwrap();
                         let st = session.conn.stats();
                         let (n, bytes, keys, max) = (sink.sec_frames.swap(0, Relaxed), sink.sec_bytes.swap(0, Relaxed), sink.sec_keys.swap(0, Relaxed), sink.sec_max.swap(0, Relaxed));
+                        let lat = sink.sec_lat.swap(0, Relaxed);
                         println!(
-                            "第 {:>3} 秒：{n:>3} 帧 {:>6} kbps 关键帧 {keys} 最大帧 {:>6} 字节 平均 {:>6} 字节 {w}x{h}｜收包 {} 往返 {} 毫秒 本端判丢 {}",
+                            "第 {:>3} 秒：{n:>3} 帧 {:>6} kbps 关键帧 {keys} 最大帧 {:>6} 字节 平均 {:>6} 字节 {w}x{h}｜延迟 {lat} 毫秒｜{:?} 收包 {} 往返 {} 毫秒 本端判丢 {}",
                             i + 1,
                             bytes * 8 / 1000,
                             max,
                             if n > 0 { bytes / n as u64 } else { 0 },
+                            session.path().kind,
                             st.udp_rx.datagrams.saturating_sub(prev.udp_rx.datagrams),
                             st.path.rtt.as_millis(),
                             st.path.lost_packets.saturating_sub(prev.path.lost_packets),
@@ -730,6 +732,8 @@ struct FrameCount {
     sec_bytes: std::sync::atomic::AtomicU64,
     sec_keys: std::sync::atomic::AtomicU32,
     sec_max: std::sync::atomic::AtomicU64,
+    /// 本秒交出的帧里最大的端到端延迟（毫秒；只有被控端用合成画面、pts 是 Unix 时刻时才有意义）
+    sec_lat: std::sync::atomic::AtomicU64,
     dump: std::sync::Mutex<Option<std::fs::File>>,
     dump_t0: std::sync::Mutex<Option<std::time::Instant>>,
     dump_times: std::sync::Mutex<Vec<u64>>,
@@ -745,6 +749,10 @@ impl galaxy_client::session::VideoSink for FrameCount {
         self.sec_frames.fetch_add(1, Relaxed);
         self.sec_bytes.fetch_add(d.len() as u64, Relaxed);
         self.sec_max.fetch_max(d.len() as u64, Relaxed);
+        if _p > 1_000_000_000_000_000 {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as u64).unwrap_or(0);
+            self.sec_lat.fetch_max(now.saturating_sub(_p) / 1000, Relaxed);
+        }
         if kf {
             self.sec_keys.fetch_add(1, Relaxed);
         }

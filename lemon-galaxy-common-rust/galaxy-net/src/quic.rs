@@ -19,6 +19,16 @@ pub fn transport() -> quinn::TransportConfig {
     // 中转会多 21 字节头，初始 MTU 留余量
     t.initial_mtu(1200);
     t.min_mtu(1200);
+    // 拥塞控制见 cc.rs。测试用：LEMON_GALAXY_CC=cubic 用原版 cubic，=bbr 用 quinn 的 BBR（实验性，实测在丢包的中转上延迟两三秒）
+    match std::env::var("LEMON_GALAXY_CC").as_deref() {
+        Ok("cubic") => {}
+        Ok("bbr") => {
+            t.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
+        }
+        _ => {
+            t.congestion_controller_factory(Arc::new(crate::cc::CappedFactory));
+        }
+    }
     t
 }
 

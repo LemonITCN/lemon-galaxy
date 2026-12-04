@@ -576,6 +576,9 @@ pub async fn relay_forward(st: &St, pair: &Arc<RelayPair>, from_side: usize, pay
     }
 }
 
+/// TCP 中转的包在服务器发送队列里最多排多久
+const RELAY_MAX_QUEUE_DELAY: Duration = Duration::from_millis(150);
+
 #[derive(Deserialize)]
 pub struct RelayQuery {
     token: String,
@@ -585,11 +588,24 @@ pub async fn relay_handler(State(st): State<St>, Query(q): Query<RelayQuery>, ws
     ws.max_message_size(64 * 1024).on_upgrade(move |sock| async move {
         let Some(tok) = galaxy_proto::b64::decode(&q.token).ok().and_then(|v| <[u8; 16]>::try_from(v.as_slice()).ok()) else { return };
         let Some((pair, side)) = st.relay.lookup(&tok) else { return };
-        let (tx, mut rx) = mpsc::channel::<bytes::Bytes>(1024);
+        let (tx, mut rx) = mpsc::channel::<bytes::Bytes>(2048);
         *pair.ends[side].lock() = RelayEnd::Tcp(tx);
         let (mut sink, mut stream) = sock.split();
-        let writer = tokio::spawn(async move {
+        // 中转里是 QUIC 包：网络带不动时别在这里排长队（QUIC 收不到丢包信号会越发越多，排几秒），
+        // 收下就记时刻，写出前已经排了 RELAY_MAX_QUEUE_DELAY 的丢掉，QUIC 见到丢包自己降速（同客户端 galaxy-net relay_tcp.rs）
+        let (aged_tx, mut aged_rx) = mpsc::unbounded_channel::<(std::time::Instant, bytes::Bytes)>();
+        let stamper = tokio::spawn(async move {
             while let Some(b) = rx.recv().await {
+                if aged_tx.send((std::time::Instant::now(), b)).is_err() {
+                    break;
+                }
+            }
+        });
+        let writer = tokio::spawn(async move {
+            while let Some((t, b)) = aged_rx.recv().await {
+                if t.elapsed() > RELAY_MAX_QUEUE_DELAY {
+                    continue;
+                }
                 if sink.send(Message::Binary(b)).await.is_err() {
                     break;
                 }
@@ -605,6 +621,7 @@ pub async fn relay_handler(State(st): State<St>, Query(q): Query<RelayQuery>, ws
             }
         }
         writer.abort();
+        stamper.abort();
         let mut e = pair.ends[side].lock();
         if matches!(*e, RelayEnd::Tcp(_)) {
             *e = RelayEnd::None;

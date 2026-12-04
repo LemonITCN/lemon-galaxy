@@ -108,19 +108,50 @@ pub trait HostPlatform: Send + Sync {
 pub struct NoPlatform;
 impl HostPlatform for NoPlatform {}
 
-/// 端到端测试用（环境变量 LEMON_GALAXY_TEST_TONE=1 时 Linux 被控端使用）：没有画面，只有一路 440 Hz 测试音；
-/// 另设 LEMON_GALAXY_TEST_CLIP_DIR 时，收到剪贴板文件清单立刻「粘贴」进那个目录（见 clipoffer::test_paste）。
+/// 端到端测试用（环境变量 LEMON_GALAXY_TEST_TONE=1 时被控端使用）：一路 440 Hz 测试音；
+/// 另设 LEMON_GALAXY_TEST_CLIP_DIR 时，收到剪贴板文件清单立刻「粘贴」进那个目录（见 clipoffer::test_paste）；
+/// 另设 LEMON_GALAXY_TEST_VIDEO=1 时有一块合成画面的屏（见 testvideo.rs，测网络链路用）。
 #[derive(Default)]
 pub struct TestPlatform {
     tone: crate::audio::ToneSource,
     clip_dir: Option<std::path::PathBuf>,
+    video: Option<parking_lot::Mutex<crate::testvideo::TestVideo>>,
 }
 impl TestPlatform {
     pub fn from_env() -> Self {
-        Self { tone: Default::default(), clip_dir: std::env::var_os("LEMON_GALAXY_TEST_CLIP_DIR").map(Into::into) }
+        Self {
+            tone: Default::default(),
+            clip_dir: std::env::var_os("LEMON_GALAXY_TEST_CLIP_DIR").map(Into::into),
+            video: std::env::var("LEMON_GALAXY_TEST_VIDEO").is_ok_and(|v| v == "1").then(Default::default),
+        }
     }
 }
 impl HostPlatform for TestPlatform {
+    fn list_displays(&self) -> Vec<DisplayInfo> {
+        match self.video {
+            Some(_) => vec![DisplayInfo { id: 0, name: "test".into(), width: crate::testvideo::WIDTH, height: crate::testvideo::HEIGHT, scale: 1.0, primary: true, is_virtual: false }],
+            None => vec![],
+        }
+    }
+    fn start_capture(&self, _display: u32, max_fps: u32, bitrate_kbps: u32, _codecs: Vec<VideoCodec>, sink: Arc<dyn FrameSink>) -> Result<CaptureStarted, String> {
+        let v = self.video.as_ref().ok_or("此设备不支持远程画面")?;
+        Ok(v.lock().start(max_fps, bitrate_kbps, sink))
+    }
+    fn stop_capture(&self, _display: u32) {
+        if let Some(v) = &self.video {
+            v.lock().stop();
+        }
+    }
+    fn request_keyframe(&self, _display: u32) {
+        if let Some(v) = &self.video {
+            v.lock().request_keyframe();
+        }
+    }
+    fn set_bitrate(&self, _display: u32, kbps: u32) {
+        if let Some(v) = &self.video {
+            v.lock().set_bitrate(kbps);
+        }
+    }
     fn start_audio(&self, sink: Arc<dyn crate::audio::AudioSink>) -> Result<(), String> {
         self.tone.start(sink);
         Ok(())
@@ -135,6 +166,9 @@ impl HostPlatform for TestPlatform {
     }
     fn capabilities(&self) -> Vec<String> {
         let mut c = vec!["audio".to_string()];
+        if self.video.is_some() {
+            c.extend(["display".to_string(), galaxy_proto::peer::CAP_VIDEO_KEEPALIVE.to_string()]);
+        }
         if self.clip_dir.is_some() {
             c.extend(["clipboard".to_string(), galaxy_proto::peer::CAP_CLIPBOARD_OFFER.to_string()]);
         }

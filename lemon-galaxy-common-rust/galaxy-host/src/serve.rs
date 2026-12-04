@@ -287,12 +287,17 @@ async fn handle(host: Arc<HostService>, conn: quinn::Connection, sess: Arc<Activ
             let channel = NEXT_CHANNEL.fetch_add(1, Ordering::Relaxed).max(1);
             // 这一路现在的画面码率（码率自适应与主控改码率时更新），发送任务按它定匀速发送的速率
             let kbps_now = Arc::new(AtomicU32::new(req.bitrate_kbps.clamp(200, 200_000)));
-            let queue = crate::vsend::start(conn.clone(), channel, kbps_now.clone());
+            let platform = host.platform.read().clone();
+            let request_key: Arc<dyn Fn() + Send + Sync> = {
+                let (platform, display) = (platform.clone(), req.display_id);
+                Arc::new(move || platform.request_keyframe(display))
+            };
+            let queue = crate::vsend::start(conn.clone(), channel, kbps_now.clone(), request_key);
             let backlog = queue.queued.clone();
+            let stale_drops = queue.stale_drops.clone();
             let sink = Arc::new(VideoSender::new(queue));
             let (ctl_tx, mut ctl_rx) = mpsc::channel::<DisplayOut>(64);
             *sink.ctl.lock() = Some(ctl_tx);
-            let platform = host.platform.read().clone();
             let started = host.captures.subscribe(&platform, req.display_id, req.max_fps.clamp(1, 240), req.bitrate_kbps.clamp(200, 200_000), req.codecs.clone(), sink.clone());
             let sub_id = match started {
                 Ok((id, s)) => {
@@ -331,7 +336,24 @@ async fn handle(host: Arc<HostService>, conn: quinn::Connection, sess: Arc<Activ
                         max_free = max_free.max(free);
                         // 积压 = QUIC 数据报队列里的 + 我们发送队列里还没交给 QUIC 的
                         let queued_bytes = max_free.saturating_sub(free) as u64 + backlog.load(Ordering::Relaxed);
-                        let sample = crate::rate::Sample { sent_packets: st.path.sent_packets, lost_packets: st.path.lost_packets, queued_bytes };
+                        let sample = crate::rate::Sample {
+                            sent_packets: st.path.sent_packets,
+                            lost_packets: st.path.lost_packets,
+                            queued_bytes,
+                            rtt: st.path.rtt,
+                            stale_drops: stale_drops.load(Ordering::Relaxed),
+                            delivery_bps: galaxy_net::cc::path_rate(&conn).map_or(0, |(b, _)| b * 8),
+                        };
+                        tracing::debug!(
+                            "画面网络：拥塞窗口 {} 字节 拥塞事件 {} 发送 {} 丢失 {} 往返 {} 毫秒 积压 {} 字节 交付 {} kbps",
+                            st.path.cwnd,
+                            st.path.congestion_events,
+                            st.path.sent_packets,
+                            st.path.lost_packets,
+                            st.path.rtt.as_millis(),
+                            queued_bytes,
+                            sample.delivery_bps / 1000
+                        );
                         // 连接卡死（积压一直涨、几乎发不出包）：断开，让主控端重连时建新连接重新选路径
                         if stall.update(sample, std::time::Instant::now()) {
                             tracing::warn!(
@@ -361,7 +383,13 @@ async fn handle(host: Arc<HostService>, conn: quinn::Connection, sess: Arc<Activ
                         platform.inject(req.display_id, ev)
                     }
                     DisplayIn::Input(_) => {}
-                    DisplayIn::RequestKeyframe => platform.request_keyframe(req.display_id),
+                    DisplayIn::RequestKeyframe => {
+                        // 关键帧在排队或还在路上时不再出新的（链路慢时主控端每 500 毫秒催一次，关键帧会把带宽占满，见 vsend.rs）
+                        let want = sink.queue.lock().as_ref().is_none_or(|q| q.want_keyframe(conn.rtt()));
+                        if want {
+                            platform.request_keyframe(req.display_id);
+                        }
+                    }
                     DisplayIn::SetBitrate(k) => {
                         let k = rate.lock().set_ceiling(k.clamp(200, 200_000), std::time::Instant::now());
                         kbps_now.store(k, Ordering::Relaxed);

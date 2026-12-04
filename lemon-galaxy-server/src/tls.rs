@@ -10,6 +10,28 @@ use tokio::sync::mpsc;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
+/// 系统发送缓冲里没发出去的字节最多这么多（Linux / macOS 的 TCP_NOTSENT_LOWAT；Windows 没有，不设）。
+/// 与客户端 galaxy-net relay_tcp.rs 的 NOTSENT_BYTES 一致
+const NOTSENT_BYTES: i32 = 64 * 1024;
+
+fn limit_unsent(sock: &TcpStream) {
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    {
+        use std::os::fd::AsRawFd;
+        #[cfg(target_vendor = "apple")]
+        const TCP_NOTSENT_LOWAT: libc::c_int = 0x201;
+        #[cfg(not(target_vendor = "apple"))]
+        const TCP_NOTSENT_LOWAT: libc::c_int = libc::TCP_NOTSENT_LOWAT;
+        let v: libc::c_int = NOTSENT_BYTES;
+        // SAFETY: 套接字有效，参数是 c_int
+        unsafe {
+            libc::setsockopt(sock.as_raw_fd(), libc::IPPROTO_TCP, TCP_NOTSENT_LOWAT, &v as *const _ as *const libc::c_void, std::mem::size_of::<libc::c_int>() as libc::socklen_t);
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+    let _ = (sock, NOTSENT_BYTES);
+}
+
 pub struct TlsListener {
     rx: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
     local: SocketAddr,
@@ -31,6 +53,9 @@ impl TlsListener {
                     }
                 };
                 let _ = sock.set_nodelay(true);
+                // 系统发送缓冲里没发出去的量限制住：TCP 中转里是 QUIC 包，排在这里 QUIC 看不见也丢不掉，
+                // 网络带不动时能排几秒（见 galaxy-net relay_tcp.rs）。只限没发出去的，不影响下载速度
+                limit_unsent(&sock);
                 let acceptor = acceptor.clone();
                 let tx = tx.clone();
                 tokio::spawn(async move {

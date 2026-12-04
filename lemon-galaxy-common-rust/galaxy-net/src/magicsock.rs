@@ -154,7 +154,7 @@ impl fmt::Debug for MagicSock {
     }
 }
 
-/// 测试用：环境变量 LEMON_GALAXY_FORCE_RELAY=udp|tcp 时不走直连（tcp 还会跳过 UDP 中转）。
+/// 测试用：环境变量 LEMON_GALAXY_FORCE_RELAY=udp|tcp|udponly 时不走直连（tcp 还会跳过 UDP 中转，udponly 丢包也不开 TCP 中转）。
 /// 测试用：环境变量 LEMON_GALAXY_TEST_UDP_LOSS=百分比，按这个比例丢掉与服务器之间的 UDP 中转数据（收、发各算一次），
 /// 用来复现「出国 UDP 被限速丢包」的网络（端到端测试里验证会改走 TCP 中转）。没设时不起作用。
 fn test_udp_relay_drop() -> bool {
@@ -164,7 +164,12 @@ fn test_udp_relay_drop() -> bool {
 }
 
 fn force_relay() -> Option<String> {
-    std::env::var("LEMON_GALAXY_FORCE_RELAY").ok().filter(|s| s == "udp" || s == "tcp")
+    std::env::var("LEMON_GALAXY_FORCE_RELAY").ok().filter(|s| s == "udp" || s == "tcp" || s == "udponly")
+}
+
+/// 测试用：只走 UDP 中转（丢包也不另开 TCP 中转）
+pub fn force_udp_relay_only() -> bool {
+    force_relay().as_deref() == Some("udponly")
 }
 
 fn normalize(a: SocketAddr) -> SocketAddr {
@@ -603,14 +608,20 @@ fn recompute_best(peer: &Arc<Peer>) {
         let mut s = peer.state.lock();
         let loss = s.loss.clone();
         let score = |r: &Route, p: &PathStat| -> u32 { p.rtt_ms + p.penalty + loss_penalty(loss.get(r)) };
+        // 已经因为 UDP 中转丢包开了 TCP 中转、UDP 中转还在丢：不再回 UDP 中转。只按分数比的话，TCP 那头缓冲一排队
+        // 往返变长，又切回丢包的 UDP，拥塞窗口被丢包压到几 KB，两边来回切，画面一直出不来
+        let udp_lossy = s.relay_tcp.is_some() && loss.get(&Route::RelayUdp).and_then(|h| h.fraction(8)).is_some_and(|f| f >= RELAY_UDP_LOSSY / 2.0);
         let mut best: Option<(Route, u32)> = None;
         for (r, p) in &s.paths {
+            if udp_lossy && *r == Route::RelayUdp {
+                continue;
+            }
             let sc = score(r, p);
             if best.map(|(_, b)| sc < b).unwrap_or(true) {
                 best = Some((*r, sc));
             }
         }
-        let cur = s.best.and_then(|r| s.paths.get(&r).map(|p| (r, score(&r, p))));
+        let cur = s.best.filter(|r| !(udp_lossy && *r == Route::RelayUdp)).and_then(|r| s.paths.get(&r).map(|p| (r, score(&r, p))));
         let chosen = match (cur, best) {
             (Some((cr, cs)), Some((_, bs))) if cs <= bs + SWITCH_MARGIN => Some(cr),
             (_, Some((br, _))) => Some(br),
