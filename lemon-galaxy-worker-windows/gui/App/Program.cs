@@ -96,6 +96,9 @@ internal static class Program
         }
         Installer.CleanOldFiles();
         Region.RequireAttached = true;
+        // 软件渲染：这只是个设置窗口，不需要显卡。被控机的显卡 / 桌面合成状态不正常时（2026-12 一台 Win11 + RTX 3090 上
+        // 窗口先白后黑、内容全没了，同一台机器的桌面复制也收不到画面变化），硬件渲染会画不出来
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) =>
         {

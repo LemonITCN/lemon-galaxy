@@ -485,6 +485,27 @@ impl Capturer for GdiCapturer {
     }
 }
 
+/// GDI 抓一次整屏，隔 8 行 8 列取像素算签名：给桌面复制失灵检测用（agent.rs 的截屏循环）。
+/// 有的机器上桌面复制建得起来、却一直超时不报画面变化（2026-12 实测一台 Win11 + RTX 3090：连上只看到 GDI 补的第一帧，
+/// 之后画面一动不动，同一时间 GDI 截图是实时的），只能这样从外面看出来。
+pub fn gdi_signature(mon: &Monitor) -> Option<u64> {
+    let mut c = GdiCapturer::new(mon, 60);
+    c.interval_ms = 0;
+    let mut f = Frame { width: 0, height: 0, data: vec![] };
+    c.next(&mut f, 0).ok()?;
+    let (w, h) = (f.width as usize, f.height as usize);
+    if w == 0 || h == 0 || f.data.len() < w * h * 4 {
+        return None;
+    }
+    let mut x: u64 = 0xcbf2_9ce4_8422_2325;
+    for y in (0..h).step_by(8) {
+        for px in f.data[y * w * 4..(y + 1) * w * 4].chunks_exact(4).step_by(8) {
+            x = (x ^ u32::from_le_bytes([px[0], px[1], px[2], 0]) as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Some(x)
+}
+
 /// 打开截屏。`prefer` 见 `DxgiCapturer::new`。
 pub fn open_capturer(mon: &Monitor, fps: u32, prefer: Option<&ID3D11Device>) -> Box<dyn Capturer> {
     match DxgiCapturer::new(mon, prefer) {

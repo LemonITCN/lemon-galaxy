@@ -263,9 +263,68 @@ fn cursor_pos() -> (i32, i32) {
 }
 
 /// 重开截屏：先放掉旧的桌面复制再建新的。`prefer` 是编码器的设备（同一块显卡就共用，零拷贝）。
-fn reopen(cap: &mut Box<dyn Capturer>, mon: &Monitor, fps: u32, prefer: Option<&ID3D11Device>) {
+/// 桌面复制判定失灵的这段时间里（`DxgiWatch::dead`）直接用 GDI。
+fn reopen(cap: &mut Box<dyn Capturer>, mon: &Monitor, fps: u32, prefer: Option<&ID3D11Device>, watch: &DxgiWatch) {
     *cap = Box::new(GdiCapturer::new(mon, fps));
-    *cap = open_capturer(mon, fps, prefer);
+    if !watch.dead() {
+        *cap = open_capturer(mon, fps, prefer);
+    }
+}
+
+/// 桌面复制失灵检测：桌面复制超过 [`DXGI_QUIET`] 没出新画面时，每 [`DXGI_PROBE`] 用 GDI 抽样一次整屏；
+/// GDI 看到屏幕变了而桌面复制还是没动静，就判定失灵，改用 GDI，[`DXGI_DEAD_FOR`] 内不再回桌面复制（之后再试，照样检测）。
+/// 以前只在桌面复制报错时才退 GDI，它只是一直超时不报错时画面就停在连上时的那一帧，点了有反应却看不到，重连才看到一帧新的。
+struct DxgiWatch {
+    last_real: Instant,
+    probe_at: Instant,
+    sig: Option<u64>,
+    dead_until: Option<Instant>,
+}
+
+const DXGI_QUIET: Duration = Duration::from_millis(1000);
+const DXGI_PROBE: Duration = Duration::from_millis(1000);
+const DXGI_DEAD_FOR: Duration = Duration::from_secs(120);
+
+impl DxgiWatch {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self { last_real: now, probe_at: now, sig: None, dead_until: None }
+    }
+
+    fn dead(&self) -> bool {
+        self.dead_until.is_some_and(|t| Instant::now() < t)
+    }
+
+    /// 桌面复制出了新画面（或刚换了截屏）：重新开始观察
+    fn reset(&mut self) {
+        self.last_real = Instant::now();
+        self.sig = None;
+    }
+
+    /// 每轮截屏后调用（只在用桌面复制时）。返回 true 表示判定失灵、该换 GDI 了。
+    fn check(&mut self, changed: bool, mon: &Monitor) -> bool {
+        let now = Instant::now();
+        if changed {
+            self.reset();
+            return false;
+        }
+        if now.duration_since(self.last_real) < DXGI_QUIET || now.duration_since(self.probe_at) < DXGI_PROBE {
+            return false;
+        }
+        self.probe_at = now;
+        let Some(sig) = super::capture::gdi_signature(mon) else { return false };
+        match self.sig {
+            Some(prev) if prev != sig => {
+                self.sig = None;
+                self.dead_until = Some(now + DXGI_DEAD_FOR);
+                true
+            }
+            _ => {
+                self.sig = Some(sig);
+                false
+            }
+        }
+    }
 }
 
 fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: SyncSender<FromAgent>) {
@@ -300,17 +359,20 @@ fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: Sy
     let mut enc_errors = 0u32;
     // 桌面复制连续失败退到 GDI 的时刻：过一会儿再试桌面复制（虚拟屏增删、切分辨率后通常就好了）
     let mut gdi_since: Option<Instant> = None;
+    let mut watch = DxgiWatch::new();
     while !ctl.stop.load(Ordering::Relaxed) {
         let tick = Instant::now();
         if input_desktop_changed() {
             attach_input_desktop();
-            reopen(&mut cap, &mon, fps, enc.as_ref().and_then(|e| e.device()));
+            reopen(&mut cap, &mon, fps, enc.as_ref().and_then(|e| e.device()), &watch);
+            watch.reset();
             ctl.keyframe.store(true, Ordering::Relaxed);
             gdi_since = None;
             shape.reset();
         }
-        if gdi_since.map(|t| t.elapsed() > Duration::from_secs(5)).unwrap_or(false) {
-            reopen(&mut cap, &mon, fps, enc.as_ref().and_then(|e| e.device()));
+        if gdi_since.map(|t| t.elapsed() > Duration::from_secs(5)).unwrap_or(false) && !watch.dead() {
+            reopen(&mut cap, &mon, fps, enc.as_ref().and_then(|e| e.device()), &watch);
+            watch.reset();
             gdi_since = (cap.kind() == "gdi").then(Instant::now);
             if gdi_since.is_none() {
                 log(&out, false, format!("屏幕 {display} 恢复桌面复制截屏"));
@@ -347,7 +409,8 @@ fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: Sy
                     if e.gpu_target(cap.device()).is_none() && cpu_valid && (frame.width, frame.height) == size {
                         e.upload(&frame);
                     } else {
-                        reopen(&mut cap, &mon, fps, e.device());
+                        reopen(&mut cap, &mon, fps, e.device(), &watch);
+                        watch.reset();
                         have = false;
                     }
                     pacer.encoder_ready(kbps, e.scales_bitrate());
@@ -400,13 +463,22 @@ fn capture_thread(id: u64, display: u32, fps: u32, ctl: Arc<CaptureCtl>, out: Sy
                     cap = Box::new(GdiCapturer::new(&mon, fps));
                     gdi_since.get_or_insert_with(Instant::now);
                 } else {
-                    reopen(&mut cap, &mon, fps, enc.as_ref().and_then(|e| e.device()));
+                    reopen(&mut cap, &mon, fps, enc.as_ref().and_then(|e| e.device()), &watch);
+                    watch.reset();
                 }
                 ctl.keyframe.store(true, Ordering::Relaxed);
                 shape.reset();
                 continue;
             }
         };
+        if cap.kind() == "dxgi" && watch.check(changed, &mon) {
+            log(&out, true, format!("屏幕 {display} 桌面复制收不到画面变化（屏幕在变，它一直报没变），改用 GDI 截屏，{} 秒后再试桌面复制", DXGI_DEAD_FOR.as_secs()));
+            cap = Box::new(GdiCapturer::new(&mon, fps));
+            gdi_since = Some(Instant::now());
+            ctl.keyframe.store(true, Ordering::Relaxed);
+            shape.reset();
+            continue;
+        }
         if !have {
             if !started && t0.elapsed() > Duration::from_secs(5) {
                 let _ = out.send(FromAgent::Started { id, result: Err("拿不到屏幕画面".into()) });
