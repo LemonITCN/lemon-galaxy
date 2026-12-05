@@ -7,7 +7,7 @@ using LemonGalaxy.Core;
 namespace LemonGalaxy.UI;
 
 /// <summary>侧栏分区。文件管理不单独占一个分区：在设备、SSH 主机的「文件」里打开文件标签</summary>
-internal enum NavSection { Hosts, Ai, Mcp, Forwards, Snippets, Settings }
+internal enum NavSection { Hosts, Ai, Mcp, Forwards, Snippets, Local, Settings }
 internal enum HostsListTab { Hosts, Credentials, KnownHosts }
 internal enum SettingsPage { Account, General, Appearance, Terminal, Connection, Ai, About }
 internal enum TabKind { Terminal, Sftp, Remote }
@@ -72,6 +72,7 @@ internal sealed class AppModel
     public string SearchText = "";
     public string? TagFilter;
     public SettingsPage SettingsPage = SettingsPage.Account;
+    public LocalPage LocalPage = LocalPage.Overview;
     public string? SelectedSnippet;
     public string? SelectedForward;
 
@@ -84,6 +85,8 @@ internal sealed class AppModel
     public readonly AiHub Ai;
     public readonly McpHub Mcp;
     public readonly WorkerServiceModel Worker;
+    /// <summary>「本机被控」页：经本机控制接口连同机的被控服务</summary>
+    public readonly LocalHostModel Local;
     public readonly Updater Updater;
     public readonly PortForwardHub Forwards;
     /// <summary>远程升级被控端的进度（设备详情的「升级被控端」）</summary>
@@ -115,6 +118,7 @@ internal sealed class AppModel
         Forwards = new PortForwardHub(this);
         Upgrades = new UpgradeHub(this);
         Worker = new WorkerServiceModel(this);
+        Local = new LocalHostModel(this);
         Updater = new Updater(this);
         if (!selfTest && Client.Restore()) DidLogin();
     }

@@ -1315,6 +1315,45 @@ internal static class SelfTest
     }
 
     /// <summary>设置 → 通用：开机启动打开、点关闭退出程序的样子；开关改的是开机启动本身（selftest 不碰注册表）</summary>
+    private static void RenderLocal(AppModel app, FrameworkElement root, string prefix)
+    {
+        app.Worker.Fake(WorkerState.Running);
+        app.Local.Fake(sessions: true);
+        app.LocalPage = LocalPage.Overview;
+        app.SelectHome(NavSection.Local);
+        Capture($"{prefix}-70-local-overview", root);
+        if (FindNamed<FrameworkElement>(root, "LocalOverview") == null) Problems.Add("本机被控：概览页没有显示");
+        if (FindNamed<FrameworkElement>(root, "LocalRemoteSwitch") == null) Problems.Add("本机被控：中间列底部没有「允许远程」开关");
+        if (FindNamed<FrameworkElement>(root, "LocalLockOnEnd") == null) Problems.Add("本机被控：概览里没有「远程结束后自动锁屏」");
+        app.LocalPage = LocalPage.Accounts;
+        app.Nav.Notify();
+        Capture($"{prefix}-71-local-accounts", root);
+        if (FindNamed<FrameworkElement>(root, "LocalAccounts") == null) Problems.Add("本机被控：账号与权限页没有显示");
+        app.Local.Fake(assist: true, request: true);
+        app.LocalPage = LocalPage.Assist;
+        app.Nav.Notify();
+        Capture($"{prefix}-72-local-assist", root);
+        app.LocalPage = LocalPage.Events;
+        app.Nav.Notify();
+        Capture($"{prefix}-73-local-events", root);
+        // 服务没装：「允许远程」关着，概览顶上有「开启」
+        app.Local.Fake(remoteEnabled: false);
+        app.Local.Status = null;
+        app.Worker.Fake(WorkerState.NotInstalled);
+        app.LocalPage = LocalPage.Overview;
+        app.Nav.Notify();
+        Capture($"{prefix}-74-local-not-installed", root);
+        // 设备详情里的本机：说明去「本机被控」里设置
+        app.Worker.Fake(WorkerState.Running);
+        app.Local.Fake();
+        app.SelectHome(NavSection.Hosts);
+        app.Selection = "dev:dev-self";
+        app.Nav.Notify();
+        Capture($"{prefix}-75-local-self-device", root);
+        app.Selection = null;
+        app.Nav.Notify();
+    }
+
     private static void RenderGeneral(AppModel app, FrameworkElement root, string prefix)
     {
         app.SettingsPage = SettingsPage.General;
@@ -1592,16 +1631,8 @@ internal static class SelfTest
         // 7c. 本机 MCP 服务
         RenderMcp(app, root, prefix, zh);
 
-        // 8. 本机被控（Windows 被控端系统服务）：设备详情里点「本机」，开关在那里，没有单独的页面
-        app.SelectHome(NavSection.Hosts);
-        app.Selection = "dev:dev-self";
-        app.Nav.Notify();
-        app.Worker.Fake(WorkerState.Running);
-        Capture($"{prefix}-70-local-running", root);
-        app.Worker.Fake(WorkerState.NotInstalled);
-        Capture($"{prefix}-71-local-not-installed", root);
-        app.Selection = null;
-        app.Nav.Notify();
+        // 8. 本机被控（与 Mac 相同的分区）：概览、账号与权限、临时协助、事件日志，中间列底部是「允许远程」开关
+        RenderLocal(app, root, prefix);
 
         // 9. 设置
         var pages = new[] { SettingsPage.Account, SettingsPage.General, SettingsPage.Appearance, SettingsPage.Terminal, SettingsPage.Connection, SettingsPage.Ai, SettingsPage.About };

@@ -70,6 +70,9 @@ internal static class AppInfo
     /// <summary>旧版本远程桌面复制粘贴文件下载到这里：%LOCALAPPDATA%\LemonGalaxy\clipboard\&lt;时间戳&gt;-&lt;随机数&gt;\。现在粘贴时才传、不再写入，启动时删掉一天前的</summary>
     public static string ClipboardDir => IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LemonGalaxy", "clipboard");
 
+    /// <summary>本程序 exe 的完整路径（UAC 授权时以管理员身份再运行一次自己，见 Shared/Ipc/Elevation.cs）</summary>
+    public static string ExePath => System.Reflection.Assembly.GetExecutingAssembly().Location;
+
     /// <summary>exe 所在目录</summary>
     public static string BaseDir => AppDomain.CurrentDomain.BaseDirectory;
 

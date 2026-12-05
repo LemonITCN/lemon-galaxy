@@ -2,9 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.ServiceProcess;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace LemonGalaxy.UI;
 
@@ -12,8 +9,8 @@ internal enum WorkerState { Unknown, NotInstalled, Stopped, Starting, Running }
 
 /// <summary>
 /// 本机被控：Windows 上由同目录附带的 lemon-galaxy-worker.exe 作为系统服务（LemonGalaxyWorker）负责（spec 3.0），
-/// 不用内核自带的被控服务。这里查服务状态，开启 / 关闭时以管理员身份在后台（只弹 UAC）执行 login / install-service / uninstall-service；
-/// 「远程结束后自动锁屏」以管理员身份在后台执行 lock-on-end on|off（服务每 2 秒检查 host.json，改完即生效）。
+/// 不用内核自带的被控服务。这里查服务状态；「本机被控」页的「允许远程」在服务没装时以管理员身份在后台（只弹 UAC）执行
+/// login / install-service，装好后的开关、设置、账号权限都经本机控制接口改（<see cref="LocalHostModel"/>）。
 /// </summary>
 internal sealed class WorkerServiceModel
 {
@@ -34,11 +31,6 @@ internal sealed class WorkerServiceModel
     }
 
     public bool WorkerPresent => File.Exists(AppInfo.WorkerExe);
-
-    /// <summary>远程结束后自动锁屏：执行中显示要改成的值，否则是本机最后一次设置成功的值</summary>
-    public bool LockOnEnd => lockOnEndPending ?? app.Settings.WorkerLockOnEnd;
-    public bool LockOnEndBusy => lockOnEndPending != null;
-    private bool? lockOnEndPending;
 
     /// <summary>selftest 用：指定显示的状态</summary>
     public void Fake(WorkerState s)
@@ -149,28 +141,6 @@ internal sealed class WorkerServiceModel
         });
     }
 
-    /// <summary>关闭本机被控：UAC 后在后台卸载系统服务</summary>
-    public void Disable()
-    {
-        if (Busy) return;
-        if (!WorkerPresent) { app.ShowToast(L.T("local.win.noWorker"), true); return; }
-        var dir = IOPath.Combine(AppInfo.DataDir, "local-host");
-        var log = IOPath.Combine(dir, "disable-" + Guid.NewGuid().ToString("N") + ".log");
-        try { Directory.CreateDirectory(dir); } catch (Exception e) { app.ShowError(e); return; }
-        var p = StartElevatedHidden($"{Q(AppInfo.WorkerExe)} uninstall-service > {Q(log)} 2>&1");
-        if (p == null) return;
-        SetBusy(true);
-        Ui.Run(async () =>
-        {
-            var code = await Task.Run(() => { using (p) return p.WaitForExit(60_000) ? p.ExitCode : -2; });
-            LastError = code == 0 ? null : LastLines(log) ?? L.T("local.win.enableFailed.code", code);
-            TryDelete(log);
-            SetBusy(false);
-            Refresh();
-            if (code != 0) app.ShowToast(L.T("local.win.disableFailed"), true);
-        });
-    }
-
     /// <summary>服务装了但没在运行：UAC 后启动它</summary>
     public void Start()
     {
@@ -234,115 +204,5 @@ internal sealed class WorkerServiceModel
     private static void TryDelete(string path)
     {
         try { File.Delete(path); } catch { }
-    }
-
-    /// <summary>以管理员身份在后台执行 lock-on-end on|off（写服务数据目录里的 host.json，服务自动重新读取）</summary>
-    public void SetLockOnEnd(bool on)
-    {
-        if (LockOnEndBusy) return;
-        if (app.SelfTest)
-        {
-            app.Settings.WorkerLockOnEnd = on;
-            Changed.Notify();
-            return;
-        }
-        if (!WorkerPresent)
-        {
-            app.ShowToast(L.T("local.win.noWorker"), true);
-            Changed.Notify();
-            return;
-        }
-        Process? p;
-        try
-        {
-            p = Process.Start(new ProcessStartInfo(AppInfo.WorkerExe, $"--data-dir {Q(ServiceDataDir())} lock-on-end {(on ? "on" : "off")}")
-            {
-                UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = AppInfo.BaseDir,
-            });
-        }
-        catch (Win32Exception e) when (e.NativeErrorCode == 1223)
-        {
-            // UAC 弹窗里点了「否」：开关回到原来的值
-            app.ShowToast(L.T("common.cancelled"));
-            Changed.Notify();
-            return;
-        }
-        catch (Exception e)
-        {
-            app.ShowError(e);
-            Changed.Notify();
-            return;
-        }
-        lockOnEndPending = on;
-        Changed.Notify();
-        Ui.Run(async () =>
-        {
-            var code = await Task.Run(() =>
-            {
-                try
-                {
-                    using (p)
-                    {
-                        if (p == null) return -1;
-                        return p.WaitForExit(20_000) ? p.ExitCode : -2;
-                    }
-                }
-                catch (Exception e)
-                {
-                    Log.Error("等待 lock-on-end 结束失败：" + e.Message);
-                    return -1;
-                }
-            });
-            lockOnEndPending = null;
-            if (code == 0)
-            {
-                app.Settings.WorkerLockOnEnd = on;
-                app.ShowToast(on ? L.T("local.win.lockOnEnd.on") : L.T("local.win.lockOnEnd.off"));
-            }
-            else app.ShowToast(L.T("local.win.lockOnEnd.failed", code), true);
-            Changed.Notify();
-        });
-    }
-
-    /// <summary>服务的数据目录：取服务启动命令里的 --data-dir（install-service 时写入），取不到时用管理员默认目录</summary>
-    private static string ServiceDataDir()
-    {
-        try
-        {
-            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + ServiceName);
-            if (key?.GetValue("ImagePath") is string cmd)
-            {
-                var args = SplitArgs(cmd);
-                var i = args.IndexOf("--data-dir");
-                // 去掉末尾的反斜杠：放进引号后 \" 会被当成转义的引号
-                if (i >= 0 && i + 1 < args.Count && args[i + 1].TrimEnd('\\', '/') is { Length: > 2 } dir) return dir;
-            }
-        }
-        catch (Exception e) { Log.Info("读取被控服务的启动命令失败：" + e.Message); }
-        return IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "LemonGalaxy", "worker");
-    }
-
-    /// <summary>拆命令行：空白分隔，双引号里的空白不算</summary>
-    private static List<string> SplitArgs(string cmd)
-    {
-        var list = new List<string>();
-        var cur = new System.Text.StringBuilder();
-        var quoted = false;
-        var any = false;
-        foreach (var c in cmd)
-        {
-            if (c == '"') { quoted = !quoted; any = true; continue; }
-            if (char.IsWhiteSpace(c) && !quoted)
-            {
-                if (any) list.Add(cur.ToString());
-                cur.Clear();
-                any = false;
-                continue;
-            }
-            cur.Append(c);
-            any = true;
-        }
-        if (any) list.Add(cur.ToString());
-        return list;
     }
 }

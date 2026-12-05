@@ -15,6 +15,8 @@ namespace LemonGalaxy;
 ///       可选 --scale 1.5、--only 名称片段、--lang zh-Hans|en、--theme light|dark
 ///   LemonGalaxy.exe --mcp-stdio           MCP stdio 桥接（Claude Desktop 等只支持 stdio 的外部智能体启动它）：不建窗口，
 ///                                         读标准输入、写标准输出，转给本机已开启的 MCP 服务，输入结束后以内核给的退出码退出
+///   LemonGalaxy.exe --elevate &lt;钥匙&gt; --pipe &lt;管道&gt; --result &lt;文件&gt;   本机被控页经 UAC 以管理员身份运行：把钥匙交给被控服务，
+///                                         那个连接几分钟内能直接改配置，不建窗口
 ///   LemonGalaxy.exe --apply-update &lt;plan.json&gt;   更新辅助程序（复制到更新目录里运行）：不建窗口，换文件后打开新程序（App/UpdateInstall.cs）
 ///   --update-token / --updated-from / --update-failed   辅助程序打开新程序或换回旧程序时带的参数（见 App/UpdateInstall.cs 开头的约定）
 /// </summary>
@@ -26,6 +28,9 @@ internal static class Program
         // 最早判断：标准输入输出是 MCP 协议通道（句柄由父进程继承，内核直接读写），这里不建任何窗口、不碰 Console
         if (Array.IndexOf(args, "--mcp-stdio") >= 0) return McpStdio.Run();
         if (UpdateStartup.Arg(args, "--apply-update") is { } plan) return UpdateHelper.Run(plan);
+        // 本机被控页要改被控服务的配置时，以管理员身份（UAC）运行自己，把一次性钥匙交给服务（Shared/Ipc/Elevation.cs）
+        if (UpdateStartup.Arg(args, "--elevate") is { } key)
+            return Ipc.Elevation.ElevateMain(key, UpdateStartup.Arg(args, "--pipe") ?? Ipc.ControlClient.SystemPipe, UpdateStartup.Arg(args, "--result"));
         Ui.Init();
         var selftest = Array.IndexOf(args, "--selftest");
         if (selftest >= 0)

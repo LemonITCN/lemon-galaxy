@@ -53,6 +53,16 @@
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>
 
+  <!-- 本机被控页连同机被控服务的本机控制接口（命名管道）：与 Windows 被控端界面共用同一份客户端 -->
+  <PropertyGroup>
+    <WorkerGuiSrc>..\..\lemon-galaxy-worker-windows\gui\</WorkerGuiSrc>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(WorkerGuiSrc)Ipc\Protocol.cs" Link="Shared\Ipc\Protocol.cs" />
+    <Compile Include="$(WorkerGuiSrc)Ipc\ControlClient.cs" Link="Shared\Ipc\ControlClient.cs" />
+    <Compile Include="$(WorkerGuiSrc)Ipc\Elevation.cs" Link="Shared\Ipc\Elevation.cs" />
+  </ItemGroup>
+
   <!-- 资源：语言包、终端配色、许可、图标，原样复制到 exe 同目录的 Resources\ -->
   <ItemGroup>
     <None Include="Resources\**\*" CopyToOutputDirectory="PreserveNewest" />
