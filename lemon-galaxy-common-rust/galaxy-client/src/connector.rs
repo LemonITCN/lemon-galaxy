@@ -178,6 +178,9 @@ impl Connector {
             });
         }
         let t0 = std::time::Instant::now();
+        // 发请求之前就开始收信令：对方收到通知后马上发候选，可能比 connect_ok 处理完还早，晚订阅会漏掉
+        // （漏了以前没关系，现在会被当成「对方没有应答」白白重试）
+        let early_sub = self.signal.subscribe();
         let ok = self.signal.request_connect(target, mode, assist.as_ref().map(|a| a.device_code.clone()), exclude.to_vec()).await?;
         let WsMsg::ConnectOk { conn_id, target: tdev, ticket, ticket_sig, relay_token, same_public_ip, relay_node, .. } = ok else {
             return Err(ClientError::Protocol("信令应答错误".into()).into());
@@ -212,7 +215,7 @@ impl Connector {
 
         // 对方的候选
         {
-            let mut sub = self.signal.subscribe();
+            let mut sub = early_sub;
             let ms = self.ms.clone();
             let peer = peer.clone();
             let mut stop = stop_rx.clone();

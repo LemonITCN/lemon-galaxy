@@ -102,6 +102,9 @@ step "断开后马上重连（同一进程连做 5 轮，新连接不能被旧�
 OUT="$(timeout 600 "$BIN/galaxy-dev" --data "$WORK/ctl" reconnect-test "" 5 2>&1 | grep -v -E 'INFO|DEBUG' || true)"
 echo "$OUT"
 [ "$(echo "$OUT" | grep -c 'reconnect-ok')" -ge 5 ] || fail "断开后马上重连失败"
+# 本机上对方都在线、马上回应：一次都不该因为「对方没有应答」换连接重试
+OUT2="$(timeout 600 "$BIN/galaxy-dev" --data "$WORK/ctl" reconnect-test "" 3 2>&1 || true)"
+echo "$OUT2" | grep -q "对方没有应答" && { echo "$OUT2" | tail -20; fail "对方在线却被当成没有应答"; }
 
 step "终端断线继承"
 check "接续后环境变量还在（断线继承）：true" timeout 60 "$BIN/galaxy-dev" --data "$WORK/ctl" term-test ""
