@@ -367,7 +367,8 @@ async fn main() -> anyhow::Result<()> {
                         s = tokio::time::timeout(Duration::from_secs(40), _c.connect(dev))
                             .await
                             .map_err(|_| anyhow::anyhow!("第 {i} 次重连超时"))??;
-                        tokio::time::timeout(Duration::from_secs(20), run_exec(&s, "echo reconnect-ok"))
+                        // Windows 上远程执行默认起 PowerShell，慢的测试机（ARM）冷启动一次要三十多秒
+                        tokio::time::timeout(Duration::from_secs(90), run_exec(&s, "echo reconnect-ok"))
                             .await
                             .map_err(|_| anyhow::anyhow!("第 {i} 次重连后执行命令超时"))??;
                         println!("第 {i} 次：断开后马上重连用时 {} ms，路径 {:?}", t0.elapsed().as_millis(), s.path().kind);

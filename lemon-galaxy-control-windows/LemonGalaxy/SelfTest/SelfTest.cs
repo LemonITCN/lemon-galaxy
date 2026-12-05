@@ -1876,7 +1876,8 @@ internal static class SelfTest
                 _ => ShownPhase.Failed,
             };
             Expect(shown?.Phase == want, $"服务器升级状态显示不对：{caseName} → {shown?.Phase}");
-            Expect(up.CanStart(dev) == (info.Stage == DeviceUpdateStage.Failed), $"{caseName}：「检查更新」可不可用不对（进行中不管谁发起的都不可用）");
+            // 「检查更新」一直显示：不在进行中（含升级完、失败）都能点，进行中不管谁发起的都不能点
+            Expect(up.CanStart(dev) == !running, $"{caseName}：「检查更新」可不可用不对（进行中不管谁发起的都不可用）");
             // 列表与概览
             app.Selection = null;
             app.Nav.Notify();
