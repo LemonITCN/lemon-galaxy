@@ -153,6 +153,9 @@ impl SignalClient {
     }
 }
 
+/// 连上后多久收不到服务器任何消息（服务器每 20 秒 ping 一次）就当连接已断
+const SILENT_LIMIT: Duration = Duration::from_secs(65);
+
 #[allow(clippy::too_many_arguments)]
 async fn run(
     server: ServerAddr,
@@ -175,6 +178,11 @@ async fn run(
         if *stop.borrow() {
             break;
         }
+        // 这一次连上过：断开是新的一次，从 1 秒重新开始退避。以前从不归零，程序开得越久（托盘里一开几天），
+        // 偶尔断一下就要等满 30 秒才重连，期间一直显示「服务器不可达」
+        if matches!(*state.borrow(), SignalState::Connected { .. }) {
+            backoff = 1;
+        }
         let (reason, fatal) = match r {
             Ok(()) => ("连接已断开".to_string(), false),
             Err(e) => {
@@ -183,7 +191,7 @@ async fn run(
                 (s, fatal)
             }
         };
-        tracing::debug!("信令断开: {reason}");
+        tracing::info!("信令断开（{wait_hint} 秒后重连）: {reason}", wait_hint = if fatal { 60 } else { backoff });
         let _ = state.send(SignalState::Disconnected { reason });
         let wait = if fatal { 60 } else { backoff };
         backoff = (backoff * 2).min(30);
@@ -246,11 +254,17 @@ async fn session(
     sink.send(Message::Text(auth.to_json().into())).await?;
 
     let mut ping = tokio::time::interval(Duration::from_secs(25));
+    // 睡眠唤醒后不补发一串积压的 ping
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping.tick().await;
+    // 服务器每 20 秒发一次 ping：太久什么都没收到说明连接已经死了（睡眠唤醒、换网络、NAT 表项过期），
+    // 不等系统的 TCP 重传超时（可能好几分钟），马上重连
+    let mut last_rx = tokio::time::Instant::now();
     loop {
         tokio::select! {
             m = stream.next() => {
                 let Some(m) = m else { return Ok(()) };
+                last_rx = tokio::time::Instant::now();
                 match m? {
                     Message::Text(t) => {
                         let Some(msg) = WsMsg::from_json(&t) else { continue };
@@ -275,6 +289,9 @@ async fn session(
                 sink.send(Message::Text(out.to_json().into())).await?;
             }
             _ = ping.tick() => {
+                if last_rx.elapsed() > SILENT_LIMIT {
+                    anyhow::bail!("服务器 {} 秒没有回应", SILENT_LIMIT.as_secs());
+                }
                 sink.send(Message::Ping(Vec::new().into())).await?;
             }
             _ = stop.changed() => {
