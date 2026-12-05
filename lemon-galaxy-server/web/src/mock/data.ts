@@ -355,7 +355,7 @@ db.settings = {
   admin_ip_allowlist: [],
   update_source: 'github',
   update_github_repo: 'LemonITCN/lemon-galaxy',
-  update_check_hours: 6,
+  update_check_hours: 1,
 }
 
 // ---------- 更新包 ----------

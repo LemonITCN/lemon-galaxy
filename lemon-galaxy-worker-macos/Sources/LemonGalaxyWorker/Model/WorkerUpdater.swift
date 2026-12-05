@@ -25,7 +25,7 @@ final class WorkerUpdater: ObservableObject {
 
     static let platform = "macos"
     /// 自动检查的间隔
-    static let checkInterval: Double = 6 * 3600
+    static let checkInterval: Double = 3600
     /// 计划、启动成功标记、结果、不再自动下载的版本（没开无人值守时用；后台服务有自己的）
     static var stateDir: URL { AppInfo.dataDir.appendingPathComponent("update", isDirectory: true) }
     static var downloadDir: URL { AppInfo.cacheDir.appendingPathComponent("updates", isDirectory: true) }

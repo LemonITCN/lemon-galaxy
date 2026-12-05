@@ -84,12 +84,12 @@
 
 后台检查、用户点了才装，点了之后零交互：
 
-- 检查：登录上线后与之后每 6 小时（内核查询、验发布签名）。设置里「自动更新」开关（默认开）开着时有新版本先下载到缓存目录（`~/Library/Caches/<包标识>/updates`，无人值守时后台服务下到 `/Library/Caches/cn.lemonit.galaxy.worker/updates`），不放「下载」文件夹；换回过的版本不再自动下载。
+- 检查：登录上线后与之后每小时（内核查询、验发布签名）。设置里「自动更新」开关（默认开）开着时有新版本先下载到缓存目录（`~/Library/Caches/<包标识>/updates`，无人值守时后台服务下到 `/Library/Caches/cn.lemonit.galaxy.worker/updates`），不放「下载」文件夹；换回过的版本不再自动下载。
 - 「立即更新」（设置 / 关于页、更新卡片、被控端菜单栏菜单；在本机点和远程控制时点一样）之后一路自动做完，不弹密码框、确认框、访达窗口：没下载的先下载 → `hdiutil attach -nobrowse -readonly -noautoopen` 挂到临时目录 → 找到包里的 .app，核对包标识、主程序、版本必须比当前新，用当前运行的应用自己的指定要求严格核对签名（`SecStaticCodeCheckValidityWithErrors`，所有架构、嵌套代码、严格模式）→ `ditto --noqtn` 拷到目标旁边的隐藏位置 `.<应用名>-update-<随机>.app`、去隔离标记、再核对一次 → 卸载 DMG → `renamex_np(RENAME_SWAP)` 原子对换新旧两个包（目标路径上始终有完整应用，新包是新文件）→ 用旧包里的程序起脱离本进程的助手（`--update-helper`，新会话）→ 本进程退出。
 - 助手等旧进程退出、打开新版本（被控端无人值守时由 launchd 重启后台服务），新版本稳定运行 5 秒后在状态目录写「启动成功」标记，助手见到就删旧包；应用 90 秒、后台服务 150 秒内没有标记就结束新版本、把旧包换回来、重新打开旧版本（后台服务由 launchd 重启），记下这个版本不再自动下载，下次打开时在设置里说明。状态目录：Mac 客户端 `~/Library/Application Support/LemonGalaxy/update`，被控端 `~/Library/Application Support/LemonGalaxyWorker/update`，后台服务 `/Library/Application Support/LemonGalaxy/update`（都只有属主能读写），里面有 `update.log`。
 - Mac 被控端开了无人值守：由 root 后台服务做整个替换（新包属主改成和原来一样）。后台服务退出后 launchd 按登记的 BundleProgram（路径没变）用新程序重启它，不重新登记 SMAppService（反复注销再登记会把登录项状态弄乱）；会话代理重连时版本不同或旧包已删、签名对不上，被要求退出由 launchd 用新程序重启；菜单栏应用重连时发现磁盘上的应用换了版本就自己重新打开。新后台服务没起来就由助手换回旧版本。谁能点「立即更新」：管理员与屏幕前的用户（只能装比当前新、签名身份相同、发布签名有效的版本）。
 - 不能自动替换时只在设置里说明原因、不弹窗：开发构建、没有证书签名、从 DMG 里或隔离位置（App Translocation）直接运行、所在位置当前用户不能写。
-- 零交互升级的入口（主控端远程要求「升级被控端」也走它）：两个应用各有 `AppUpdateEntry.startUpdateNow(info:)`，任意线程可调、立即返回，与「立即更新」同一条路径；在被控端后台服务进程里交给后台服务。被控端另有命令行 `LemonGalaxyWorker --unattended-update`（ssh 登录后也能用）：让后台服务检查并立即更新，等它以新版本重新上线后退出。
+- 零交互升级的入口（主控端远程「检查更新」也走它）：两个应用各有 `AppUpdateEntry.startUpdateNow(info:)`，任意线程可调、立即返回，与「立即更新」同一条路径；在被控端后台服务进程里交给后台服务。被控端另有命令行 `LemonGalaxyWorker --unattended-update`（ssh 登录后也能用）：让后台服务检查并立即更新，等它以新版本重新上线后退出。
 - 远程升级回调（ffi.md 5.0 的 `set_update_request_handler`）：Mac 客户端在 `AppModel` 初始化时（内核初始化后、本机被控服务启动前），Mac 被控端在菜单栏应用（内核在本进程时）与 root 后台服务进程里各登记一次（两个应用的 `RemoteUpdateHandler.swift`），回调里直接调 `AppUpdateEntry.startUpdateNow(info:)`；模拟内核、自测与开了无人值守的菜单栏应用不登记，也就不报 `remote_update` 能力。
 
 ### 3.0.2 Windows 被控端桌面端与本机控制接口
@@ -131,7 +131,7 @@ UAC 授权（相当于 polkit 的 `auth_admin_keep`）：服务对要授权的�
 - 已装旧版本时同一张卡片变成「更新」：先停服务，正在运行的文件（旧界面、会话代理）先改名 `*.old*` 再复制，下次启动时删掉；账号与设置在 `%ProgramData%\LemonGalaxy\worker`，不动。服务停着时显示「启动服务」，服务在跑却连不上（没有本机控制接口的老版本）时提示用新包更新。
 - 卸载：「关于」页或「设置 → 应用」。停止并删除服务（`uninstall-service`），关掉所有用户正开着的界面，删 Run 项、快捷方式、卸载入口，延时删程序目录；账号与设置保留。
 - 单实例按程序位置区分（解压目录里的新版本与已装的旧版本可以同时开）；再开一次已在运行的那份就把窗口拉到前面。
-- 自动更新（定时、「立即更新」、主控端「升级被控端」）换整个桌面端：被控服务下载桌面端的 zip（组件 `worker-desktop`），把界面、被控服务、资源一起换掉后自己重启，界面发现程序换了就以同样的方式换成新版本，新版本起不来自动换回；服务器还没有桌面端包时只换被控服务。全程零交互，见 [auto-update.md](auto-update.md)。
+- 自动更新（定时、「立即更新」、主控端「检查更新」）换整个桌面端：被控服务下载桌面端的 zip（组件 `worker-desktop`），把界面、被控服务、资源一起换掉后自己重启，界面发现程序换了就以同样的方式换成新版本，新版本起不来自动换回；服务器还没有桌面端包时只换被控服务。全程零交互，见 [auto-update.md](auto-update.md)。
 
 **发布与测试**：CI 任务「Windows 被控端桌面端」用 `windows` 任务编好的被控服务，`lemon-galaxy-worker-windows/gui/scripts/build.sh` 编界面（AnyCPU，x64 与 ARM64 共用）、打两个 zip；自测（`--selftest`）核对请求格式与 Rust 一致、读样例状态，离屏渲染各页（浅色 / 深色 × 中文 / 英文）与托盘图标，核对中英文语言包；`--live` 再前台起一个真的被控服务（临时数据目录与临时管道），界面连上去握手、读状态与设置、改一项设置再读回、拿授权钥匙、读系统用户与账号。Rust 侧 `galaxy-worker` 的 Windows 单元测试走真管道：认出管道那头是自己、同名管道不让第二个实例抢、关闭后管道消失。
 

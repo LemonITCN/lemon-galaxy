@@ -79,8 +79,8 @@ internal sealed class UpgradeHub
     /// <summary>升级进行中（不管谁发起的）</summary>
     public bool IsRunning(string deviceId) => app.Device(deviceId) is { } d ? Shown(d)?.Running == true : Of(deviceId)?.Running == true;
 
-    /// <summary>现在能不能点「升级被控端」：有新版本、在线、没有正在进行的升级（不管谁发起的）</summary>
-    public bool CanStart(DeviceInfo d) => app.LoggedIn && HasUpdate(d) && d.Online && Shown(d)?.Running != true;
+    /// <summary>现在能不能点「检查更新」：能远程升级、在线、没有正在进行的升级（不管谁发起的）</summary>
+    public bool CanStart(DeviceInfo d) => app.LoggedIn && Upgradable(d) && d.Online && Shown(d)?.Running != true;
 
     /// <summary>
     /// 显示的升级状态：服务器报的检查 / 下载 / 安装 = 进行中，正在重启 = 正在重启；

@@ -219,16 +219,16 @@ struct UpgradeBadge: View {
     }
 }
 
-/// 设备详情里的版本与「升级被控端」：显示当前版本、可升级到的版本，进度就地显示
+/// 设备详情里的版本与「检查更新」：显示当前版本、可升级到的版本，进度就地显示
 struct UpgradeCard: View {
     let device: DeviceInfo
     @EnvironmentObject var app: AppModel
     @Environment(\.palette) var p
     @Environment(\.loc) var loc
 
-    /// 详情里要不要显示这张卡：能被控、有新版本或者有进行中 / 刚结束的升级
+    /// 详情里要不要显示这张卡：能远程升级的设备一直显示（「检查更新」由对方自己去查，不靠服务器镜像到的版本）
     static func shown(_ d: DeviceInfo, app: AppModel) -> Bool {
-        AppModel.supportsRemoteUpgrade(d) && (!d.updateVersion.isEmpty || app.shownUpgrade(d) != nil)
+        AppModel.supportsRemoteUpgrade(d)
     }
 
     var body: some View {
@@ -247,17 +247,16 @@ struct UpgradeCard: View {
                 }
                 Spacer(minLength: 8)
                 InfoButton(text: loc("upgrade.info"))
-                if hasUpdate || state?.inProgress == true {
-                    Button { app.upgradeDevice(device.id) } label: {
-                        if case .failed = state {
-                            Label(loc("upgrade.retry"), systemImage: "arrow.clockwise")
-                        } else {
-                            Label(loc("upgrade.action"), systemImage: "arrow.up.circle")
-                        }
+                // 一直有：服务器镜像新版本最多要等一个检查周期，对方自己会同时问服务器与官网
+                Button { app.upgradeDevice(device.id) } label: {
+                    if case .failed = state {
+                        Label(loc("upgrade.retry"), systemImage: "arrow.clockwise")
+                    } else {
+                        Label(loc("upgrade.action"), systemImage: "arrow.triangle.2.circlepath")
                     }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(!app.canStartUpgrade(device))
                 }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(!app.canStartUpgrade(device))
             }
             .padding(12)
             if let line = statusLine(state, hasUpdate: hasUpdate) {
@@ -310,7 +309,7 @@ struct UpgradeCard: View {
             return Line(icon: "exclamationmark.triangle.fill", text: loc("upgrade.failed", e), color: p.danger)
         case nil:
             // 离线时按钮不可用：说明要在线
-            if hasUpdate && !device.online { return Line(icon: "powersleep", text: loc("upgrade.needOnline"), color: p.secondaryText) }
+            if !device.online { return Line(icon: "powersleep", text: loc("upgrade.needOnline"), color: p.secondaryText) }
             return nil
         }
     }

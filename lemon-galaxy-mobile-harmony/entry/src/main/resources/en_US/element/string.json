@@ -2882,7 +2882,7 @@
     },
     {
       "name": "upgrade_action",
-      "value": "Upgrade"
+      "value": "Check for updates"
     },
     {
       "name": "upgrade_badge",
@@ -2946,7 +2946,7 @@
     },
     {
       "name": "upgrade_need_online",
-      "value": "The device must be online to upgrade it"
+      "value": "The device must be online to check for updates"
     },
     {
       "name": "upgrade_new_version",
@@ -2954,7 +2954,7 @@
     },
     {
       "name": "upgrade_requesting",
-      "value": "Requesting upgrade"
+      "value": "Checking for updates"
     },
     {
       "name": "upgrade_restarting_detail",

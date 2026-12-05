@@ -177,9 +177,9 @@ struct UpgradeCard: View {
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
 
-    /// 详情里要不要显示：能被控，且有新版本或有要显示的升级状态
+    /// 详情里要不要显示：能远程升级的设备一直显示（「检查更新」由对方自己去查，不靠服务器镜像到的版本）
     static func shown(_ d: DeviceInfo, account: GalaxyAccount) -> Bool {
-        DeviceUpgrade.supported(d) && (!d.updateVersion.isEmpty || account.shownUpgrade(d) != nil)
+        DeviceUpgrade.supported(d)
     }
 
     var body: some View {
@@ -196,13 +196,10 @@ struct UpgradeCard: View {
                 }
             }
             Spacer(minLength: 8)
-            if hasUpdate || running || isFailed(state) {
-                Button(loc(isFailed(state) ? "upgrade.retry" : "upgrade.action")) { account.upgradeDevice(device.id) }
-                    .buttonStyle(CompactProminentButtonStyle())
-                    .disabled(!account.canStartUpgrade(device))
-            } else {
-                InfoButton(text: loc("upgrade.info"))
-            }
+            InfoButton(text: loc("upgrade.info"))
+            Button(loc(isFailed(state) ? "upgrade.retry" : "upgrade.action")) { account.upgradeDevice(device.id) }
+                .buttonStyle(CompactProminentButtonStyle())
+                .disabled(!account.canStartUpgrade(device))
         }
         .padding(.vertical, 4)
         if let line = statusLine(state, hasUpdate: hasUpdate) {
@@ -263,7 +260,7 @@ struct UpgradeCard: View {
             return Line(text: loc("upgrade.failed", e), color: p.danger, icon: "exclamationmark.triangle.fill")
         case nil:
             // 离线时按钮不可用：说明要在线
-            return hasUpdate && !device.online ? Line(text: loc("upgrade.needOnline"), color: p.secondaryText, icon: "powersleep") : nil
+            return !device.online ? Line(text: loc("upgrade.needOnline"), color: p.secondaryText, icon: "powersleep") : nil
         }
     }
 

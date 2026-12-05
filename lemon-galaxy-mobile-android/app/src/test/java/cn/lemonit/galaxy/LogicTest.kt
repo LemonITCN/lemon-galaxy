@@ -121,11 +121,14 @@ class LogicTest {
         // 在线：可点；进行中不可点；失败后（即使服务器已不报新版本）可重试
         val web = d(MockData.DEV_WEB_01)
         assertTrue(RemoteUpgrade.canStart(web, null))
+        // 服务器还没镜像到新版本也能「检查更新」
+        assertTrue(RemoteUpgrade.canStart(web.copy(updateVersion = ""), null))
         assertFalse(RemoteUpgrade.canStart(web, DeviceUpgrade.Requesting("0.1.1")))
         assertFalse(RemoteUpgrade.canStart(web, DeviceUpgrade.Installing("0.1.1")))
         assertFalse(RemoteUpgrade.canStart(web, DeviceUpgrade.Restarting("0.1.1")))
         assertTrue(RemoteUpgrade.canStart(web.copy(updateVersion = ""), DeviceUpgrade.Failed("x")))
-        assertFalse(RemoteUpgrade.canStart(web.copy(updateVersion = ""), DeviceUpgrade.Done("0.1.1", false)))
+        // 升级完了还能再「检查更新」
+        assertTrue(RemoteUpgrade.canStart(web.copy(updateVersion = ""), DeviceUpgrade.Done("0.1.1", false)))
         // 升级完成后服务器又报了更新的版本：详情按「有新版本」显示；已是最新的结果照常显示
         val done = DeviceUpgrade.Done("0.1.1", alreadyLatest = false)
         assertEquals(done, done.shownFor(web.copy(appVersion = "0.1.1", updateVersion = "")))

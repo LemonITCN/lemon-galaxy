@@ -413,8 +413,8 @@ internal static class HostsViews
                 ActionTile("terminal", L.T("connect.terminal"), connectable, () => app.OpenTerminalAsking(id)),
                 ActionTile("folder", L.T("connect.files"), connectable, () => app.OpenSftp(id)),
                 ActionTile("sparkles", L.T("connect.ai"), connectable && app.AiEnabled, () => app.OpenAi(new AgentTarget(AgentTargetKind.Device, id)))));
-            // 有新版本（或正在升级、刚升级完，不管谁发起的）：版本与「升级被控端」，不用先连远程
-            if (UpgradeHub.HasUpdate(d) || (UpgradeHub.Upgradable(d) && app.Upgrades.Shown(d) != null)) col.Add(UpgradeCard(app, d));
+            // 能远程升级的设备一直有：版本与「检查更新」，不用先连远程（服务器镜像新版本最多要等一个检查周期，对方自己会同时问服务器与官网）
+            if (UpgradeHub.Upgradable(d)) col.Add(UpgradeCard(app, d));
         }
         string status;
         // 本机：Windows 上被控由同机的被控服务负责（它在列表里是单独一台被控设备），主控这一条本身不会「在线可被控」，
@@ -500,7 +500,7 @@ internal static class HostsViews
     }
 
     /// <summary>
-    /// 设备详情里的远程升级（docs/auto-update.md）：上面是版本与「升级被控端」，下面是显示的升级状态（不管谁发起的）。
+    /// 设备详情里的远程升级（docs/auto-update.md）：上面是版本与「检查更新」，下面是显示的升级状态（不管谁发起的）。
     /// 点了直接开始，不再确认；离线时按钮不可用；进行中按钮不可用，显示四步、进度那一行与下载进度条；
     /// 完成显示对勾与「已升级到 x」，失败显示警告与原因、按钮变「重试」，结果可以收起。
     /// </summary>
@@ -510,14 +510,17 @@ internal static class HostsViews
         var hasUpdate = UpgradeHub.HasUpdate(d);
         var canStart = app.Upgrades.CanStart(d);
         var title = hasUpdate ? L.T("upgrade.available", d.UpdateVersion) : L.T("upgrade.current", d.AppVersion);
-        string? sub = hasUpdate ? L.T("upgrade.current", d.AppVersion) + (d.Online || s?.Running == true ? "" : " · " + L.T("upgrade.needOnline")) : null;
+        var offline = d.Online || s?.Running == true ? null : L.T("upgrade.needOnline");
+        string? sub = hasUpdate ? L.T("upgrade.current", d.AppVersion) + (offline != null ? " · " + offline : "") : offline;
+        var check = K.PrimaryButton(L.T("upgrade.action"), () => app.Upgrades.Start(d.Id), icon: "refresh", enabled: canStart);
         var close = K.IconButton("close", L.T("common.close"), () => app.Upgrades.Dismiss(d.Id), size: 13);
         UIElement? action = s?.Phase switch
         {
-            ShownPhase.Requesting or ShownPhase.Running or ShownPhase.Restarting => K.PrimaryButton(L.T("upgrade.running"), () => { }, icon: "upCircle", enabled: false),
-            ShownPhase.Failed => K.Row(6, hasUpdate ? K.PrimaryButton(L.T("upgrade.retry"), () => app.Upgrades.Start(d.Id), icon: "refresh", enabled: canStart) : null, close),
-            ShownPhase.Done or ShownPhase.Latest => close,
-            _ => hasUpdate ? K.PrimaryButton(L.T("upgrade.action"), () => app.Upgrades.Start(d.Id), icon: "upCircle", enabled: canStart) : null,
+            ShownPhase.Requesting => K.PrimaryButton(L.T("upgrade.checking"), () => { }, icon: "refresh", enabled: false),
+            ShownPhase.Running or ShownPhase.Restarting => K.PrimaryButton(L.T("upgrade.running"), () => { }, icon: "upCircle", enabled: false),
+            ShownPhase.Failed => K.Row(6, K.PrimaryButton(L.T("upgrade.retry"), () => app.Upgrades.Start(d.Id), icon: "refresh", enabled: canStart), close),
+            ShownPhase.Done or ShownPhase.Latest => K.Row(6, check, close),
+            _ => check,
         };
         var (iconName, iconBrush) = s?.Phase switch
         {

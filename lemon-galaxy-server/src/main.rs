@@ -225,6 +225,10 @@ fn open_data(data_dir: &Path, public_host: Option<&str>) -> anyhow::Result<(db::
         .call_sync(|c| c.query_row("SELECT value FROM settings WHERE key = 'settings'", [], |r| r.get::<_, String>(0)).optional())?
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
+    // 检查更新的间隔默认从 6 小时改成 1 小时（2026-12）：后台保存过设置的服务器存的是旧默认值 6，一并改成 1
+    if settings.update_check_hours == 6 {
+        settings.update_check_hours = 1;
+    }
     if let Some(h) = public_host {
         settings.public_host = h.to_string();
     }

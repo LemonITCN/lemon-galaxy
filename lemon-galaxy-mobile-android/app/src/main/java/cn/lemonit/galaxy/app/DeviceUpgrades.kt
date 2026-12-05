@@ -149,12 +149,12 @@ object RemoteUpgrade {
     fun available(d: DeviceInfo): Boolean = controllable(d) && d.updateVersion.isNotEmpty()
 
     /**
-     * 详情里的「升级被控端」能不能点：有新版本或上次失败了（重试）、设备在线、
-     * 不在进行中（不管谁发起的：本机跟踪的 [local] 或服务器报的状态）。
+     * 详情里的「检查更新」能不能点：能被控、设备在线、不在进行中（不管谁发起的：本机跟踪的 [local] 或服务器报的状态）。
+     * 不看服务器有没有镜像到新版本：对方自己会同时问服务器与官网。
      */
     fun canStart(d: DeviceInfo, local: DeviceUpgrade?): Boolean {
         val state = shown(d, local)
-        return controllable(d) && d.online && state?.running != true && (d.updateVersion.isNotEmpty() || state is DeviceUpgrade.Failed)
+        return controllable(d) && d.online && state?.running != true
     }
 }
 

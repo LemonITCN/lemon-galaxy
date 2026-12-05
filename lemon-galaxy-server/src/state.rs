@@ -47,7 +47,7 @@ impl Default for Settings {
             admin_ip_allowlist: vec![],
             update_source: "github".into(),
             update_github_repo: "LemonITCN/lemon-galaxy".into(),
-            update_check_hours: 6,
+            update_check_hours: 1,
         }
     }
 }

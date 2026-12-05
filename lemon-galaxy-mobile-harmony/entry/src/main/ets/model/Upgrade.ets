@@ -151,9 +151,9 @@ export function upgradeLine(d: DeviceJs, shown: LocalUpgrade): string {
   return parts.join(' · ');
 }
 
-/** 「升级被控端」能不能点：有新版本或上次失败（重试）、在线、不在进行中（不管谁发起的）。 */
+/** 「检查更新」能不能点：能被控、在线、不在进行中（不管谁发起的）。不看服务器有没有镜像到新版本：对方自己会同时问服务器与官网。 */
 export function canStartUpgrade(d: DeviceJs, local: LocalUpgrade | undefined): boolean {
   const s = shownUpgrade(d, local);
   const running = s !== undefined && s.running;
-  return upgradable(d) && d.online && !running && (d.updateVersion.length > 0 || (s !== undefined && s.stage === UpStage.FAILED));
+  return upgradable(d) && d.online && !running;
 }

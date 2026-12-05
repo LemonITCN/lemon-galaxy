@@ -41,7 +41,7 @@ const MAX_STARTS: u32 = 3;
 /// 服务启动后多久第一次检查
 const FIRST_CHECK: Duration = Duration::from_secs(600);
 /// 定时检查的间隔
-const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+const CHECK_EVERY: Duration = Duration::from_secs(3600);
 /// 有人正在远程时隔多久再看一次
 const BUSY_RETRY: Duration = Duration::from_secs(600);
 /// 有人正在远程时最多推迟多久（之后照样更新：被控端自动回连，主控端自动重连）
@@ -970,7 +970,7 @@ fn should_defer(busy: bool, waited: Duration) -> bool {
     busy && waited < MAX_DEFER
 }
 
-/// 服务模式下的定时自动更新：开着「自动更新」时每 6 小时检查一次；有人正在远程就先不重启，过一会再看，
+/// 服务模式下的定时自动更新：开着「自动更新」时每小时检查一次；有人正在远程就先不重启，过一会再看，
 /// 最多推迟 24 小时，之后照样更新（被控端自动回连，主控端自动重连）。`busy` 返回现在有没有活动的远程会话。
 pub(crate) async fn auto_loop(os: Arc<dyn WorkerOs>, dir: PathBuf, busy: Arc<dyn Fn() -> bool + Send + Sync>) {
     tokio::time::sleep(FIRST_CHECK).await;

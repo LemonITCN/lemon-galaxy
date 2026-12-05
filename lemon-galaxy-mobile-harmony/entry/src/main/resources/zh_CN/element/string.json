@@ -2882,7 +2882,7 @@
     },
     {
       "name": "upgrade_action",
-      "value": "升级被控端"
+      "value": "检查更新"
     },
     {
       "name": "upgrade_badge",
@@ -2946,7 +2946,7 @@
     },
     {
       "name": "upgrade_need_online",
-      "value": "设备在线时才能升级"
+      "value": "设备在线时才能检查更新"
     },
     {
       "name": "upgrade_new_version",
@@ -2954,7 +2954,7 @@
     },
     {
       "name": "upgrade_requesting",
-      "value": "正在请求升级"
+      "value": "正在检查更新"
     },
     {
       "name": "upgrade_restarting_detail",

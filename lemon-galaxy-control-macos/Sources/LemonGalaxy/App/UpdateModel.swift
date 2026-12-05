@@ -40,7 +40,7 @@ final class UpdateModel: ObservableObject {
     static let component = "control"
     static let platform = "macos"
     /// 自动检查的间隔
-    static let checkInterval: Double = 6 * 3600
+    static let checkInterval: Double = 3600
     /// 计划、启动成功标记、结果、不再自动下载的版本（只有本用户能读写）
     static var stateDir: URL { AppModel.dataDir.appendingPathComponent("update", isDirectory: true) }
     /// 下载的安装包（不放「下载」文件夹）

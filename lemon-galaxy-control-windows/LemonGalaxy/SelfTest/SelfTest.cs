@@ -1736,7 +1736,7 @@ internal static class SelfTest
         app.Selection = "dev:dev-nas";
         app.Nav.Notify();
         Shot($"{prefix}-1b-hosts-upgrade-offline");
-        Expect(ButtonIn(root, "UpgradeCard", L.T("upgrade.action")) is { IsEnabled: false }, "离线设备的「升级被控端」应不可用");
+        Expect(ButtonIn(root, "UpgradeCard", L.T("upgrade.action")) is { IsEnabled: false }, "离线设备的「检查更新」应不可用");
         Expect(AllText(root).Any(t => t.Contains(L.T("upgrade.needOnline"))), "离线设备没有提示要在线");
 
         // 3. 在线设备：点了直接开始，不弹确认；对方拒绝时就地显示原因（正在看详情，不再弹提示）
@@ -1744,12 +1744,12 @@ internal static class SelfTest
         app.Nav.Notify();
         Shot($"{prefix}-1c-hosts-upgrade-available");
         var start = ButtonIn(root, "UpgradeCard", L.T("upgrade.action"));
-        Expect(start is { IsEnabled: true }, "在线设备的「升级被控端」应可用");
+        Expect(start is { IsEnabled: true }, "在线设备的「检查更新」应可用");
         Expect(Shows(L.T("upgrade.available", v)) && AllText(root).Any(t => t.StartsWith(L.T("upgrade.current", "0.1.0.68"), StringComparison.Ordinal)), "详情里没有当前版本与新版本");
         var refusal = zh ? "对方的被控端不支持远程升级（版本太旧）" : "The host does not support remote updates (version too old)";
         mock.UpgradeFailure = refusal;
         start?.PerformClick();
-        Expect(app.Modal == null, "点了「升级被控端」不应再弹确认");
+        Expect(app.Modal == null, "点了「检查更新」不应再弹确认");
         Expect(up.IsRunning("dev-build"), "点了之后没有进入升级中");
         Wait("远程升级失败", () => up.Of("dev-build") is { Phase: UpgradePhase.Failed });
         Shot($"{prefix}-1d-hosts-upgrade-failed");
@@ -1790,7 +1790,21 @@ internal static class SelfTest
         Expect(app.CurrentToast == null, "正在看这台设备的详情时不应再弹提示");
         up.Dismiss("dev-build");
         Settle(root, WindowSize);
-        Expect(FindNamed<FrameworkElement>(root, "UpgradeCard") == null, "已是最新的设备收起结果后不应再显示升级卡片");
+        Expect(ButtonIn(root, "UpgradeCard", L.T("upgrade.action")) is { IsEnabled: true } && !Shows(L.T("upgrade.done", v)), "收起结果后应只剩可用的「检查更新」");
+
+        // 4b. 服务器还没镜像到新版本（列表里没有「可升级」）的在线设备：照样有「检查更新」，对方查了已是最新就显示当前版本
+        app.Selection = "dev:dev-gpu";
+        app.Nav.Notify();
+        Settle(root, WindowSize);
+        var check = ButtonIn(root, "UpgradeCard", L.T("upgrade.action"));
+        Expect(check is { IsEnabled: true }, "没有新版本的在线设备也应有可用的「检查更新」");
+        check?.PerformClick();
+        Wait("检查更新：已是最新", () => up.Of("dev-gpu") is { Phase: UpgradePhase.Done, AlreadyLatest: true });
+        Settle(root, WindowSize);
+        Shot($"{prefix}-1g2-hosts-check-latest");
+        Expect(Shows(L.T("upgrade.latest", Dev("dev-gpu").AppVersion)), "检查更新后没有显示「已是最新」");
+        Expect(ButtonIn(root, "UpgradeCard", L.T("upgrade.action")) is { IsEnabled: true }, "已是最新后应还能再检查");
+        up.Dismiss("dev-gpu");
 
         // 5. 不在看那台设备时结束：弹一条提示
         app.Selection = null;
@@ -1831,7 +1845,7 @@ internal static class SelfTest
                 _ => ShownPhase.Failed,
             };
             Expect(shown?.Phase == want, $"服务器升级状态显示不对：{caseName} → {shown?.Phase}");
-            Expect(up.CanStart(dev) == (info.Stage == DeviceUpdateStage.Failed), $"{caseName}：「升级被控端」可不可用不对（进行中不管谁发起的都不可用）");
+            Expect(up.CanStart(dev) == (info.Stage == DeviceUpdateStage.Failed), $"{caseName}：「检查更新」可不可用不对（进行中不管谁发起的都不可用）");
             // 列表与概览
             app.Selection = null;
             app.Nav.Notify();
@@ -1887,7 +1901,7 @@ internal static class SelfTest
         up.Dismiss("dev-build");
         Settle(root, WindowSize);
         Expect(up.Shown(Dev("dev-build")) == null, "收起后服务器报的结果不应再显示");
-        Expect(FindNamed<FrameworkElement>(root, "UpgradeCard") == null, "收起后（已是最新）不应再显示升级卡片");
+        Expect(ButtonIn(root, "UpgradeCard", L.T("upgrade.action")) is { IsEnabled: true }, "收起后应只剩可用的「检查更新」");
         mock.SetUpdateState("dev-build", null);
         Wait("清掉服务器升级状态", () => app.Device("dev-build")?.UpdateState == null);
         ClearToast(app);

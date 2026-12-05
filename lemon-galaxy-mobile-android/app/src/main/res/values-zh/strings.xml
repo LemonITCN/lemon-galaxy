@@ -584,16 +584,16 @@
     <!-- 远程升级被控端 -->
     <string name="upgrade_badge">可升级</string>
     <string name="upgrade_badge_running">升级中</string>
-    <string name="upgrade_action">升级被控端</string>
+    <string name="upgrade_action">检查更新</string>
     <string name="upgrade_new_version">新版本 %1$s</string>
-    <string name="upgrade_requesting">正在请求升级</string>
+    <string name="upgrade_requesting">正在检查更新</string>
     <string name="upgrade_installing">正在升级到 %1$s</string>
     <string name="upgrade_restarting_detail">对方已断开，正在替换并重启</string>
     <string name="upgrade_done">已升级到 %1$s</string>
     <string name="upgrade_done_plain">已升级</string>
     <string name="upgrade_latest">已是最新版本</string>
     <string name="upgrade_failed_reason">升级失败：%1$s</string>
-    <string name="upgrade_need_online">设备在线时才能升级</string>
+    <string name="upgrade_need_online">设备在线时才能检查更新</string>
     <string name="upgrade_badge_percent">升级中 %1$d%%</string>
     <string name="upgrade_badge_restarting">正在重启</string>
     <string name="upgrade_badge_done">已升级</string>

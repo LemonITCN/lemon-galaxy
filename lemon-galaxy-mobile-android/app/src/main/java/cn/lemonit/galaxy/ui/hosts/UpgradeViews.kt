@@ -68,12 +68,13 @@ fun UpgradeBadge(device: DeviceInfo, upgrade: DeviceUpgrade?, modifier: Modifier
     Pill(text, color, modifier.testTag("upgrade_badge"))
 }
 
-/** 详情里要不要显示升级卡片：能被控，且有新版本或有要显示的升级状态（[upgrade] 是本机跟踪的）。 */
+/** 详情里要不要显示升级卡片：能被控就显示（[upgrade] 留着给调用方，不再参与判断）。 */
 fun showUpgradeCard(device: DeviceInfo, upgrade: DeviceUpgrade?): Boolean =
-    RemoteUpgrade.controllable(device) && (device.updateVersion.isNotEmpty() || RemoteUpgrade.shown(device, upgrade) != null)
+    // 能被控的设备一直显示（「检查更新」由对方自己去查，不靠服务器镜像到的版本）
+    RemoteUpgrade.controllable(device)
 
 /**
- * 设备详情里的升级卡片。上半：版本图标、「新版本 x / 当前版本 y」、右侧「升级被控端」（进行中不可点，失败后变「重试」）。
+ * 设备详情里的升级卡片。上半：版本图标、「新版本 x / 当前版本 y」、右侧「检查更新」（进行中不可点，失败后变「重试」）。
  * 有状态时下半：进行中显示四步（下载 → 安装 → 重启 → 以新版本上线）、一行进度文字（「升级到 x · 正在下载 … · 约剩 9 秒」）
  * 与下载进度条；完成、失败、已是最新、离线各一行带图标的说明。点了直接开始（不再确认），[upgrade] 是本机跟踪的状态。
  */
@@ -83,7 +84,7 @@ fun UpgradeCard(device: DeviceInfo, upgrade: DeviceUpgrade?, onUpgrade: () -> Un
     val hasUpdate = device.updateVersion.isNotEmpty()
     val running = state?.running == true
     val failed = state is DeviceUpgrade.Failed
-    val line = statusLine(device, state, hasUpdate)
+    val line = statusLine(device, state)
     val c = Galaxy.colors
     Column(
         modifier
@@ -119,7 +120,7 @@ fun UpgradeCard(device: DeviceInfo, upgrade: DeviceUpgrade?, onUpgrade: () -> Un
                     Text(stringResource(R.string.update_idle, device.appVersion), style = Galaxy.type.footnote, color = c.secondaryLabel, maxLines = 1)
                 }
             }
-            if (hasUpdate || running || failed) {
+            run {
                 Spacer(Modifier.width(8.dp))
                 IosButton(
                     stringResource(if (failed) R.string.retry else R.string.upgrade_action),
@@ -164,7 +165,7 @@ fun UpgradeCard(device: DeviceInfo, upgrade: DeviceUpgrade?, onUpgrade: () -> Un
 private class StatusLine(val text: String, val color: Color, val icon: ImageVector? = null, val filledCheck: Boolean = false)
 
 @Composable
-private fun statusLine(device: DeviceInfo, state: DeviceUpgrade?, hasUpdate: Boolean): StatusLine? {
+private fun statusLine(device: DeviceInfo, state: DeviceUpgrade?): StatusLine? {
     val c = Galaxy.colors
     return when (state) {
         is DeviceUpgrade.Requesting, is DeviceUpgrade.Installing -> {
@@ -195,7 +196,7 @@ private fun statusLine(device: DeviceInfo, state: DeviceUpgrade?, hasUpdate: Boo
         }
         is DeviceUpgrade.Failed -> StatusLine(stringResource(R.string.upgrade_failed_reason, state.reason), c.red, Lucide.TriangleAlert)
         // 离线时按钮不可用：说明要在线
-        null -> if (hasUpdate && !device.online) StatusLine(stringResource(R.string.upgrade_need_online), c.secondaryLabel, Lucide.Power) else null
+        null -> if (!device.online) StatusLine(stringResource(R.string.upgrade_need_online), c.secondaryLabel, Lucide.Power) else null
     }
 }
 

@@ -588,16 +588,16 @@
     <!-- 远程升级被控端 -->
     <string name="upgrade_badge">New version</string>
     <string name="upgrade_badge_running">Upgrading</string>
-    <string name="upgrade_action">Upgrade</string>
+    <string name="upgrade_action">Check for updates</string>
     <string name="upgrade_new_version">New version %1$s</string>
-    <string name="upgrade_requesting">Requesting upgrade</string>
+    <string name="upgrade_requesting">Checking for updates</string>
     <string name="upgrade_installing">Upgrading to %1$s</string>
     <string name="upgrade_restarting_detail">Disconnected, replacing files and restarting</string>
     <string name="upgrade_done">Upgraded to %1$s</string>
     <string name="upgrade_done_plain">Upgraded</string>
     <string name="upgrade_latest">Already up to date</string>
     <string name="upgrade_failed_reason">Upgrade failed: %1$s</string>
-    <string name="upgrade_need_online">The device must be online to upgrade it</string>
+    <string name="upgrade_need_online">The device must be online to check for updates</string>
     <string name="upgrade_badge_percent">Upgrading %1$d%%</string>
     <string name="upgrade_badge_restarting">Restarting</string>
     <string name="upgrade_badge_done">Upgraded</string>

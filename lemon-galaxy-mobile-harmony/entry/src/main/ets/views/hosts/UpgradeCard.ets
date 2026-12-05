@@ -34,7 +34,8 @@ export struct UpgradeCard {
 
   private visible(): boolean {
     const d = this.device();
-    return d !== null && upgradable(d) && (d.updateVersion.length > 0 || this.shown() !== undefined);
+    // 能被控的设备一直显示（「检查更新」由对方自己去查，不靠服务器镜像到的版本）
+    return d !== null && upgradable(d);
   }
 
   @Builder
@@ -61,16 +62,18 @@ export struct UpgradeCard {
   build() {
     if (this.visible()) {
       Column() {
-        SectionHeader({ text: t('upgrade_action') })
+        SectionHeader({ text: t('about_version') })
         Column() {
         Column({ space: 12 }) {
           Row({ space: 12 }) {
             IconTile({ d: Lucide.arrowUp, color: theme.c.accent })
             Column({ space: 2 }) {
-              Text(this.device()!.updateVersion.length > 0 ? t('upgrade_new_version', this.device()!.updateVersion) : t('upgrade_action'))
+              Text(this.device()!.updateVersion.length > 0 ? t('upgrade_new_version', this.device()!.updateVersion) : t('update_idle', this.device()!.appVersion))
                 .fontSize(Type.body).fontColor(theme.c.label)
-              Text(t('about_version') + ' ' + this.device()!.appVersion)
-                .fontSize(Type.subheadline).fontColor(theme.c.secondaryLabel)
+              if (this.device()!.updateVersion.length > 0) {
+                Text(t('update_idle', this.device()!.appVersion))
+                  .fontSize(Type.subheadline).fontColor(theme.c.secondaryLabel)
+              }
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
