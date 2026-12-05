@@ -788,6 +788,21 @@ class ScreenshotTest {
     @Test @Config(qualifiers = PHONE_LAND_ZH)
     fun remotePanelShortcutsMacZhLight() = remote(false, "remote_panel_shortcuts_mac", panel = RemotePanel.SHORTCUTS, edit = { it.copy(platform = cn.lemonit.galaxy.core.bridge.Platform.MACOS) })
 
+    /** 被控端是 Mac：侧边菜单为显示器、键盘、所有窗口、更多 */
+    @Test @Config(qualifiers = PHONE_LAND_ZH)
+    fun remoteMenuMacZhDark() = remote(true, "remote_menu_mac", menu = true, displays = threeDisplays, edit = { it.copy(platform = cn.lemonit.galaxy.core.bridge.Platform.MACOS) })
+
+    /** 被控端是 Mac：「更多」里是操作方式、快捷键、工具、断开 */
+    @Test @Config(qualifiers = PHONE_LAND_ZH)
+    fun remotePanelMoreMacZhDark() = remote(true, "remote_panel_more_mac", panel = RemotePanel.MORE, edit = { it.copy(platform = cn.lemonit.galaxy.core.bridge.Platform.MACOS) })
+
+    @Test @Config(qualifiers = PHONE_LAND_EN)
+    fun remotePanelMoreMacEnLight() = remote(false, "remote_panel_more_mac", panel = RemotePanel.MORE, edit = { it.copy(platform = cn.lemonit.galaxy.core.bridge.Platform.MACOS) })
+
+    /** 被控端是 Mac：从「更多」进的工具，标题左边带返回 */
+    @Test @Config(qualifiers = PHONE_LAND_ZH)
+    fun remotePanelToolsMacZhDark() = remote(true, "remote_panel_tools_mac", panel = RemotePanel.TOOLS, edit = { it.copy(platform = cn.lemonit.galaxy.core.bridge.Platform.MACOS) })
+
     /** 二级面板：工具（声音开、隐私屏关） */
     @Test @Config(qualifiers = PHONE_LAND_ZH)
     fun remotePanelToolsZhDark() = remote(true, "remote_panel_tools", panel = RemotePanel.TOOLS)

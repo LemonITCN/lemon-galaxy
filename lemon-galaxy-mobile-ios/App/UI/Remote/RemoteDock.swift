@@ -70,7 +70,8 @@ struct RemoteDock: View {
         let panelW = DockLayout.panelMaxWidth(containerW: size.width - insets.leading - insets.trailing)
         return HStack(spacing: 8) {
             if let p = panel {
-                DockPanelView(panel: p, session: session, actions: actions, portrait: size.height > size.width, onClose: { panel = nil })
+                DockPanelView(panel: p, session: session, actions: actions, portrait: size.height > size.width,
+                              onPanel: { panel = $0 }, onClose: { panel = nil })
                     .frame(width: panelW)
                     .frame(maxHeight: availH - 4)
                     .transition(.opacity.combined(with: .offset(x: 24)))

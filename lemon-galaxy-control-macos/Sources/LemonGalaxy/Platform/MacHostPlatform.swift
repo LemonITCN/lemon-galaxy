@@ -17,6 +17,8 @@ import Carbon.HIToolbox
 final class MacHostPlatform: HostPlatform, @unchecked Sendable {
     private let lock = NSLock()
     private var captures: [UInt32: ScreenCapture] = [:]
+    /// 刚停下、系统还在收尾的截屏：同一块屏马上又要开时先等它停完（主控端返回再进远程桌面就是这个时序）
+    private var stopping: [UInt32: DispatchSemaphore] = [:]
     private var lastDisplay: UInt32 = CGMainDisplayID()
     private let injector = InputInjector()
     private var audio: AudioCapture?
@@ -98,6 +100,10 @@ final class MacHostPlatform: HostPlatform, @unchecked Sendable {
             return nil
         }
         stopCapture(displayId: displayId)
+        // 上一次的截屏还没停完时新开的常常一帧都不出（主控端等不到画面，以前要断开整条连接重连才好）：最多等 2 秒
+        if let prev = lock.locked({ stopping[displayId] }), prev.wait(timeout: .now() + 2) == .timedOut {
+            NSLog("LemonGalaxy: 上一次截屏 2 秒还没停完，照常开始新的")
+        }
         let cap = ScreenCapture(displayId: displayId, options: options, sink: sink)
         lock.locked { captures[displayId] = cap; lastDisplay = displayId }
         let sem = DispatchSemaphore(value: 0)
@@ -131,7 +137,14 @@ final class MacHostPlatform: HostPlatform, @unchecked Sendable {
 
     func stopCapture(displayId: UInt32) {
         let cap = lock.locked { captures.removeValue(forKey: displayId) }
-        cap?.stop()
+        guard let cap else { return }
+        let done = DispatchSemaphore(value: 0)
+        lock.locked { stopping[displayId] = done }
+        cap.stop { [weak self] in
+            // 放行所有在等的，再去掉登记（之后新的停止会登记新的）
+            done.signal()
+            self?.lock.locked { if self?.stopping[displayId] === done { self?.stopping[displayId] = nil } }
+        }
     }
 
     func requestKeyframe(displayId: UInt32) { lock.locked { captures[displayId] }?.requestKeyframe() }
@@ -421,7 +434,8 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    func stop() {
+    /// 停止截屏；`done` 在系统真正停完后调用
+    func stop(done: (@Sendable () -> Void)? = nil) {
         let s = stream
         stream = nil
         let (r, shapes) = cursorLock.locked { () -> (CursorReporter?, CursorShapeReporter?) in
@@ -431,7 +445,10 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         r?.stop()
         shapes?.stop()
-        Task { try? await s?.stopCapture() }
+        Task {
+            try? await s?.stopCapture()
+            done?()
+        }
         encoder?.invalidate()
         encoder = nil
     }
@@ -1014,7 +1031,7 @@ final class InputInjector {
             guard let code = HIDKeyMap.macKeyCode(forHID: usage) else { return }
             updateFlags(code: code, down: down)
             let ev = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)
-            ev?.flags = flags
+            ev?.flags = flags.union(Self.keyFlags(code))
             post(ev)
         case .text(let text):
             typeText(text)
@@ -1033,6 +1050,21 @@ final class InputInjector {
             case .winKey: chord([kVK_Command], kVK_Space)                                       // 聚焦搜索
             case .showDesktop: chord([kVK_Command], kVK_F3)
             }
+        }
+    }
+
+    /// 真实键盘按这些键时系统自带的标志：方向键带「小键盘」与「Fn」，功能键、Home/End/翻页/向前删除带「Fn」。
+    /// 系统快捷键按这些标志匹配（调度中心 ⌃↑、应用窗口 ⌃↓、切换桌面 ⌃← ⌃→ 记的都是 ⌃ + Fn + 方向键），不带就不认
+    static func keyFlags(_ code: Int) -> CGEventFlags {
+        switch code {
+        case kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow, kVK_RightArrow:
+            return [.maskNumericPad, .maskSecondaryFn]
+        case kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12,
+             kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
+             kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown, kVK_ForwardDelete, kVK_Help:
+            return .maskSecondaryFn
+        default:
+            return []
         }
     }
 

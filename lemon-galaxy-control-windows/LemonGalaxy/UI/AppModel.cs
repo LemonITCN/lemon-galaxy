@@ -366,6 +366,14 @@ internal sealed class AppModel
         return t;
     }
 
+    /// <summary>断开并丢掉这台设备的会话（远程桌面第一次打开就失败时：复用的会话可能已经不通，下次 Peer() 建新连接）</summary>
+    public void DropPeer(string deviceId)
+    {
+        if (!peers.TryGetValue(deviceId, out var p)) return;
+        peers.Remove(deviceId);
+        try { p.Session.Disconnect(); } catch { }
+    }
+
     private async Task<PeerConnection> ConnectPeer(string deviceId)
     {
         try

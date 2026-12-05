@@ -8,7 +8,8 @@ use std::time::Duration;
 pub fn transport() -> quinn::TransportConfig {
     let mut t = quinn::TransportConfig::default();
     t.max_idle_timeout(Some(Duration::from_secs(30).try_into().expect("idle")));
-    t.keep_alive_interval(Some(Duration::from_secs(5)));
+    // 保活 3 秒一次：主控端的连接看门狗 10 秒收不到包就断开重连（galaxy-client session.rs）
+    t.keep_alive_interval(Some(Duration::from_secs(3)));
     t.max_concurrent_bidi_streams(512u32.into());
     t.max_concurrent_uni_streams(256u32.into());
     t.datagram_receive_buffer_size(Some(8 << 20));

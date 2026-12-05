@@ -21,7 +21,8 @@ struct RemoteCanvasHost: UIViewRepresentable {
 
 /// 右侧菜单的二级面板
 enum RemotePanel: Equatable {
-    case display, shortcuts, tools
+    /// more：被控是 Mac 时的「更多」（操作方式、快捷键、工具、断开）
+    case display, shortcuts, tools, more
 }
 
 /// 右侧菜单里要由画面层处理的操作（其余直接调 RemoteSession）

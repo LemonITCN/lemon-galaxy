@@ -45,12 +45,24 @@ impl Connector {
         self.lan.lookup(d, Duration::from_secs(45)).is_some()
     }
 
+    /// 连接自己账号下的设备。
+    ///
+    /// 信令没连着（手机刚回到前台、刚换网络、刚断过在等退避）时先叫醒它马上重连，等服务器最多 10 秒；
+    /// 以前只等 2 秒就当「服务器不可达」改走局域网离线连接，不在同一局域网时必然失败，报「局域网内也没有找到该设备」。
+    /// 只有服务器一直连不上、而局域网里看得到对方时才走局域网离线连接（对方此时多半也连不上服务器）
     pub async fn connect(self: &Arc<Self>, device: DeviceId) -> Result<Arc<PeerSession>> {
-        if !self.signal.is_connected() && !self.signal.wait_connected(Duration::from_secs(2)).await {
-            // 服务器不可达：局域网离线连接
-            return self.connect_offline(device).await;
+        if !self.signal.is_connected() {
+            self.signal.kick();
+            let me = self.clone();
+            tokio::spawn(async move { me.lan.query(me.lan_key, Some(device)).await });
+            if !self.signal.wait_connected(crate::signal::CONNECT_WAIT).await {
+                if self.lan.lookup(&device, Duration::from_secs(600)).is_some() {
+                    return self.connect_offline(device).await;
+                }
+                return Err(ClientError::Network("连不上服务器，请检查网络".into()));
+            }
         }
-        self.establish(Some(device), ConnMode::Control, None).await
+        self.establish_retry(Some(device), ConnMode::Control, None).await
     }
 
     /// 服务器不可达时直接在局域网里连接（双方凭本地缓存的账号公钥与设备证书认证，没有服务器票据）。
@@ -132,10 +144,25 @@ impl Connector {
 
     pub async fn connect_assist(self: &Arc<Self>, device_code: &str, code: &str) -> Result<Arc<PeerSession>> {
         let dc: String = device_code.chars().filter(|c| c.is_ascii_digit()).collect();
-        self.establish(None, ConnMode::Assist, Some(AssistSecret { code: code.to_string(), device_code: dc })).await
+        self.establish_retry(None, ConnMode::Assist, Some(AssistSecret { code: code.to_string(), device_code: dc })).await
     }
 
-    async fn establish(self: &Arc<Self>, target: Option<DeviceId>, mode: ConnMode, assist: Option<AssistSecret>) -> Result<Arc<PeerSession>> {
+    /// 建立连接；对方没收到来连通知（它的信令刚好在重连）、或直连和中转一时都没通时，换一次新连接再试一次
+    /// 临时协助不重试（对方要在弹窗里点允许，重试会再弹一次）
+    async fn establish_retry(self: &Arc<Self>, target: Option<DeviceId>, mode: ConnMode, assist: Option<AssistSecret>) -> Result<Arc<PeerSession>> {
+        if assist.is_some() {
+            return self.establish(target, mode, assist).await.map_err(Attempt::into_error);
+        }
+        match self.establish(target, mode, None).await {
+            Err(Attempt::Retry(e)) => {
+                tracing::info!("连接没成功（{e}），换一次新连接再试");
+                self.establish(target, mode, None).await.map_err(Attempt::into_error)
+            }
+            r => r.map_err(Attempt::into_error),
+        }
+    }
+
+    async fn establish(self: &Arc<Self>, target: Option<DeviceId>, mode: ConnMode, assist: Option<AssistSecret>) -> std::result::Result<Arc<PeerSession>, Attempt> {
         // 先查一轮局域网，和信令并行
         if let Some(t) = target {
             let me = self.clone();
@@ -149,12 +176,16 @@ impl Connector {
         let t0 = std::time::Instant::now();
         let ok = self.signal.request_connect(target, mode, assist.as_ref().map(|a| a.device_code.clone())).await?;
         let WsMsg::ConnectOk { conn_id, target: tdev, ticket, ticket_sig, relay_token, same_public_ip, .. } = ok else {
-            return Err(ClientError::Protocol("信令应答错误".into()));
+            return Err(ClientError::Protocol("信令应答错误".into()).into());
         };
         let token: [u8; 16] = relay_token.as_slice().try_into().map_err(|_| ClientError::Protocol("中转令牌错误".into()))?;
         let tag = galaxy_crypto::conn_tag(&conn_id.0);
         let peer = self.ms.add_peer(tdev, tag, Some(token));
         let (stop_tx, stop_rx) = watch::channel(false);
+        // 对方收到来连通知后马上发候选：一直没有说明通知没送到（对方信令刚好断了在重连），这次连接不会成
+        let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // 对方回了「连接关闭」（关了远程、没开临时协助）：不用再等
+        let refused = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         // 对方的候选
         {
@@ -162,12 +193,20 @@ impl Connector {
             let ms = self.ms.clone();
             let peer = peer.clone();
             let mut stop = stop_rx.clone();
+            let answered = answered.clone();
+            let refused = refused.clone();
             tokio::spawn(async move {
                 loop {
                     tokio::select! {
                         m = sub.recv() => match m {
-                            Ok(WsMsg::Candidates { conn_id: c, items }) if c == conn_id => ms.add_candidates(&peer, &items),
-                            Ok(WsMsg::ConnClose { conn_id: c }) if c == conn_id => break,
+                            Ok(WsMsg::Candidates { conn_id: c, items }) if c == conn_id => {
+                                answered.store(true, std::sync::atomic::Ordering::SeqCst);
+                                ms.add_candidates(&peer, &items)
+                            }
+                            Ok(WsMsg::ConnClose { conn_id: c }) if c == conn_id => {
+                                refused.store(true, std::sync::atomic::Ordering::SeqCst);
+                                break;
+                            }
                             Ok(_) => {}
                             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                             Err(_) => break,
@@ -221,6 +260,20 @@ impl Connector {
         tokio::spawn(galaxy_net::relay_tcp::relay_fallback(self.ms.clone(), peer.clone(), self.server.clone(), token, stop_rx.clone()));
         self.ms.spawn_prober(peer.clone(), stop_rx.clone());
 
+        // 等对方应答（发来候选）：服务器在线表里它在线，来连通知却可能没送到（它的信令刚断、正在重连）
+        let answer_by = tokio::time::Instant::now() + ANSWER_WAIT;
+        while !answered.load(std::sync::atomic::Ordering::SeqCst) && tokio::time::Instant::now() < answer_by {
+            if refused.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = stop_tx.send(true);
+                return Err(Attempt::Fail(ClientError::Permission(if mode == ConnMode::Assist { "对方没有开启临时协助".into() } else { "对方已禁止远程".into() })));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if !answered.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = stop_tx.send(true);
+            self.signal.send(WsMsg::ConnClose { conn_id });
+            return Err(Attempt::Retry(ClientError::Network("对方没有应答连接请求".into())));
+        }
         // 等到有任何可用路径（最多 8 秒），再发起 QUIC
         let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
         while !self.ms.has_path(&peer) && tokio::time::Instant::now() < deadline {
@@ -228,15 +281,17 @@ impl Connector {
         }
         tracing::debug!("路径就绪={} {:?} {:?}", self.ms.has_path(&peer), t0.elapsed(), peer.current_path());
         let connecting = self.ep.connect(peer.virt, "lemon-galaxy").map_err(|e| ClientError::Network(e.to_string()))?;
-        let conn = match tokio::time::timeout(Duration::from_secs(20), connecting).await {
+        let conn = match tokio::time::timeout(Duration::from_secs(15), connecting).await {
             Ok(Ok(c)) => c,
             Ok(Err(e)) => {
                 let _ = stop_tx.send(true);
-                return Err(ClientError::Network(format!("无法建立连接：{e}")));
+                self.signal.send(WsMsg::ConnClose { conn_id });
+                return Err(Attempt::Retry(ClientError::Network(format!("无法建立连接：{e}"))));
             }
             Err(_) => {
                 let _ = stop_tx.send(true);
-                return Err(ClientError::Network("连接超时：直连和中转都不通".into()));
+                self.signal.send(WsMsg::ConnClose { conn_id });
+                return Err(Attempt::Retry(ClientError::Network("连接超时：直连和中转都不通".into())));
             }
         };
 
@@ -260,12 +315,35 @@ impl Connector {
                 conn.close(1u32.into(), b"auth");
                 let _ = stop_tx.send(true);
                 self.signal.send(WsMsg::ConnClose { conn_id });
-                return Err(e.into());
+                return Err(Attempt::Fail(e.into()));
             }
         };
         let session = PeerSession::new(conn, est.ack, tdev, Some(conn_id), (est.send, est.recv), self.ms.clone(), peer.clone(), stop_tx, Some(self.signal.clone()));
         tracing::info!("已连接 {}，路径 {:?}", tdev.short(), session.path().kind);
         let _ = PathKind::Connecting;
         Ok(session)
+    }
+}
+
+/// 被控端收到来连通知后马上发候选，多久没收到就当通知没送到
+const ANSWER_WAIT: Duration = Duration::from_secs(6);
+
+/// 一次建立连接的结果：Retry 是换一次新连接可能就好的（对方没应答、路径没通），Fail 是再试也一样的（权限、认证）
+enum Attempt {
+    Retry(ClientError),
+    Fail(ClientError),
+}
+
+impl Attempt {
+    fn into_error(self) -> ClientError {
+        match self {
+            Attempt::Retry(e) | Attempt::Fail(e) => e,
+        }
+    }
+}
+
+impl From<ClientError> for Attempt {
+    fn from(e: ClientError) -> Self {
+        Attempt::Fail(e)
     }
 }

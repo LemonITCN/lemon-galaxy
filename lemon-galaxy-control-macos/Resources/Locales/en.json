@@ -282,6 +282,7 @@
   "remote.quality.custom": "Custom",
   "remote.fps": "Frame rate",
   "remote.bitrate": "Bitrate",
+  "remote.allWindows": "All windows (Mission Control)",
   "remote.lock": "Lock remote screen",
   "remote.keys": "Shortcuts",
   "remote.commandAsCtrl": "Use Command as Ctrl",

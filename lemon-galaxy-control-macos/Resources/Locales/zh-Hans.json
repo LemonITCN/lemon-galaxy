@@ -282,6 +282,7 @@
   "remote.quality.custom": "自定义",
   "remote.fps": "帧率",
   "remote.bitrate": "码率",
+  "remote.allWindows": "所有窗口（调度中心）",
   "remote.lock": "锁定对方屏幕",
   "remote.keys": "快捷键",
   "remote.commandAsCtrl": "Command 当 Ctrl 用",

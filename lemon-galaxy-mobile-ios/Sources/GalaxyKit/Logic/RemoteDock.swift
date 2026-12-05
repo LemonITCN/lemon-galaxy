@@ -60,9 +60,9 @@ public enum DockLayout {
     }
 
     /// 竖排菜单每项的高度：按可用高度均分，夹在 36…54 之间（菜单不滚动）
-    public static func railItemHeight(available: CGFloat, multiDisplay: Bool) -> CGFloat {
+    public static func railItemHeight(available: CGFloat, multiDisplay: Bool, items: Int = railItems) -> CGFloat {
         let fixed = railFixed + (multiDisplay ? railSwitcher : 0)
-        return min(max((available - fixed) / CGFloat(railItems), 36), 54)
+        return min(max((available - fixed) / CGFloat(max(items, 1)), 36), 54)
     }
 
     /// 二级面板最大宽度

@@ -317,6 +317,9 @@
     <string name="rd_zoom_level">缩放 %1$d%%</string>
     <string name="rd_mode_touch_hint">点哪里点哪里 · 长按右键 · 拖动为拖拽</string>
     <string name="rd_mode_mouse_hint">滑动移动光标 · 轻点单击 · 双指轻点右键</string>
+    <string name="rd_more">更多</string>
+    <string name="rd_all_windows">所有窗口</string>
+    <string name="rd_all_windows_desc">查看所有窗口和桌面（调度中心，⌃↑）</string>
     <string name="rd_tools">工具</string>
     <string name="rd_files">文件</string>
     <string name="rd_view">视图</string>

@@ -371,12 +371,19 @@ impl MagicSock {
         }
     }
 
-    /// 只有当前登记的还是这个对端对象时才移除（延迟清理时别误删之后新建的连接）。
-    pub fn remove_peer_if_same(&self, device: &DeviceId, peer: &Arc<Peer>) {
+    /// 只有当前登记的还是这个对端对象、而且还是 `conn_tag` 那一次连接时才移除（延迟清理时别误删之后新建的连接）。
+    /// 同一台设备的新连接复用同一个对端对象、只换连接标记：以前只比对象，断开后一秒多内重连，
+    /// 旧连接的延迟清理会把新连接的路径整个拆掉，新连接就一直连不上
+    pub fn remove_peer_if_same(&self, device: &DeviceId, peer: &Arc<Peer>, conn_tag: [u8; 8]) {
         let same = self.inner.peers_by_device.read().get(device).map(|p| Arc::ptr_eq(p, peer)).unwrap_or(false);
-        if same {
+        if same && peer.state.lock().conn_tag == conn_tag {
             self.remove_peer(device);
         }
+    }
+
+    /// 对端当前这一次连接的标记
+    pub fn conn_tag(&self, peer: &Arc<Peer>) -> [u8; 8] {
+        peer.state.lock().conn_tag
     }
 
     /// 加入对端候选地址。

@@ -199,6 +199,9 @@ internal sealed partial class RemoteTab : TabModel
     public DisplayInfo? Display => Displays.FirstOrDefault(d => d.Id == DisplayId);
     public Platform Platform => Peer?.Info.Platform ?? App.Device(DeviceId ?? "")?.Platform ?? Platform.Windows;
 
+    /// <summary>第一次打开失败后已经用新连接自动重试过（只试一次）</summary>
+    private bool firstRetryUsed;
+
     public void Start()
     {
         // 首次打开或手动重试：放弃正在等的自动重连，从头来
@@ -223,7 +226,18 @@ internal sealed partial class RemoteTab : TabModel
                 }
                 await Open(first.Id);
             }
-            catch (Exception e) { Fail(Fmt.Error(e)); }
+            catch (Exception e)
+            {
+                // 第一次就失败：复用的会话可能已经不通（看着还连着），断开后用新连接自动再试一次（与手机端一致）
+                if (!firstRetryUsed && !App.SelfTest)
+                {
+                    firstRetryUsed = true;
+                    App.DropPeer(DeviceId!);
+                    Start();
+                    return;
+                }
+                Fail(Fmt.Error(e));
+            }
         });
         stats?.Stop();
         stats = Ui.Every(1000, () =>
@@ -644,6 +658,15 @@ internal sealed partial class RemoteTab : TabModel
     }
 
     public void Special(ComboKey c) => Send(new InputEvent.SpecialCombo(c));
+
+    /// <summary>被控是 Mac：打开调度中心，显示所有窗口和桌面（macOS 默认快捷键 ⌃↑；HID 0xE0 左 Ctrl、0x52 上方向键）</summary>
+    public void MissionControl()
+    {
+        Send(new InputEvent.Key(0xE0, true));
+        Send(new InputEvent.Key(0x52, true));
+        Send(new InputEvent.Key(0x52, false));
+        Send(new InputEvent.Key(0xE0, false));
+    }
 
     /// <summary>隐私屏：被控端本地屏幕黑掉、本地键鼠失效，远端照常操作；本会话结束时被控端自动关闭</summary>
     public void TogglePrivacy()
@@ -1693,6 +1716,8 @@ internal static class RemoteView
         items.Add(K.Segmented(new[] { (true, L.T("remote.fit")), (false, "1:1") }, tab.FitMode, v => { tab.FitMode = v; tab.Notify(); }, height: 28));
         items.Add(QualityMenu(tab));
         items.Add(Divider());
+        // 被控是 Mac：所有窗口（调度中心 ⌃↑，相当于触控板四指上推）
+        if (tab.Platform == Platform.Macos) items.Add(K.IconButton("squareStack", L.T("remote.allWindows"), tab.MissionControl));
         items.Add(K.IconButton("keyboard", "Ctrl+Alt+Del", () => tab.Special(ComboKey.CtrlAltDel)));
         items.Add(K.IconButton("lockScreen", L.T("remote.lock"), () => tab.Special(ComboKey.LockScreen)));
         items.Add(K.MenuButton(K.Icon("command", 14), () => new List<MenuEntry>

@@ -140,6 +140,9 @@ final class RemoteDesktopModel: TabModel {
     var display: DisplayInfo? { displays.first { $0.id == displayId } }
     var platform: Platform { peer?.info.platform ?? app?.device(deviceId ?? "")?.platform ?? .windows }
 
+    /// 第一次打开失败后已经用新连接自动重试过（只试一次）
+    private var firstRetryUsed = false
+
     func start() {
         // 手动重试：放弃正在等的自动重连，从头来
         reconnectTask?.cancel()
@@ -160,6 +163,13 @@ final class RemoteDesktopModel: TabModel {
                 }
                 await open(first.id)
             } catch {
+                // 第一次就失败：复用的会话可能已经不通（看着还连着），断开后用新连接自动再试一次（与手机端一致）
+                if !firstRetryUsed, !closed {
+                    firstRetryUsed = true
+                    app.dropPeer(deviceId)
+                    start()
+                    return
+                }
                 phase = .failed(AppModel.describe(error))
                 live = false
             }
@@ -462,6 +472,13 @@ final class RemoteDesktopModel: TabModel {
     }
 
     func special(_ c: ComboKey) { send(.specialCombo(combo: c)) }
+
+    /// 被控是 Mac：打开调度中心，显示所有窗口和桌面（macOS 默认快捷键 ⌃↑；HID 0xE0 左 Ctrl、0x52 上方向键）
+    func missionControl() {
+        for (usage, down) in [(UInt32(0xE0), true), (0x52, true), (0x52, false), (0xE0, false)] {
+            send(.key(hidUsage: usage, down: down))
+        }
+    }
 
     /// 新的会话：被控端的隐私屏随旧会话结束已自动关闭；会话断开时开关复位、声音停掉（重连打开画面后按设置再开）
     private func watchPeer(_ p: PeerConnection) {
@@ -1511,6 +1528,10 @@ struct RemoteToolbar: View {
             .onChange(of: tab.scaleMode) { _ in tab.videoView.needsLayout = true }
             qualityMenu
             divider
+            // 被控是 Mac：所有窗口（调度中心 ⌃↑，相当于触控板四指上推）
+            if tab.platform == .macos {
+                IconButton(icon: "rectangle.3.group", help: loc("remote.allWindows")) { tab.missionControl() }
+            }
             IconButton(icon: "keyboard.badge.ellipsis", help: "Ctrl+Alt+Del") { tab.special(.ctrlAltDel) }
             IconButton(icon: "lock", help: loc("remote.lock")) { tab.special(.lockScreen) }
             Menu {

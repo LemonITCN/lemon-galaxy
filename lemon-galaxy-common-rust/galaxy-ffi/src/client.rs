@@ -1044,9 +1044,17 @@ impl GalaxyClient {
         });
     }
 
+    /// 刷新设备列表（各端回到前台、下拉刷新时调用）。顺便叫醒信令：断着时不等退避马上重连，连着时确认还活着
     pub async fn refresh_devices(&self) -> Result<()> {
+        self.kick_signal();
         let inner = self.inner.clone();
         run(async move { inner.refresh_devices().await }).await
+    }
+
+    fn kick_signal(&self) {
+        if let Some(c) = self.inner.online.lock().as_ref().map(|o| o.connector.clone()) {
+            c.signal.kick();
+        }
     }
 
     pub async fn remove_device(&self, device_id: String) -> Result<()> {
@@ -1067,6 +1075,7 @@ impl GalaxyClient {
     pub fn set_lan_discovery(&self, active: bool) {
         self.inner.lan_active.store(active, Ordering::Relaxed);
         if active {
+            self.kick_signal();
             let c = self.inner.online.lock().as_ref().map(|o| o.connector.clone());
             if let Some(c) = c {
                 rt().spawn(async move { c.lan_scan().await });

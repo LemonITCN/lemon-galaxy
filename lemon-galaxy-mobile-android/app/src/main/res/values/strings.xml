@@ -319,6 +319,9 @@
     <string name="rd_zoom_level">Zoom %1$d%%</string>
     <string name="rd_mode_touch_hint">Tap to click · long-press to right-click · drag to drag</string>
     <string name="rd_mode_mouse_hint">Slide to move the pointer · tap to click · two-finger tap to right-click</string>
+    <string name="rd_more">More</string>
+    <string name="rd_all_windows">All Windows</string>
+    <string name="rd_all_windows_desc">Show all windows and desktops (Mission Control, ⌃↑)</string>
     <string name="rd_tools">Tools</string>
     <string name="rd_files">Files</string>
     <string name="rd_view">View</string>

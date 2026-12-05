@@ -7,9 +7,10 @@ use galaxy_net::ServerAddr;
 use galaxy_proto::cert::WS_AUTH_DOMAIN;
 use galaxy_proto::ws::WsMsg;
 use galaxy_proto::{ConnMode, DeviceId};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch, Notify};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::Connector;
@@ -39,6 +40,16 @@ pub struct SignalClient {
     events: broadcast::Sender<WsMsg>,
     state: watch::Receiver<SignalState>,
     stop: watch::Sender<bool>,
+    wake: Arc<Wake>,
+}
+
+/// 叫醒信令：断着时不等退避马上重连；连着时确认一下还活着；或者直接断开重连
+#[derive(Default)]
+struct Wake {
+    kick: Notify,
+    restart: Notify,
+    /// 下一次重连不等退避
+    now: AtomicBool,
 }
 
 impl Drop for SignalClient {
@@ -75,8 +86,9 @@ impl SignalClient {
         let (state_tx, state) = watch::channel(SignalState::Connecting);
         let (stop, stop_rx) = watch::channel(false);
         let ev = events.clone();
-        tokio::spawn(run(server, identity, token, assist, report, rx, ev, state_tx, stop_rx));
-        Arc::new(Self { tx, events, state, stop })
+        let wake = Arc::new(Wake::default());
+        tokio::spawn(run(server, identity, token, assist, report, rx, ev, state_tx, stop_rx, wake.clone()));
+        Arc::new(Self { tx, events, state, stop, wake })
     }
 
     pub fn send(&self, m: WsMsg) -> bool {
@@ -99,6 +111,27 @@ impl SignalClient {
         let _ = self.stop.send(true);
     }
 
+    /// 叫醒：断着时马上重连（不等退避，手机回到前台、要发起连接时）；连着时发 ping 确认还活着，几秒没回应就重连
+    pub fn kick(&self) {
+        self.wake.now.store(true, Ordering::SeqCst);
+        self.wake.kick.notify_one();
+    }
+
+    /// 断开当前信令马上重连（发出的请求迟迟没有回应，连接多半已经假死）
+    pub fn restart(&self) {
+        self.wake.now.store(true, Ordering::SeqCst);
+        self.wake.restart.notify_one();
+    }
+
+    /// 叫醒并等待连上（或超时）
+    pub async fn ensure_connected(&self, timeout: Duration) -> bool {
+        if self.is_connected() {
+            return true;
+        }
+        self.kick();
+        self.wait_connected(timeout).await
+    }
+
     /// 等待连上（或超时）。
     pub async fn wait_connected(&self, timeout: Duration) -> bool {
         let mut st = self.state.clone();
@@ -116,10 +149,32 @@ impl SignalClient {
     }
 
     /// 发起连接请求，等待服务器回复 connect_ok / connect_error。
+    /// 服务器收到就马上回（不等被控端），几秒没回应说明信令连接已经假死（手机切后台回来、换了网络，
+    /// 系统还没发现 TCP 断了）：断开重连后再发一次，不让用户干等十几秒再看「服务器响应超时」
     pub async fn request_connect(&self, target: Option<DeviceId>, mode: ConnMode, assist_code: Option<String>) -> Result<WsMsg> {
-        if !self.is_connected() && !self.wait_connected(Duration::from_secs(5)).await {
-            return Err(ClientError::Network("连不上服务器".into()));
+        if !self.ensure_connected(CONNECT_WAIT).await {
+            return Err(ClientError::Network("连不上服务器，请检查网络".into()));
         }
+        match self.request_connect_once(target, mode, assist_code.clone(), FIRST_REPLY_WAIT).await? {
+            Some(m) => Ok(m),
+            None => {
+                tracing::info!("服务器 {} 秒没有回应连接请求，重连信令后再试一次", FIRST_REPLY_WAIT.as_secs());
+                self.restart();
+                // 等旧连接断开、状态离开「已连接」，再等新的连上
+                let mut st = self.state.clone();
+                let _ = tokio::time::timeout(Duration::from_secs(2), st.wait_for(|s| !matches!(s, SignalState::Connected { .. }))).await;
+                if !self.wait_connected(CONNECT_WAIT).await {
+                    return Err(ClientError::Network("连不上服务器，请检查网络".into()));
+                }
+                self.request_connect_once(target, mode, assist_code, Duration::from_secs(10))
+                    .await?
+                    .ok_or_else(|| ClientError::Network("服务器响应超时".into()))
+            }
+        }
+    }
+
+    /// 发一次连接请求；`wait` 内没有回应返回 None
+    async fn request_connect_once(&self, target: Option<DeviceId>, mode: ConnMode, assist_code: Option<String>, wait: Duration) -> Result<Option<WsMsg>> {
         let req_id = uuid::Uuid::new_v4().simple().to_string();
         let mut sub = self.subscribe();
         self.send(WsMsg::Connect { req_id: req_id.clone(), target, mode, assist_code });
@@ -149,9 +204,21 @@ impl SignalClient {
                 }
             }
         };
-        tokio::time::timeout(Duration::from_secs(12), fut).await.map_err(|_| ClientError::Network("服务器响应超时".into()))?
+        match tokio::time::timeout(wait, fut).await {
+            Ok(r) => r.map(Some),
+            Err(_) => Ok(None),
+        }
     }
 }
+
+/// 发起连接时等服务器（信令）连上最多多久
+pub const CONNECT_WAIT: Duration = Duration::from_secs(10);
+/// 连接请求发出后多久没回应就当信令假死、重连再发
+const FIRST_REPLY_WAIT: Duration = Duration::from_secs(4);
+/// 叫醒时信令这么久没收到过任何消息才发 ping 确认
+const KICK_QUIET: Duration = Duration::from_secs(3);
+/// 叫醒后发 ping，多久没回应就重连
+const KICK_PROBE_WAIT: Duration = Duration::from_secs(4);
 
 /// 连上后多久收不到服务器任何消息（服务器每 20 秒 ping 一次）就当连接已断
 const SILENT_LIMIT: Duration = Duration::from_secs(65);
@@ -171,6 +238,7 @@ async fn run(
     events: broadcast::Sender<WsMsg>,
     state: watch::Sender<SignalState>,
     mut stop: watch::Receiver<bool>,
+    wake: Arc<Wake>,
 ) {
     let mut backoff = 1u64;
     loop {
@@ -178,7 +246,10 @@ async fn run(
             break;
         }
         let _ = state.send(SignalState::Connecting);
-        let r = session(&server, &identity, token.as_deref(), assist.as_ref(), report.as_ref(), &mut rx, &events, &state, &mut stop).await;
+        wake.now.store(false, Ordering::SeqCst);
+        // 上一条连接断开前没来得及处理的「断开重连」不能留给这条新连接（连上就又被断开）
+        let _ = futures::FutureExt::now_or_never(wake.restart.notified());
+        let r = session(&server, &identity, token.as_deref(), assist.as_ref(), report.as_ref(), &mut rx, &events, &state, &mut stop, &wake).await;
         if *stop.borrow() {
             break;
         }
@@ -199,8 +270,14 @@ async fn run(
         let _ = state.send(SignalState::Disconnected { reason });
         let wait = if fatal { 60 } else { backoff };
         backoff = (backoff * 2).min(30);
+        // 等待期间被叫醒（要发起连接、手机回到前台）：马上重连，退避从头算
+        if !fatal && wake.now.swap(false, Ordering::SeqCst) {
+            backoff = 1;
+            continue;
+        }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
+            _ = wake.kick.notified(), if !fatal => { backoff = 1; }
             _ = stop.changed() => {}
         }
     }
@@ -217,6 +294,7 @@ async fn session(
     events: &broadcast::Sender<WsMsg>,
     state: &watch::Sender<SignalState>,
     stop: &mut watch::Receiver<bool>,
+    wake: &Wake,
 ) -> anyhow::Result<()> {
     let mut url = server.ws_url("/api/v1/ws");
     if let Some(a) = assist {
@@ -271,7 +349,19 @@ async fn session(
     loop {
         tokio::select! {
             _ = tokio::time::sleep_until(probe.unwrap_or_else(tokio::time::Instant::now)), if probe.is_some() => {
-                anyhow::bail!("睡眠唤醒后服务器 {} 秒没有回应", PROBE_WAIT.as_secs());
+                anyhow::bail!("确认连接时服务器没有回应");
+            }
+            _ = wake.kick.notified() => {
+                wake.now.store(false, Ordering::SeqCst);
+                // 刚收到过消息就不用确认
+                if last_rx.elapsed() >= KICK_QUIET && probe.is_none() {
+                    sink.send(Message::Ping(Vec::new().into())).await?;
+                    probe = Some(tokio::time::Instant::now() + KICK_PROBE_WAIT);
+                }
+            }
+            _ = wake.restart.notified() => {
+                let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
+                anyhow::bail!("请求没有回应，重新连接");
             }
             m = stream.next() => {
                 let Some(m) = m else { return Ok(()) };

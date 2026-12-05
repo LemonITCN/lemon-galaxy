@@ -107,6 +107,8 @@ final class RemoteSession: ObservableObject, Identifiable {
     private var reconnectGaveUp = false
     /// 出过画面（第一帧）：从没出过画面就断的直接显示失败，不自动重连
     private var everStreamed = false
+    /// 第一次打开失败后已经用新连接自动重试过（只试一次）
+    private var firstRetryUsed = false
     private var foregroundWatch: AnyCancellable?
 
     init(app: AppModel, deviceId: String, title: String, platform: Platform) {
@@ -282,10 +284,21 @@ final class RemoteSession: ObservableObject, Identifiable {
         Task { [weak self] in
             guard let self else { return }
             // 等待期间开始了重连：交给重连，不标失败
-            if case .failed(let m) = await self.connect(prefer: nil), self.status != .reconnecting {
+            if case .failed(let m) = await self.connect(prefer: nil), self.status != .reconnecting, !self.retryFresh() {
                 self.status = .failed(m)
             }
         }
+    }
+
+    /// 第一次打开画面没成（取屏幕列表、打开画面出错，或打开了一帧没来就被判定没有响应）：断开这台设备的会话、用新连接自动再试一次。
+    /// 返回再进远程桌面时复用的会话可能已经不通（看着还连着），以前要手动点断开再连才好。只试一次，再不成显示失败（与安卓一致）
+    private func retryFresh() -> Bool {
+        guard !firstRetryUsed, !stopped, !everStreamed, let app else { return false }
+        firstRetryUsed = true
+        dropChannel()
+        app.account.release(deviceId)
+        start()
+        return true
     }
 
     /// 经连接池拿会话（旧会话断了会建新会话）、取屏幕列表，打开 prefer 那块（没有了就主屏，再没有就第一块）
@@ -340,6 +353,7 @@ final class RemoteSession: ObservableObject, Identifiable {
     private func connectionLost(_ reason: String, restart: Bool = false, immediate: Bool = false) {
         guard !stopped, !reconnectGaveUp || restart else { return }
         guard everStreamed else {
+            if retryFresh() { return }
             dropChannel()
             endReconnect()
             status = .failed(reason)

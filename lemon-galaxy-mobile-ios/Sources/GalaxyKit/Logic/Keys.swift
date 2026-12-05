@@ -85,6 +85,9 @@ public struct RemoteShortcut: Identifiable {
 }
 
 public enum RemoteShortcuts {
+    /// 调度中心：显示所有窗口和桌面（相当于触控板四指上推）。macOS 默认快捷键 ⌃↑
+    public static let missionControl: [InputEvent] = Hid.combo(Hid.ctrl, Hid.up)
+
     public static func list(for platform: Platform) -> [RemoteShortcut] {
         let mac = platform == .macos
         let mod = mac ? Hid.gui : Hid.ctrl
@@ -101,7 +104,7 @@ public enum RemoteShortcuts {
                 RemoteShortcut(id: "cmd", events: Hid.tap(Hid.gui), group: 0),
                 RemoteShortcut(id: "cmdTab", events: Hid.combo(Hid.gui, Hid.tab), group: 0),
                 RemoteShortcut(id: "spotlight", events: Hid.combo(Hid.gui, Hid.space), group: 0),
-                RemoteShortcut(id: "missionControl", events: Hid.combo(Hid.ctrl, Hid.up), group: 0),
+                RemoteShortcut(id: "missionControl", events: missionControl, group: 0),
                 RemoteShortcut(id: "closeWindow", events: Hid.combo(Hid.gui, Hid.letter("w")), group: 0),
                 RemoteShortcut(id: "quitApp", events: Hid.combo(Hid.gui, Hid.letter("q")), group: 0),
                 RemoteShortcut(id: "forceQuit", events: Hid.combo(Hid.gui, Hid.alt, Hid.esc), group: 0),

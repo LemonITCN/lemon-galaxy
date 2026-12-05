@@ -797,14 +797,6 @@
       "value": "文件夹是空的"
     },
     {
-      "name": "files_group_devices",
-      "value": "设备"
-    },
-    {
-      "name": "files_group_ssh",
-      "value": "SSH 主机"
-    },
-    {
       "name": "files_home",
       "value": "主目录"
     },
@@ -871,14 +863,6 @@
     {
       "name": "files_sort",
       "value": "排序"
-    },
-    {
-      "name": "files_tab_title",
-      "value": "文件与传输"
-    },
-    {
-      "name": "files_targets_empty",
-      "value": "没有在线的设备或 SSH 主机"
     },
     {
       "name": "files_title",
@@ -1245,10 +1229,6 @@
       "value": "AI"
     },
     {
-      "name": "nav_files",
-      "value": "文件"
-    },
-    {
       "name": "nav_hosts",
       "value": "主机"
     },
@@ -1497,6 +1477,14 @@
       "value": "原始像素"
     },
     {
+      "name": "rd_all_windows",
+      "value": "所有窗口"
+    },
+    {
+      "name": "rd_all_windows_desc",
+      "value": "查看所有窗口和桌面（调度中心，⌃↑）"
+    },
+    {
       "name": "rd_clipboard",
       "value": "剪贴板"
     },
@@ -1587,6 +1575,10 @@
     {
       "name": "rd_mode_touch_hint",
       "value": "点哪里点哪里 · 长按右键 · 拖动为拖拽"
+    },
+    {
+      "name": "rd_more",
+      "value": "更多"
     },
     {
       "name": "rd_mouse_keys",
@@ -2029,6 +2021,10 @@
       "value": "默认画质"
     },
     {
+      "name": "settings_group_files",
+      "value": "文件"
+    },
+    {
       "name": "settings_group_font_size",
       "value": "字号"
     },
@@ -2131,6 +2127,14 @@
     {
       "name": "settings_title",
       "value": "设置"
+    },
+    {
+      "name": "settings_transfers",
+      "value": "传输记录"
+    },
+    {
+      "name": "settings_transfers_active",
+      "value": "%d 个进行中"
     },
     {
       "name": "settings_two_factor",
@@ -2793,6 +2797,14 @@
       "value": "有新版本 %1$s，点按查看"
     },
     {
+      "name": "update_background",
+      "value": "后台下载"
+    },
+    {
+      "name": "update_background_note",
+      "value": "可以切到别的应用，下载会在后台继续，进度显示在通知栏；中途断了点「重试」会从断开处接着下。"
+    },
+    {
       "name": "update_check",
       "value": "检查更新"
     },
@@ -2851,6 +2863,30 @@
     {
       "name": "update_notes",
       "value": "更新说明"
+    },
+    {
+      "name": "update_notify_channel",
+      "value": "更新下载"
+    },
+    {
+      "name": "update_notify_done",
+      "value": "LemonGalaxy %1$s 已下载好"
+    },
+    {
+      "name": "update_notify_done_body",
+      "value": "点此安装"
+    },
+    {
+      "name": "update_notify_downloading",
+      "value": "正在下载 LemonGalaxy %1$s"
+    },
+    {
+      "name": "update_notify_failed",
+      "value": "更新包下载中断了"
+    },
+    {
+      "name": "update_notify_failed_body",
+      "value": "点此重试，会从断开处接着下载。"
     },
     {
       "name": "update_title",

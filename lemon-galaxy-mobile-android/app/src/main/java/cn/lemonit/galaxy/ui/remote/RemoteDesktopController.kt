@@ -216,6 +216,8 @@ class RemoteDesktopController(
     private var lossReason = ""
     /** 出过画面：之后断了才自动重连（第一次就没打开的直接显示失败） */
     @Volatile private var everStreamed = false
+    /** 第一次打开失败后已经用新连接自动重试过（只试一次） */
+    private var firstRetryUsed = false
 
     val decoder = VideoDecoder(
         requestKeyframe = { channel?.requestKeyframe() },
@@ -359,6 +361,7 @@ class RemoteDesktopController(
             connectionLost(reason, sessionDead = !peerAlive(boundPeer))
             return
         }
+        if (firstOpenFailed()) return
         // 第一次打开就断了：显示失败（可重试）；录像到此为止（界面还在，弹保存提示）
         stopRecording(auto = false)
         dropChannel()
@@ -510,10 +513,26 @@ class RemoteDesktopController(
                     ?: throw IllegalStateException("no display")
                 applyDisplays(peer, displays, asked)
                 open(first.id)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _ui.update { it.copy(status = RemoteStatus.FAILED, error = e.userMessage()) }
+                if (!firstOpenFailed()) _ui.update { it.copy(status = RemoteStatus.FAILED, error = e.userMessage()) }
             }
         }
+    }
+
+    /**
+     * 第一次打开画面没成（取屏幕列表、打开画面出错，或打开了一帧没来就被判定没有响应）：断开这台设备的会话、用新连接自动再试一次。
+     * 返回再进远程桌面时复用的会话可能已经不通（看着还连着），以前要手动点断开再连才好。只试一次，再不成显示失败。
+     */
+    private fun firstOpenFailed(): Boolean {
+        if (firstRetryUsed || stopped || everStreamed) return false
+        firstRetryUsed = true
+        dropChannel()
+        conn.disconnect(deviceId)
+        _ui.update { it.copy(status = RemoteStatus.CONNECTING, error = null) }
+        start()
+        return true
     }
 
     /** 打开一路画面；[reconnecting] 为真时（自动重连）状态保持 RECONNECTING，出画面后变 STREAMING。 */

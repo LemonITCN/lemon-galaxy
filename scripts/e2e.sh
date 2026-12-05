@@ -98,6 +98,11 @@ echo "$CAPS" | grep -E "能力|虚拟屏" || fail "没有拿到能力列表：$C
 echo "$CAPS" | grep "^能力：" | grep -q "virtual_display" && fail "不该有虚拟屏能力：$CAPS"
 echo "$CAPS" | grep -q "^虚拟屏上限：0" || fail "虚拟屏上限应为 0：$CAPS"
 
+step "断开后马上重连（同一进程连做 5 轮，新连接不能被旧连接的延迟清理拆掉）"
+OUT="$(timeout 240 "$BIN/galaxy-dev" --data "$WORK/ctl" reconnect-test "" 5 2>&1 | grep -v -E 'INFO|DEBUG' || true)"
+echo "$OUT"
+[ "$(echo "$OUT" | grep -c 'reconnect-ok')" -ge 5 ] || fail "断开后马上重连失败"
+
 step "终端断线继承"
 check "接续后环境变量还在（断线继承）：true" timeout 60 "$BIN/galaxy-dev" --data "$WORK/ctl" term-test ""
 

@@ -21,7 +21,9 @@ enum RdPanel {
   NONE = 0,
   DISPLAYS = 1,
   SHORTCUTS = 2,
-  QUALITY = 3
+  QUALITY = 3,
+  /** 被控是 Mac 时的「更多」：操作方式、快捷键、画质、收起、断开 */
+  MORE = 4
 }
 
 class Shortcut {
@@ -427,6 +429,17 @@ export struct RemoteView {
   glass() {
   }
 
+  /** 被控是 Mac：菜单换成键盘、显示器、所有窗口（调度中心）、更多，其余收进「更多」（与安卓、iOS 一致，参照 UU 远程） */
+  private macMenu(): boolean {
+    return this.session.peer?.info().platform === 'macos';
+  }
+
+  private toggleMouseMode(): void {
+    this.session.mouseMode = !this.session.mouseMode;
+    prefs.setRemoteMouseMode(this.session.mouseMode);
+    app.showToast(this.session.mouseMode ? t('rd_mode_mouse_hint') : t('rd_mode_touch_hint'));
+  }
+
   @Builder
   menu() {
     Column({ space: 2 }) {
@@ -440,52 +453,84 @@ export struct RemoteView {
           }
         }
       })
-      DockItem({
-        icon: this.session.mouseMode ? Lucide.mousePointer2 : Lucide.hand,
-        label: this.session.mouseMode ? t('rd_mode_mouse') : t('rd_mode_touch'),
-        onTap: () => {
-          this.session.mouseMode = !this.session.mouseMode;
-          prefs.setRemoteMouseMode(this.session.mouseMode);
-          app.showToast(this.session.mouseMode ? t('rd_mode_mouse_hint') : t('rd_mode_touch_hint'));
-        }
-      })
-      if (this.session.displays.length > 1) {
-        DockItem({
-          icon: Lucide.monitor, label: t('rd_display'), active: this.panel === RdPanel.DISPLAYS,
-          onTap: () => { this.panel = this.panel === RdPanel.DISPLAYS ? RdPanel.NONE : RdPanel.DISPLAYS; }
-        })
+      if (this.macMenu()) {
+        this.macItems()
+      } else {
+        this.standardItems()
       }
-      DockItem({
-        icon: Lucide.command, label: t('rd_shortcuts'), active: this.panel === RdPanel.SHORTCUTS,
-        onTap: () => { this.panel = this.panel === RdPanel.SHORTCUTS ? RdPanel.NONE : RdPanel.SHORTCUTS; }
-      })
-      DockItem({
-        icon: Lucide.zap, label: t('rd_quality'), active: this.panel === RdPanel.QUALITY,
-        onTap: () => { this.panel = this.panel === RdPanel.QUALITY ? RdPanel.NONE : RdPanel.QUALITY; }
-      })
-      if (this.vp.isZoomed) {
-        DockItem({ icon: Lucide.minimize, label: t('rd_fit'), onTap: () => { this.vp = this.vp.fit(); } })
-      }
-      DockItem({
-        icon: Lucide.chevronDown, label: t('rd_minimize'),
-        onTap: () => {
-          this.menuOpen = false;
-          this.onMinimize();
-        }
-      })
-      DockItem({
-        icon: Lucide.x, label: t('rd_disconnect'), danger: true,
-        onTap: () => {
-          this.menuOpen = false;
-          app.sessions.close(this.session.id);
-        }
-      })
     }
     .padding(4)
     .borderRadius(22)
     .backgroundColor('#B8202022')
     .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, { colorMode: ThemeColorMode.DARK })
     .border({ width: 0.5, color: '#33FFFFFF' })
+  }
+
+  @Builder
+  macItems() {
+    if (this.session.displays.length > 1) {
+      DockItem({
+        icon: Lucide.monitor, label: t('rd_display'), active: this.panel === RdPanel.DISPLAYS,
+        onTap: () => { this.panel = this.panel === RdPanel.DISPLAYS ? RdPanel.NONE : RdPanel.DISPLAYS; }
+      })
+    }
+    DockItem({
+      icon: Lucide.squareStack, label: t('rd_all_windows'),
+      onTap: () => {
+        // 调度中心（⌃↑）：显示所有窗口和桌面；收起菜单看得到对方的画面
+        this.combo([Hid.CTRL, Hid.UP]);
+        this.panel = RdPanel.NONE;
+        this.menuOpen = false;
+      }
+    })
+    if (this.vp.isZoomed) {
+      DockItem({ icon: Lucide.minimize, label: t('rd_fit'), onTap: () => { this.vp = this.vp.fit(); } })
+    }
+    DockItem({
+      icon: Lucide.ellipsis, label: t('rd_more'),
+      active: this.panel === RdPanel.MORE || this.panel === RdPanel.SHORTCUTS || this.panel === RdPanel.QUALITY,
+      onTap: () => { this.panel = this.panel === RdPanel.MORE ? RdPanel.NONE : RdPanel.MORE; }
+    })
+  }
+
+  @Builder
+  standardItems() {
+    DockItem({
+      icon: this.session.mouseMode ? Lucide.mousePointer2 : Lucide.hand,
+      label: this.session.mouseMode ? t('rd_mode_mouse') : t('rd_mode_touch'),
+      onTap: () => { this.toggleMouseMode(); }
+    })
+    if (this.session.displays.length > 1) {
+      DockItem({
+        icon: Lucide.monitor, label: t('rd_display'), active: this.panel === RdPanel.DISPLAYS,
+        onTap: () => { this.panel = this.panel === RdPanel.DISPLAYS ? RdPanel.NONE : RdPanel.DISPLAYS; }
+      })
+    }
+    DockItem({
+      icon: Lucide.command, label: t('rd_shortcuts'), active: this.panel === RdPanel.SHORTCUTS,
+      onTap: () => { this.panel = this.panel === RdPanel.SHORTCUTS ? RdPanel.NONE : RdPanel.SHORTCUTS; }
+    })
+    DockItem({
+      icon: Lucide.zap, label: t('rd_quality'), active: this.panel === RdPanel.QUALITY,
+      onTap: () => { this.panel = this.panel === RdPanel.QUALITY ? RdPanel.NONE : RdPanel.QUALITY; }
+    })
+    if (this.vp.isZoomed) {
+      DockItem({ icon: Lucide.minimize, label: t('rd_fit'), onTap: () => { this.vp = this.vp.fit(); } })
+    }
+    DockItem({
+      icon: Lucide.chevronDown, label: t('rd_minimize'),
+      onTap: () => {
+        this.menuOpen = false;
+        this.onMinimize();
+      }
+    })
+    DockItem({
+      icon: Lucide.x, label: t('rd_disconnect'), danger: true,
+      onTap: () => {
+        this.menuOpen = false;
+        app.sessions.close(this.session.id);
+      }
+    })
   }
 
   @Builder
@@ -528,6 +573,20 @@ export struct RemoteView {
           ForEach(this.shortcuts(), (s: Shortcut) => {
             this.panelRow(s.label, '', false, () => s.run())
           }, (s: Shortcut) => s.label)
+        } else if (this.panel === RdPanel.MORE) {
+          this.panelRow(this.session.mouseMode ? t('rd_mode_mouse') : t('rd_mode_touch'), '', this.session.mouseMode, () => { this.toggleMouseMode(); })
+          this.panelRow(t('rd_shortcuts'), '', false, () => { this.panel = RdPanel.SHORTCUTS; })
+          this.panelRow(t('rd_quality'), '', false, () => { this.panel = RdPanel.QUALITY; })
+          this.panelRow(t('rd_minimize'), '', false, () => {
+            this.panel = RdPanel.NONE;
+            this.menuOpen = false;
+            this.onMinimize();
+          })
+          this.panelRow(t('rd_disconnect'), '', false, () => {
+            this.panel = RdPanel.NONE;
+            this.menuOpen = false;
+            app.sessions.close(this.session.id);
+          })
         } else if (this.panel === RdPanel.QUALITY) {
           ForEach(QUALITIES, (q: Quality) => {
             this.panelRow(t(q.label), q.kbps > 0 ? (q.kbps / 1000) + ' Mbps · ' + q.fps + ' fps' : q.fps + ' fps',

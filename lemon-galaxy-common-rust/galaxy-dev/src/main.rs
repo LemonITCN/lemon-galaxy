@@ -15,6 +15,7 @@
 //! galaxy-dev --data <目录> clip-push <设备> <本机路径…>        复制粘贴文件：传到被控端暂存区并设成远端剪贴板，打印远端路径
 //! galaxy-dev --data <目录> clip-pull <设备> <本机目录> <远端路径…> 把远端文件（含文件夹）取回本机目录
 //! galaxy-dev --data <目录> caps <设备>          打印被控端的能力列表与权限
+//! galaxy-dev --data <目录> reconnect-test <设备> [轮数]  断开后马上重连、跑一条命令，连做几轮
 //! galaxy-dev --data <目录> displays <设备>      列出屏幕（没有亮着的显示器时被控端会加无头兜底屏）
 //! galaxy-dev --data <目录> vd-test <设备> [宽 高 刷新率 [看画面秒数]]
 //!                                             虚拟屏：加一块、列屏、开画面数帧、删掉、再列屏（断开时被控端也会自动删）
@@ -355,6 +356,23 @@ async fn main() -> anyhow::Result<()> {
                     println!("\n下载完成");
                 }
                 "term-test" => term_test(&session).await?,
+                "reconnect-test" => {
+                    // 断开后马上重连（不等），连做几轮，每轮跑一条命令：验证新连接不会被旧连接的延迟清理拆掉
+                    let rounds: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(5);
+                    let dev = session.device;
+                    let mut s = session.clone();
+                    for i in 1..=rounds {
+                        s.close();
+                        let t0 = std::time::Instant::now();
+                        s = tokio::time::timeout(Duration::from_secs(40), _c.connect(dev))
+                            .await
+                            .map_err(|_| anyhow::anyhow!("第 {i} 次重连超时"))??;
+                        tokio::time::timeout(Duration::from_secs(20), run_exec(&s, "echo reconnect-ok"))
+                            .await
+                            .map_err(|_| anyhow::anyhow!("第 {i} 次重连后执行命令超时"))??;
+                        println!("第 {i} 次：断开后马上重连用时 {} ms，路径 {:?}", t0.elapsed().as_millis(), s.path().kind);
+                    }
+                }
                 "caps" => {
                     println!("能力：{}", session.ack.capabilities.join(" "));
                     println!("权限：{:?}", session.ack.permissions);

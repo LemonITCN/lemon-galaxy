@@ -116,7 +116,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 右侧菜单的二级面板。 */
-enum class RemotePanel { DISPLAY, SHORTCUTS, TOOLS }
+enum class RemotePanel { DISPLAY, SHORTCUTS, TOOLS, MORE }
+
+/**
+ * 被控是 Mac 时侧边菜单换一套：显示器、键盘、所有窗口（调度中心）、更多；
+ * 操作方式、快捷键、工具、断开收进「更多」（参照 UU 远程连 Mac 时的工具栏）。
+ */
+private fun macRail(ui: RemoteUi) = ui.platform == Platform.MACOS
+
+/** 调度中心：显示所有窗口和桌面（相当于触控板四指上推）。macOS 默认快捷键 ⌃↑ */
+internal fun missionControl(): List<InputEvent> = Hid.combo(Hid.CTRL, Hid.UP)
 
 /**
  * 远程桌面浮层的配色：永远是深色玻璃（视频是 SurfaceView，不能对它做模糊，用半透明深色 + 上亮下暗的描边高光），
@@ -262,6 +271,7 @@ private fun DockBody(
                         panel, ui, elapsed, view, actions, callbacks,
                         addDisplayOpen = addDisplayOpen,
                         onAddDisplayOpen = onAddDisplayOpen,
+                        onPanel = { p -> onPanel(p) },
                         onClose = { onPanel(null) },
                         modifier = Modifier
                             .widthIn(max = panelMaxW)
@@ -416,7 +426,8 @@ private fun DockRail(
     val multi = ui.displays.size > 1
     // 固定部分：收起键 + 连接状态 + 显示器切换
     val fixed = 24.dp + 30.dp + (if (multi) 54.dp else 0.dp) + 21.dp
-    val itemH = ((maxHeight - fixed) / 6).coerceIn(36.dp, 54.dp)
+    val mac = macRail(ui)
+    val itemH = ((maxHeight - fixed) / (if (mac) 4 else 6)).coerceIn(36.dp, 54.dp)
     val shape = RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp)
     Column(
         Modifier
@@ -475,6 +486,21 @@ private fun DockRail(
         Box(Modifier.padding(vertical = 4.dp).width(36.dp).height(1.dp).background(DockColors.Line))
         RailItem(Lucide.Monitor, stringResource(R.string.rd_display), itemH, selected = panel == RemotePanel.DISPLAY) { onPanel(RemotePanel.DISPLAY) }
         RailItem(Lucide.Keyboard, stringResource(R.string.rd_keyboard), itemH, active = view.keyboardOn) { callbacks.onKeyboard() }
+        if (mac) {
+            RailItem(Lucide.SquareStack, stringResource(R.string.rd_all_windows), itemH, description = stringResource(R.string.rd_all_windows_desc)) {
+                actions.onInput(missionControl())
+                // 收起菜单，看得到对方弹出的所有窗口
+                onCollapse()
+            }
+            RailItem(
+                Lucide.Ellipsis,
+                elapsed ?: stringResource(R.string.rd_more),
+                itemH,
+                selected = panel == RemotePanel.MORE || panel == RemotePanel.SHORTCUTS || panel == RemotePanel.TOOLS,
+                badge = if (ui.recording) DockColors.Record else null,
+            ) { onPanel(RemotePanel.MORE) }
+            return@Column
+        }
         RailItem(Lucide.Command, stringResource(R.string.rd_shortcuts), itemH, selected = panel == RemotePanel.SHORTCUTS) { onPanel(RemotePanel.SHORTCUTS) }
         RailItem(
             if (ui.mouseMode) Lucide.Mouse else Lucide.Pointer,
@@ -519,6 +545,7 @@ private fun RailItem(
     active: Boolean = false,
     danger: Boolean = false,
     badge: Color? = null,
+    description: String? = null,
     onClick: () -> Unit,
 ) {
     val tint = when {
@@ -533,7 +560,8 @@ private fun RailItem(
             .height(height)
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .semantics { description?.let { contentDescription = it } },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -567,9 +595,12 @@ private fun DockPanel(
     callbacks: DockCallbacks,
     addDisplayOpen: Boolean,
     onAddDisplayOpen: (Boolean) -> Unit,
+    onPanel: (RemotePanel) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier,
 ) {
+    // 被控是 Mac 时快捷键、工具是从「更多」进来的：标题左边带返回
+    val fromMore = macRail(ui) && (panel == RemotePanel.SHORTCUTS || panel == RemotePanel.TOOLS)
     val shape = RoundedCornerShape(26.dp)
     // 加虚拟屏表单在显示器面板内展开（会话断开、入口消失时自动收起）
     val adding = addDisplayOpen && panel == RemotePanel.DISPLAY && ui.virtualMax > 0
@@ -582,13 +613,20 @@ private fun DockPanel(
     ) {
         if (adding) {
             AddDisplayHeader(ui, onBack = { onAddDisplayOpen(false) })
-        } else Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        } else Row(Modifier.fillMaxWidth().padding(start = if (fromMore) 4.dp else 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (fromMore) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).clickable { onPanel(RemotePanel.MORE) },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Glyphs.ChevronLeft, stringResource(R.string.back), tint = DockColors.Dim, modifier = Modifier.size(20.dp)) }
+            }
             Text(
                 stringResource(
                     when (panel) {
                         RemotePanel.DISPLAY -> R.string.rd_display
                         RemotePanel.SHORTCUTS -> R.string.rd_shortcuts
                         RemotePanel.TOOLS -> R.string.rd_tools
+                        RemotePanel.MORE -> R.string.rd_more
                     },
                 ),
                 color = Color.White,
@@ -613,6 +651,7 @@ private fun DockPanel(
                 }
                 RemotePanel.SHORTCUTS -> ShortcutsPanel(ui.platform, actions)
                 RemotePanel.TOOLS -> ToolsPanel(ui, elapsed, actions)
+                RemotePanel.MORE -> MorePanel(ui, elapsed, actions, callbacks, onPanel)
             }
         }
     }
@@ -1108,11 +1147,30 @@ private fun <T> Grid(items: List<T>, columns: Int, modifier: Modifier, cell: @Co
     }
 }
 
+/** 「更多」（被控是 Mac 时）：操作方式、快捷键、工具、断开。 */
+@Composable
+private fun MorePanel(ui: RemoteUi, elapsed: String?, actions: RemoteActions, callbacks: DockCallbacks, onPanel: (RemotePanel) -> Unit) {
+    val items = listOf(
+        Tool(
+            if (ui.mouseMode) Lucide.Mouse else Lucide.Pointer,
+            stringResource(if (ui.mouseMode) R.string.rd_mode_mouse else R.string.rd_mode_touch),
+            active = ui.mouseMode,
+        ) { callbacks.onMouseMode() },
+        Tool(Lucide.Command, stringResource(R.string.rd_shortcuts)) { onPanel(RemotePanel.SHORTCUTS) },
+        Tool(Lucide.LayoutGrid, elapsed ?: stringResource(R.string.rd_tools), badge = if (ui.recording) DockColors.Record else null) { onPanel(RemotePanel.TOOLS) },
+        Tool(Lucide.Unlink, stringResource(R.string.rd_disconnect), destructive = true) { actions.onDisconnect() },
+    )
+    Grid(items, 2, Modifier.padding(top = 4.dp)) { t, m -> ToolTile(t, m) }
+}
+
 private class Tool(
     val icon: ImageVector,
     val label: String,
     val active: Boolean = false,
     val danger: Boolean = false,
+    /** 断开这类：红字，底色照常 */
+    val destructive: Boolean = false,
+    val badge: Color? = null,
     val enabled: Boolean = true,
     val description: String? = null,
     val onClick: () -> Unit,
@@ -1174,6 +1232,7 @@ private fun ToolsPanel(ui: RemoteUi, elapsed: String?, actions: RemoteActions) {
 private fun ToolTile(t: Tool, modifier: Modifier) {
     val fg = when {
         !t.enabled -> Color.White.copy(alpha = 0.35f)
+        t.destructive -> DockColors.Danger
         t.danger -> Color.White
         t.active -> DockColors.OnAccent
         else -> Color.White
@@ -1194,7 +1253,10 @@ private fun ToolTile(t: Tool, modifier: Modifier) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(t.icon, null, tint = fg, modifier = Modifier.size(22.dp))
+        Box {
+            Icon(t.icon, null, tint = fg, modifier = Modifier.size(22.dp))
+            if (t.badge != null) Box(Modifier.align(Alignment.TopEnd).offset(3.dp, (-2).dp).size(7.dp).clip(CircleShape).background(t.badge))
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             t.label,

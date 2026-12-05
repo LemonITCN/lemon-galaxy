@@ -7,8 +7,11 @@ struct DockPanelView: View {
     @ObservedObject var session: RemoteSession
     let actions: DockActions
     let portrait: Bool
+    let onPanel: (RemotePanel) -> Void
     let onClose: () -> Void
     @Environment(\.loc) private var loc
+    /// 被控是 Mac 时快捷键、工具是从「更多」进来的：标题左边带返回
+    private var fromMore: Bool { session.platform == .macos && (panel == .shortcuts || panel == .tools) }
     /// 显示器面板里展开的加屏表单（nil 为屏幕卡片视图）。放在这里而不是 DisplayPanel：面板内容在 ViewThatFits 里有两份，状态只能有一份
     @State private var vdForm: VirtualDisplayForm?
 
@@ -42,11 +45,23 @@ struct DockPanelView: View {
         case .display: return loc("remote.display")
         case .shortcuts: return loc("remote.shortcuts")
         case .tools: return loc("remote.tools")
+        case .more: return loc("remote.more")
         }
     }
 
     private var header: some View {
         HStack(spacing: 4) {
+            if fromMore {
+                Button { onPanel(.more) } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(DockColors.dim)
+                        .frame(width: 32, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(loc("common.back"))
+            }
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
             Spacer(minLength: 4)
             if panel == .tools { InfoButton(text: loc("remote.modeInfo")) }
@@ -60,7 +75,7 @@ struct DockPanelView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(loc("common.close"))
         }
-        .padding(.leading, 16)
+        .padding(.leading, fromMore ? 4 : 16)
         .padding(.trailing, 4)
         .padding(.top, 4)
     }
@@ -84,6 +99,7 @@ struct DockPanelView: View {
                 }
             case .shortcuts: ShortcutsPanel(session: session)
             case .tools: ToolsPanel(session: session, actions: actions)
+            case .more: MorePanel(session: session, actions: actions, onPanel: onPanel)
             }
         }
         .padding(.horizontal, 14)
@@ -375,7 +391,35 @@ private struct ToolItem: Identifiable {
     var enabled = true
     var recordingSince: Date?
     var a11y: String?
+    /// 断开这类：红字，底色照常
+    var destructive = false
+    /// 图标右上角的小点（录像中）
+    var badge: Color?
     let action: () -> Void
+}
+
+/// 「更多」（被控是 Mac 时）：操作方式、快捷键、工具、断开，两列方块
+struct MorePanel: View {
+    @ObservedObject var session: RemoteSession
+    let actions: DockActions
+    let onPanel: (RemotePanel) -> Void
+    @Environment(\.loc) private var loc
+
+    var body: some View {
+        DockGrid(items: items, columns: 2) { t in ToolTile(tool: t) }
+            .padding(.top, 4)
+    }
+
+    private var items: [ToolItem] {
+        let mouse = session.mouseMode
+        return [
+            ToolItem(id: "mode", icon: mouse ? "cursorarrow" : "hand.tap", label: loc(mouse ? "remote.modeMouse" : "remote.modeTouch"),
+                     active: mouse, action: actions.mouseMode),
+            ToolItem(id: "shortcuts", icon: "command", label: loc("remote.shortcuts")) { onPanel(.shortcuts) },
+            ToolItem(id: "tools", icon: "square.grid.2x2", label: loc("remote.tools"), badge: session.isRecording ? DockColors.record : nil) { onPanel(.tools) },
+            ToolItem(id: "disconnect", icon: "xmark.circle", label: loc("remote.disconnect"), destructive: true, action: actions.disconnect),
+        ]
+    }
 }
 
 /// 工具：声音、隐私屏、录像、剪贴板、文件（iPhone 上还有收起画面），三列方块，开启时高亮
@@ -441,6 +485,7 @@ private struct ToolTile: View {
 
     private var fg: Color {
         if !tool.enabled { return DockColors.disabled }
+        if tool.destructive { return DockColors.danger }
         if danger { return .white }
         return tool.active ? DockColors.onAccent : .white
     }
@@ -461,6 +506,11 @@ private struct ToolTile: View {
     private var face: some View {
         VStack(spacing: 4) {
             Image(systemName: tool.icon).font(.system(size: 19)).frame(height: 22)
+                .overlay(alignment: .topTrailing) {
+                    if let badge = tool.badge {
+                        Circle().fill(badge).frame(width: 7, height: 7).offset(x: 4, y: -1)
+                    }
+                }
             label
         }
         .foregroundStyle(fg)

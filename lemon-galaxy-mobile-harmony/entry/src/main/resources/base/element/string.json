@@ -797,14 +797,6 @@
       "value": "This folder is empty"
     },
     {
-      "name": "files_group_devices",
-      "value": "Devices"
-    },
-    {
-      "name": "files_group_ssh",
-      "value": "SSH hosts"
-    },
-    {
       "name": "files_home",
       "value": "Home"
     },
@@ -871,14 +863,6 @@
     {
       "name": "files_sort",
       "value": "Sort"
-    },
-    {
-      "name": "files_tab_title",
-      "value": "SFTP"
-    },
-    {
-      "name": "files_targets_empty",
-      "value": "No online devices or SSH hosts"
     },
     {
       "name": "files_title",
@@ -1245,10 +1229,6 @@
       "value": "AI"
     },
     {
-      "name": "nav_files",
-      "value": "Files"
-    },
-    {
       "name": "nav_hosts",
       "value": "Hosts"
     },
@@ -1497,6 +1477,14 @@
       "value": "1:1 pixels"
     },
     {
+      "name": "rd_all_windows",
+      "value": "All Windows"
+    },
+    {
+      "name": "rd_all_windows_desc",
+      "value": "Show all windows and desktops (Mission Control, ⌃↑)"
+    },
+    {
       "name": "rd_clipboard",
       "value": "Clipboard"
     },
@@ -1587,6 +1575,10 @@
     {
       "name": "rd_mode_touch_hint",
       "value": "Tap to click · long-press to right-click · drag to drag"
+    },
+    {
+      "name": "rd_more",
+      "value": "More"
     },
     {
       "name": "rd_mouse_keys",
@@ -2029,6 +2021,10 @@
       "value": "Default Quality"
     },
     {
+      "name": "settings_group_files",
+      "value": "Files"
+    },
+    {
       "name": "settings_group_font_size",
       "value": "Font Size"
     },
@@ -2131,6 +2127,14 @@
     {
       "name": "settings_title",
       "value": "Settings"
+    },
+    {
+      "name": "settings_transfers",
+      "value": "Transfers"
+    },
+    {
+      "name": "settings_transfers_active",
+      "value": "%d in progress"
     },
     {
       "name": "settings_two_factor",
@@ -2793,6 +2797,14 @@
       "value": "Version %1$s is available. Tap to view."
     },
     {
+      "name": "update_background",
+      "value": "Download in background"
+    },
+    {
+      "name": "update_background_note",
+      "value": "You can switch to other apps; the download continues and shows its progress in the notification shade. If it stops, tapping Retry continues where it left off."
+    },
+    {
       "name": "update_check",
       "value": "Check for updates"
     },
@@ -2851,6 +2863,30 @@
     {
       "name": "update_notes",
       "value": "Release notes"
+    },
+    {
+      "name": "update_notify_channel",
+      "value": "Update downloads"
+    },
+    {
+      "name": "update_notify_done",
+      "value": "LemonGalaxy %1$s is ready"
+    },
+    {
+      "name": "update_notify_done_body",
+      "value": "Tap to install"
+    },
+    {
+      "name": "update_notify_downloading",
+      "value": "Downloading LemonGalaxy %1$s"
+    },
+    {
+      "name": "update_notify_failed",
+      "value": "Update download stopped"
+    },
+    {
+      "name": "update_notify_failed_body",
+      "value": "Tap to retry. It continues where it left off."
     },
     {
       "name": "update_title",

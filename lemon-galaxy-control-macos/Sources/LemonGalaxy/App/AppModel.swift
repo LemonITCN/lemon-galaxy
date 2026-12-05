@@ -387,6 +387,11 @@ final class AppModel: ObservableObject {
         return p
     }
 
+    /// 断开并丢掉这台设备的会话（远程桌面第一次打开就失败时：复用的会话可能已经不通，下次 peer() 建新连接）
+    func dropPeer(_ deviceId: String) {
+        peers.removeValue(forKey: deviceId)?.session.disconnect()
+    }
+
     func ssh(_ hostId: String) async throws -> SshConnection {
         if let s = sshSessions[hostId], !s.session.isClosed() { return s }
         let prompt = SecretPromptBridge(model: self, title: sshLabel(hostId))

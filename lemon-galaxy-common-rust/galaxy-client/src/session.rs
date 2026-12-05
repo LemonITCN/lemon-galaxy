@@ -69,6 +69,8 @@ pub struct PeerSession {
     pub(crate) clip_offers: crate::clipoffer::LocalOffers,
     ms: Arc<MagicSock>,
     _peer: Arc<Peer>,
+    /// 建立这次连接时对端的连接标记（同一台设备重连时对端对象复用、标记换新）
+    conn_tag: [u8; 8],
 }
 
 impl PeerSession {
@@ -96,6 +98,7 @@ impl PeerSession {
             video: Default::default(),
             audio_rec: Default::default(),
             clip_offers: Default::default(),
+            conn_tag: ms.conn_tag(&peer),
             ms,
             _peer: peer,
         });
@@ -110,6 +113,38 @@ impl PeerSession {
                     if let Some(tx) = tx {
                         let _ = tx.try_send(d);
                     }
+                }
+            }
+        });
+        // 连接看门狗：双方每 3 秒发保活，正常时几秒内总会收到对方的包。10 秒一个包都没收到，路径已经不通
+        // （换了网络、NAT 表项过期、对方进程被挂起），不等 QUIC 空闲超时（30 秒）就关掉：各端判断「会话已断」后建新连接，
+        // 不会把一条看着还活着、其实已经不通的连接拿来复用（以前返回再进远程桌面常因此打不开，要手动断开再连）。
+        // 本进程被挂起（手机切后台、电脑睡眠）醒来时先不算：收包要等醒来后才处理
+        let weak = Arc::downgrade(&me);
+        let conn = me.conn.clone();
+        tokio::spawn(async move {
+            let mut last_count = conn.stats().udp_rx.datagrams;
+            let mut last_rx = std::time::Instant::now();
+            let mut last_tick = std::time::Instant::now();
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(LIVENESS_TICK) => {}
+                    _ = conn.closed() => break,
+                }
+                if weak.strong_count() == 0 {
+                    break;
+                }
+                let now = std::time::Instant::now();
+                let count = conn.stats().udp_rx.datagrams;
+                if count != last_count || now.duration_since(last_tick) > LIVENESS_TICK * 3 {
+                    last_count = count;
+                    last_rx = now;
+                }
+                last_tick = now;
+                if now.duration_since(last_rx) >= LIVENESS_DEAD {
+                    tracing::warn!("对方 {} 秒没有任何回应，连接已不通，关闭以便重连", LIVENESS_DEAD.as_secs());
+                    conn.close(0u32.into(), b"no response");
+                    break;
                 }
             }
         });
@@ -162,16 +197,20 @@ impl PeerSession {
             sig.send(WsMsg::ConnClose { conn_id: cid });
         }
         // 关闭包要经这条路径发出去，立刻拆掉的话对方只能等空闲超时（约 30 秒）才知道会话结束
-        let (ms, dev, conn, peer) = (self.ms.clone(), self.device, self.conn.clone(), self._peer.clone());
+        let (ms, dev, conn, peer, tag) = (self.ms.clone(), self.device, self.conn.clone(), self._peer.clone(), self.conn_tag);
         match tokio::runtime::Handle::try_current() {
             Ok(h) => {
                 h.spawn(async move {
                     let _ = tokio::time::timeout(std::time::Duration::from_secs(1), conn.closed()).await;
                     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                    ms.remove_peer_if_same(&dev, &peer);
+                    ms.remove_peer_if_same(&dev, &peer, tag);
                 });
             }
-            Err(_) => ms.remove_peer(&dev),
+            Err(_) => {
+                if ms.conn_tag(&peer) == tag {
+                    ms.remove_peer(&dev)
+                }
+            }
         }
     }
 
@@ -919,6 +958,11 @@ impl DisplayChannel {
         let _ = s.finish();
     }
 }
+
+/// 连接看门狗：多久查一次收包计数
+const LIVENESS_TICK: Duration = Duration::from_secs(1);
+/// 连接看门狗：这么久一个包都没收到就当连接已断（双方保活 3 秒一次，见 galaxy-net quic.rs）
+const LIVENESS_DEAD: Duration = Duration::from_secs(10);
 
 /// 一帧的分片隔这么久没有新的到达，就认为剩下的丢了。按「最后一片」算而不是「第一片」：
 /// 码率低时一个大关键帧本身就要传几百毫秒，按第一片算会把正在传的关键帧当丢失，再要、再丢，一直循环。

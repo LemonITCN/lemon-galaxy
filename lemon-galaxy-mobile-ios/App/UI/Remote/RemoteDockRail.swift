@@ -16,7 +16,9 @@ struct DockRail: View {
     @State private var swipeEndedAt = Date.distantPast
 
     private var multi: Bool { session.displays.count > 1 }
-    private var itemH: CGFloat { DockLayout.railItemHeight(available: availableHeight, multiDisplay: multi) }
+    /// 被控是 Mac：显示器、键盘、所有窗口（调度中心）、更多；操作方式、快捷键、工具、断开收进「更多」（与安卓一致，参照 UU 远程）
+    private var mac: Bool { session.platform == .macos }
+    private var itemH: CGFloat { DockLayout.railItemHeight(available: availableHeight, multiDisplay: multi, items: mac ? 4 : DockLayout.railItems) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -98,6 +100,22 @@ struct DockRail: View {
                  action: tap { onPanel(.display) })
         RailItem(icon: "keyboard", label: loc("remote.keyboard"), height: itemH, active: session.keyboardShown,
                  action: tap(actions.keyboard))
+        if mac {
+            RailItem(icon: "rectangle.3.group", label: loc("remote.allWindows"), height: itemH, a11y: loc("remote.allWindowsInfo"),
+                     action: tap {
+                         session.send(RemoteShortcuts.missionControl)
+                         // 收起菜单，看得到对方弹出的所有窗口
+                         onCollapse()
+                     })
+            MoreRailItem(start: session.recordingStartedAt, label: loc("remote.more"), height: itemH,
+                         selected: panel == .more || panel == .shortcuts || panel == .tools,
+                         action: tap { onPanel(.more) })
+        } else {
+            standardItems
+        }
+    }
+
+    @ViewBuilder private var standardItems: some View {
         RailItem(icon: "command", label: loc("remote.shortcuts"), height: itemH, selected: panel == .shortcuts,
                  action: tap { onPanel(.shortcuts) })
         modeItem
@@ -162,6 +180,7 @@ struct RailItem: View {
     var danger = false
     var badge: Color?
     var monospaced = false
+    var a11y: String?
     let action: () -> Void
 
     private var tint: Color {
@@ -172,7 +191,7 @@ struct RailItem: View {
     var body: some View {
         Button(action: action) { content }
             .buttonStyle(.plain)
-            .accessibilityLabel(label)
+            .accessibilityLabel(a11y ?? label)
             .accessibilityAddTraits(selected || active ? .isSelected : [])
     }
 
@@ -230,5 +249,28 @@ private struct ToolsRailItem: View {
 
     private func item(_ text: String, badge: Color?) -> some View {
         RailItem(icon: "square.grid.2x2", label: text, height: height, selected: selected, badge: badge, monospaced: badge != nil, action: action)
+    }
+}
+
+/// 「更多」项（被控是 Mac 时）：录像中显示红点与计时
+private struct MoreRailItem: View {
+    let start: Date?
+    let label: String
+    let height: CGFloat
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        if let start {
+            TimelineView(.periodic(from: start, by: 1)) { ctx in
+                item(RecordingClock.text(since: start, now: ctx.date), badge: DockColors.record)
+            }
+        } else {
+            item(label, badge: nil)
+        }
+    }
+
+    private func item(_ text: String, badge: Color?) -> some View {
+        RailItem(icon: "ellipsis.circle", label: text, height: height, selected: selected, badge: badge, monospaced: badge != nil, action: action)
     }
 }
