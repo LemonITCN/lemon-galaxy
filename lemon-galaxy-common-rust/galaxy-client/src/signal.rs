@@ -155,6 +155,10 @@ impl SignalClient {
 
 /// 连上后多久收不到服务器任何消息（服务器每 20 秒 ping 一次）就当连接已断
 const SILENT_LIMIT: Duration = Duration::from_secs(65);
+/// 两次 ping（25 秒一次）之间墙上时钟走了超过这么久，当作系统睡眠过
+const SLEEP_JUMP: Duration = Duration::from_secs(60);
+/// 睡眠唤醒后发 ping，等多久收不到任何回应就重连
+const PROBE_WAIT: Duration = Duration::from_secs(10);
 
 #[allow(clippy::too_many_arguments)]
 async fn run(
@@ -260,11 +264,19 @@ async fn session(
     // 服务器每 20 秒发一次 ping：太久什么都没收到说明连接已经死了（睡眠唤醒、换网络、NAT 表项过期），
     // 不等系统的 TCP 重传超时（可能好几分钟），马上重连
     let mut last_rx = tokio::time::Instant::now();
+    // 睡眠唤醒（电脑合盖、手机切后台被挂起）：Mac、iOS、安卓、Linux 的单调时钟睡眠期间不走，上面的判断要等醒来后再过 65 秒；
+    // 墙上时钟一次跳得比 ping 间隔多很多就当刚醒来，发 ping 后 10 秒内没有任何回应即重连
+    let mut last_wall = std::time::SystemTime::now();
+    let mut probe: Option<tokio::time::Instant> = None;
     loop {
         tokio::select! {
+            _ = tokio::time::sleep_until(probe.unwrap_or_else(tokio::time::Instant::now)), if probe.is_some() => {
+                anyhow::bail!("睡眠唤醒后服务器 {} 秒没有回应", PROBE_WAIT.as_secs());
+            }
             m = stream.next() => {
                 let Some(m) = m else { return Ok(()) };
                 last_rx = tokio::time::Instant::now();
+                probe = None;
                 match m? {
                     Message::Text(t) => {
                         let Some(msg) = WsMsg::from_json(&t) else { continue };
@@ -292,7 +304,14 @@ async fn session(
                 if last_rx.elapsed() > SILENT_LIMIT {
                     anyhow::bail!("服务器 {} 秒没有回应", SILENT_LIMIT.as_secs());
                 }
+                let now = std::time::SystemTime::now();
+                let jumped = now.duration_since(last_wall).is_ok_and(|d| d > SLEEP_JUMP);
+                last_wall = now;
                 sink.send(Message::Ping(Vec::new().into())).await?;
+                if jumped && probe.is_none() {
+                    tracing::info!("系统刚从睡眠中醒来，确认信令连接是否还活着");
+                    probe = Some(tokio::time::Instant::now() + PROBE_WAIT);
+                }
             }
             _ = stop.changed() => {
                 let _ = sink.close().await;
