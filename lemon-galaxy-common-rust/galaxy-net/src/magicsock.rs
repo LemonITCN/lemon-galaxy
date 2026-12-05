@@ -99,6 +99,8 @@ struct PeerState {
     virtual_ifaces: Vec<IpAddr>,
     /// 每条路径最近的探测丢包
     loss: HashMap<Route, LossHist>,
+    /// 这次连接经哪台服务器中转（中转节点的地址）；空表示主服务器（`server_udp`）
+    relay_servers: Vec<SocketAddr>,
 }
 
 pub struct Peer {
@@ -128,6 +130,8 @@ struct Inner {
     rx_tx: mpsc::Sender<(SocketAddr, Bytes)>,
     rx_rx: Mutex<mpsc::Receiver<(SocketAddr, Bytes)>>,
     server_udp: RwLock<Vec<SocketAddr>>,
+    /// 中转节点（从服务器）的地址：收到它们的包也当服务器包处理
+    node_udp: RwLock<std::collections::HashSet<SocketAddr>>,
     bind_waiters: Mutex<HashMap<[u8; 12], oneshot::Sender<SocketAddr>>>,
     lan_tx: Mutex<Option<mpsc::UnboundedSender<(LanReply, SocketAddr)>>>,
     next_virt: AtomicU16,
@@ -223,6 +227,7 @@ impl MagicSock {
             rx_tx,
             rx_rx: Mutex::new(rx_rx),
             server_udp: Default::default(),
+            node_udp: Default::default(),
             bind_waiters: Default::default(),
             lan_tx: Default::default(),
             next_virt: AtomicU16::new(1),
@@ -244,6 +249,33 @@ impl MagicSock {
     /// 设置服务器 UDP 地址（可多个：IPv4 与 IPv6）。
     pub fn set_server(&self, addrs: Vec<SocketAddr>) {
         *self.inner.server_udp.write() = addrs.into_iter().map(normalize).collect();
+    }
+
+    /// 这次连接经中转节点中转（地址为节点的 IPv4 / IPv6）；不调用时用主服务器。要在加候选、绑中转之前调用
+    pub fn set_relay_servers(&self, peer: &Arc<Peer>, addrs: Vec<SocketAddr>) {
+        let addrs: Vec<SocketAddr> = addrs.into_iter().map(normalize).collect();
+        self.inner.node_udp.write().extend(addrs.iter().copied());
+        peer.state.lock().relay_servers = addrs;
+    }
+
+    /// 量到一台服务器（主服务器或中转节点）的 UDP 往返（地址探测包，发两遍取先回的）。不通返回 None
+    pub async fn probe_rtt(&self, addr: SocketAddr, timeout: Duration) -> Option<Duration> {
+        let addr = normalize(addr);
+        if !self.inner.v6_socket && addr.is_ipv6() {
+            return None;
+        }
+        self.inner.node_udp.write().insert(addr);
+        let txn: [u8; 12] = rand::random();
+        let (tx, rx) = oneshot::channel();
+        self.inner.bind_waiters.lock().insert(txn, tx);
+        let pkt = ServerPacket::BindRequest { txn }.encode();
+        let t0 = Instant::now();
+        for _ in 0..2 {
+            let _ = self.inner.sock.send_to(&pkt, self.inner.to_sock(addr)).await;
+        }
+        let r = tokio::time::timeout(timeout, rx).await;
+        self.inner.bind_waiters.lock().remove(&txn);
+        matches!(r, Ok(Ok(_))).then(|| t0.elapsed())
     }
 
     /// 接收局域网发现回应。
@@ -313,6 +345,7 @@ impl MagicSock {
                         relay_tcp: None,
                         virtual_ifaces,
                         loss: HashMap::new(),
+                        relay_servers: vec![],
                     }),
                     path_tx,
                 });
@@ -333,6 +366,7 @@ impl MagicSock {
                 s.loss.clear();
                 s.relay_udp_bound = false;
                 s.relay_tcp = None;
+                s.relay_servers.clear();
                 self.inner.by_real.write().retain(|_, v| !Arc::ptr_eq(v, &peer));
                 let _ = peer.path_tx.send(PathInfo::connecting());
             }
@@ -411,7 +445,7 @@ impl MagicSock {
         if force_relay().as_deref() == Some("tcp") {
             return false;
         }
-        let servers = self.inner.server_udp.read().clone();
+        let servers = self.inner.relay_servers(peer);
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             for s in &servers {
@@ -457,7 +491,7 @@ impl MagicSock {
             peer.state.lock().pings.insert(txn, (Instant::now(), Route::Direct(a)));
             let _ = self.inner.sock.send_to(&Disco::Ping { conn_tag: tag, txn }.encode(), self.inner.to_sock(a)).await;
         }
-        let servers = self.inner.server_udp.read().clone();
+        let servers = self.inner.relay_servers(peer);
         if let Some(token) = token {
             if udp_bound {
                 let txn: [u8; 12] = rand::random();
@@ -547,7 +581,17 @@ impl Inner {
     }
 
     fn is_server(&self, a: &SocketAddr) -> bool {
-        self.server_udp.read().iter().any(|s| s == a)
+        self.server_udp.read().iter().any(|s| s == a) || self.node_udp.read().contains(a)
+    }
+
+    /// 这个对端经哪些地址中转：节点或主服务器
+    fn relay_servers(&self, peer: &Arc<Peer>) -> Vec<SocketAddr> {
+        let s = peer.state.lock();
+        if s.relay_servers.is_empty() {
+            self.server_udp.read().clone()
+        } else {
+            s.relay_servers.clone()
+        }
     }
 
     fn send_via(&self, peer: &Arc<Peer>, route: Option<Route>, data: &[u8]) -> io::Result<()> {
@@ -572,7 +616,7 @@ impl Inner {
                 if let Some(token) = token {
                     if (udp_bound || route.is_none()) && !test_udp_relay_drop() {
                         let pkt = wire::relay_data(&token, data);
-                        for s in self.server_udp.read().iter() {
+                        for s in self.relay_servers(peer).iter() {
                             match self.sock.try_send_to(&pkt, self.to_sock(*s)) {
                                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Err(e),
                                 _ => {}
@@ -710,7 +754,7 @@ fn handle_from_peer_relay(inner: &Arc<Inner>, peer: &Arc<Peer>, payload: &[u8], 
                     }
                 } else if let Some(token) = token {
                     let pkt = wire::relay_data(&token, &pong);
-                    for s in inner.server_udp.read().iter() {
+                    for s in inner.relay_servers(peer).iter() {
                         let _ = inner.sock.try_send_to(&pkt, inner.to_sock(*s));
                     }
                 }

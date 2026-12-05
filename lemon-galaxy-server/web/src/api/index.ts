@@ -15,6 +15,8 @@ import type {
   DeviceQuery,
   ItemsOf,
   LoginResult,
+  NodeInvite,
+  NodeList,
   MeResult,
   OkResult,
   Page,
@@ -86,6 +88,13 @@ export const getDevice = (id: string) => get<Device>(`/devices/${id}`)
 export const revokeDevice = (id: string, user_id?: number) =>
   post<Device>(`/devices/${id}/revoke`, user_id === undefined ? {} : { user_id })
 export const deleteDevice = (id: string) => del<OkResult>(`/devices/${id}`)
+export const setDeviceRelayNode = (id: string, relay_node: number) => patch<Device>(`/devices/${id}`, { relay_node })
+
+// 中转节点
+export const listNodes = () => get<NodeList>('/nodes')
+export const inviteNode = (name: string) => post<NodeInvite>('/nodes/invite', { name })
+export const updateNode = (id: number, body: { name?: string; enabled?: boolean }) => patch<OkResult>(`/nodes/${id}`, body)
+export const deleteNode = (id: number) => del<OkResult>(`/nodes/${id}`)
 
 // 7. 当前连接
 export const listConnections = (silent = false) => get<ItemsOf<Connection>>('/connections', undefined, { silent })

@@ -3,8 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { DeleteOutlined, StopOutlined } from '@antdv-next/icons'
 import * as api from '@/api'
-import type { Device } from '@/api'
+import type { Device, RelayNode } from '@/api'
 import CopyText from '@/components/CopyText.vue'
+import InfoTip from '@/components/InfoTip.vue'
 import PlatformIcon from '@/components/PlatformIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { t } from '@/locales'
@@ -26,6 +27,7 @@ watch(
   async ([o, d]) => {
     if (!o || !d) return
     dev.value = d
+    api.listNodes().then((r) => (nodes.value = r.items)).catch(() => {})
     try {
       dev.value = await api.getDevice(d.id)
     } catch {
@@ -58,6 +60,28 @@ async function remove() {
     toast.success(t('common.deleted'))
     emit('deleted', dev.value.id)
     open.value = false
+  } catch {
+    /* 已统一提示 */
+  } finally {
+    busy.value = ''
+  }
+}
+
+// 指定中转节点：-1 自动，0 本服务器，其余节点编号
+const nodes = ref<RelayNode[]>([])
+const nodeOptions = computed(() => [
+  { value: -1, label: t('nodes.auto') },
+  { value: 0, label: t('nodes.primaryOption') },
+  ...nodes.value.map((n) => ({ value: n.id, label: n.name + (n.online && n.enabled ? '' : t('nodes.offlineSuffix')) })),
+])
+async function setRelayNode(v: number) {
+  if (!dev.value) return
+  busy.value = 'node'
+  try {
+    const d = await api.setDeviceRelayNode(dev.value.id, v)
+    dev.value = d
+    toast.success(t('nodes.saved'))
+    emit('changed', d)
   } catch {
     /* 已统一提示 */
   } finally {
@@ -114,6 +138,20 @@ function goUser(id: number) {
         <dd>{{ dev.assist_mode ? t('common.yes') : t('common.no') }}</dd>
         <dt>{{ t('devices.createdAt') }}</dt>
         <dd>{{ dateTime(dev.created_at, true) }}</dd>
+        <dt>
+          {{ t('nodes.relayNode') }}
+          <InfoTip :text="t('nodes.relayNodeInfo')" />
+        </dt>
+        <dd>
+          <a-select
+            :value="dev.relay_node ?? -1"
+            :options="nodeOptions"
+            size="small"
+            :loading="busy === 'node'"
+            style="min-width: 200px"
+            @change="(v: unknown) => setRelayNode(Number(v))"
+          />
+        </dd>
       </dl>
 
       <div class="section-head">

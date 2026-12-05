@@ -21,6 +21,8 @@ let poll: number | undefined
 let tick: number | undefined
 let inFlight = false
 
+const nodeNames = ref<Record<number, string>>({})
+
 async function load(manual = false) {
   if (inFlight) return
   inFlight = true
@@ -29,6 +31,13 @@ async function load(manual = false) {
     // 自动刷新时不弹错误提示，避免网络抖动时连续弹窗
     const r = await api.listConnections(!manual)
     rows.value = r.items
+    // 经中转节点的连接显示节点名
+    if (r.items.some((c) => c.relay_node)) {
+      api
+        .listNodes()
+        .then((n) => (nodeNames.value = Object.fromEntries(n.items.map((x) => [x.id, x.name]))))
+        .catch(() => {})
+    }
     updatedAt.value = Date.now()
   } catch {
     /* 手动刷新时已统一提示 */
@@ -126,6 +135,9 @@ async function terminate(c: Connection) {
           </template>
           <template v-else-if="column.key === 'path'">
             <StatusBadge :tone="connPathTone[record.path as keyof typeof connPathTone]" :text="connPathLabel(record.path)" />
+            <div v-if="record.relay_node && (record.path === 'relay_udp' || record.path === 'relay_tcp')" class="muted via">
+              {{ t('connections.relayVia', { name: nodeNames[record.relay_node] ?? '#' + record.relay_node }) }}
+            </div>
           </template>
           <template v-else-if="column.key === 'duration'">
             <a-tooltip :title="dateTime(record.started_at, true)">
@@ -154,6 +166,10 @@ async function terminate(c: Connection) {
 </template>
 
 <style scoped>
+.via {
+  font-size: 12px;
+  margin-top: 2px;
+}
 .paths {
   display: flex;
   flex-wrap: wrap;

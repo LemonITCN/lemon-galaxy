@@ -21,6 +21,7 @@ import {
   TeamOutlined,
   TranslationOutlined,
   BgColorsOutlined,
+  ClusterOutlined,
 } from '@antdv-next/icons'
 import * as api from '@/api'
 import BrandLogo from '@/components/BrandLogo.vue'
@@ -48,6 +49,7 @@ const menuItems = computed(() => [
       { key: '/admin/users', icon: icon(TeamOutlined), label: t('nav.users') },
       { key: '/admin/devices', icon: icon(DesktopOutlined), label: t('nav.devices') },
       { key: '/admin/connections', icon: icon(ApiOutlined), label: t('nav.connections') },
+      { key: '/admin/nodes', icon: icon(ClusterOutlined), label: t('nav.nodes') },
     ],
   },
   {

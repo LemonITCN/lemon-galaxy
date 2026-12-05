@@ -16,6 +16,9 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     if !has("devices", "macs")? {
         c.execute_batch("ALTER TABLE devices ADD COLUMN macs TEXT NOT NULL DEFAULT ''")?;
     }
+    if !has("devices", "relay_node")? {
+        c.execute_batch("ALTER TABLE devices ADD COLUMN relay_node INTEGER NOT NULL DEFAULT -1")?;
+    }
     if !has("devices", "update_channel")? {
         c.execute_batch("ALTER TABLE devices ADD COLUMN update_channel TEXT NOT NULL DEFAULT ''")?;
     }
@@ -227,6 +230,28 @@ CREATE TABLE IF NOT EXISTS daily_stats (
 );
 
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+-- 中转节点（从服务器，见 node.rs）。主服务器自己是 0，不在表里
+CREATE TABLE IF NOT EXISTS relay_nodes (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    pubkey BLOB NOT NULL UNIQUE,
+    host TEXT NOT NULL DEFAULT '',
+    port INTEGER NOT NULL DEFAULT 0,
+    fingerprint TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL DEFAULT 0,
+    relay_bytes INTEGER NOT NULL DEFAULT 0
+);
+-- 一次性加入码（只存哈希）
+CREATE TABLE IF NOT EXISTS node_invites (
+    code_hash BLOB PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS update_packages (
   id INTEGER PRIMARY KEY,

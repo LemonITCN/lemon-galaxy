@@ -20,6 +20,23 @@ pub struct Candidate {
     pub kind: CandidateKind,
 }
 
+/// 一台中转节点（从服务器；docs/protocol.md 6.2）。`addr` 是「主机:端口」（TCP 与 UDP 同号），`fingerprint` 是它自签证书的指纹（sha256-…）。
+/// 主服务器自己不在列表里，编号固定为 0（各端用自己填的服务器地址）
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayNode {
+    pub id: u32,
+    pub name: String,
+    pub addr: String,
+    pub fingerprint: String,
+}
+
+/// 到一台节点的往返延迟（`id` 0 是主服务器）
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeRtt {
+    pub id: u32,
+    pub rtt_ms: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum WsMsg {
@@ -48,6 +65,16 @@ pub enum WsMsg {
         assist_code: Option<String>,
     },
 
+    // ---- 中转节点（连信令时带 nodes=1 的端才收发；docs/protocol.md 6.2）----
+    /// 服务器 → 各端：现有的中转节点（连上时一次，节点增减、上下线时再推）
+    Nodes {
+        items: Vec<RelayNode>,
+    },
+    /// 各端 → 服务器：到各节点（含主服务器 0）的往返延迟，测不通的不报
+    NodeRtts {
+        items: Vec<NodeRtt>,
+    },
+
     // ---- 推送 ----
     Presence {
         device_id: DeviceId,
@@ -71,6 +98,9 @@ pub enum WsMsg {
         mode: ConnMode,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         assist_code: Option<String>,
+        /// 这些中转节点刚才不通（换一次新连接重试时带上），这次别选
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exclude_nodes: Vec<u32>,
     },
     Incoming {
         conn_id: ConnId,
@@ -86,6 +116,9 @@ pub enum WsMsg {
         relay_token: Vec<u8>,
         peer_public_ip: String,
         same_public_ip: bool,
+        /// 这次中转用的节点；没有时用主服务器（老服务器、一端是老版本）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay_node: Option<RelayNode>,
     },
     ConnectOk {
         req_id: String,
@@ -99,6 +132,9 @@ pub enum WsMsg {
         relay_token: Vec<u8>,
         peer_public_ip: String,
         same_public_ip: bool,
+        /// 这次中转用的节点；没有时用主服务器（老服务器、一端是老版本）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay_node: Option<RelayNode>,
     },
     ConnectError {
         req_id: String,

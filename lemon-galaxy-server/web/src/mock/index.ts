@@ -424,6 +424,38 @@ async function route(req: MockRequest): Promise<MockResponse> {
     if (!d) fail(404, 'not_found', '设备不存在', 'Device not found')
     return ok(d)
   }
+  p = M('PATCH', '/devices/:id')
+  if (p) {
+    const d = db.devices.find((x) => x.id === p!.id)
+    if (!d) fail(404, 'not_found', '设备不存在', 'Device not found')
+    d!.relay_node = Number(body.relay_node)
+    return ok(d)
+  }
+
+  // 中转节点
+  if (M('GET', '/nodes')) {
+    const nodes = db.nodes.map((n) => ({ ...n, pinned_devices: db.devices.filter((d) => d.relay_node === n.id).length }))
+    return ok({ items: nodes, primary: { address: 'galaxy.example.com:7443#sha256-' + 'x'.repeat(43), connections: db.connections.filter((c) => !c.relay_node).length } })
+  }
+  if (M('POST', '/nodes/invite')) {
+    const code = 'LGN-K7MP-Q2XD-93HF-T6WR'
+    const primary = 'galaxy.example.com:7443#sha256-' + 'x'.repeat(43)
+    return ok({ code, expires_at: Date.now() + 24 * 3600_000, primary, command: `lemon-galaxy-server --public-host <从服务器的域名或 IP> join '${primary}' ${code}` })
+  }
+  p = M('PATCH', '/nodes/:id')
+  if (p) {
+    const n = db.nodes.find((x) => String(x.id) === p!.id)
+    if (!n) fail(404, 'not_found', '节点不存在', 'Node not found')
+    if (body.name !== undefined) n!.name = String(body.name)
+    if (body.enabled !== undefined) n!.enabled = Boolean(body.enabled)
+    return ok()
+  }
+  p = M('DELETE', '/nodes/:id')
+  if (p) {
+    db.nodes = db.nodes.filter((x) => String(x.id) !== p!.id)
+    for (const d of db.devices) if (String(d.relay_node) === p!.id) d.relay_node = -1
+    return ok()
+  }
   p = M('POST', '/devices/:id/revoke')
   if (p) {
     const d = db.devices.find((x) => x.id === p!.id)

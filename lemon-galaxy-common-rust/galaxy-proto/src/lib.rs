@@ -14,6 +14,7 @@ pub mod cert;
 pub mod frame;
 pub mod ids;
 pub mod model;
+pub mod node;
 pub mod peer;
 pub mod update;
 pub mod wire;

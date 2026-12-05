@@ -161,6 +161,40 @@ for mode in udp tcp; do
   esac
 done
 
+step "中转节点（从服务器）：加入主服务器，给被控端指定它，UDP 与 TCP 中转都经它（docs/protocol.md 6.2）"
+NPORT=$((PORT + 1))
+CODE="$("$BIN/lemon-galaxy-server" --data-dir "$WORK/srv" --port "$PORT" node invite e2e-node | grep -o 'LGN-[A-Z0-9-]*' | head -1)"
+[ -n "$CODE" ] || fail "没有生成加入码"
+"$BIN/lemon-galaxy-server" --data-dir "$WORK/node" --port "$NPORT" --public-host 127.0.0.1 join "$ADDR" "$CODE" || fail "节点加入失败"
+"$BIN/lemon-galaxy-server" --data-dir "$WORK/node" --port "$NPORT" --public-host 127.0.0.1 >"$WORK/node.log" 2>&1 &
+NPID=$!
+PIDS+=($NPID)
+for i in $(seq 1 50); do grep -q "已作为中转节点" "$WORK/node.log" 2>/dev/null && break; sleep 0.2; done
+grep -q "已作为中转节点" "$WORK/node.log" || fail "节点没有连上主服务器"
+"$BIN/lemon-galaxy-server" --data-dir "$WORK/srv" --port "$PORT" node list
+WID="$(od -An -tx1 "$WORK/worker/keys/device_id" | tr -d ' \n')"
+"$BIN/lemon-galaxy-server" --data-dir "$WORK/srv" --port "$PORT" node pin "$WID" 1 || fail "指定节点失败"
+for mode in udp tcp; do
+  kill "$WPID" 2>/dev/null || true
+  sleep 0.5
+  LEMON_GALAXY_FORCE_RELAY=$mode "$BIN/lemon-galaxy-worker" --data-dir "$WORK/worker" run >"$WORK/worker-node-$mode.log" 2>&1 &
+  WPID=$!
+  PIDS+=($WPID)
+  sleep 2
+  out="$(LEMON_GALAXY_FORCE_RELAY=$mode timeout 60 "$BIN/galaxy-dev" --data "$WORK/ctl" exec "" "echo via-node-$mode" 2>&1 || true)"
+  echo "$out" | grep -E "路径|via-|中转节点" | tail -3
+  echo "$out" | grep -q "经中转节点" || { echo "$out" | tail -20; fail "$mode 没有经中转节点"; }
+  echo "$out" | grep -q "via-node-$mode" || { echo "$out" | tail -20; fail "经中转节点 $mode 中转不通"; }
+done
+# 节点停掉：主服务器把它标成离线，下一次连接自动改用主服务器中转
+kill "$NPID" 2>/dev/null || true
+sleep 1.5
+out="$(LEMON_GALAXY_FORCE_RELAY=udp timeout 60 "$BIN/galaxy-dev" --data "$WORK/ctl" exec "" "echo via-fallback" 2>&1 || true)"
+echo "$out" | grep -E "路径|via-|中转节点" | tail -3
+echo "$out" | grep -q "经中转节点" && fail "节点已停，不该再经它中转"
+echo "$out" | grep -q "via-fallback" || { echo "$out" | tail -20; fail "节点停了以后没有改用主服务器中转"; }
+"$BIN/lemon-galaxy-server" --data-dir "$WORK/srv" --port "$PORT" node pin "$WID" auto
+
 step "UDP 中转丢包 25%：自动另开 TCP 中转（docs/protocol.md 6 的 3.1）"
 kill "$WPID" 2>/dev/null || true
 sleep 0.5

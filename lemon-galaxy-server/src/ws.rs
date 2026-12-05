@@ -32,6 +32,8 @@ pub struct WsQuery {
     update_channel: Option<String>,
     /// client = 主控端（带用户会话）；缺省为被控端（设备身份）
     role: Option<String>,
+    /// 1 = 认得中转节点（收节点列表、报延迟、能经节点中转；docs/protocol.md 6.2）
+    nodes: Option<u8>,
 }
 
 pub async fn ws_handler(State(st): State<St>, ctx: Ctx, Query(q): Query<WsQuery>, ws: WebSocketUpgrade) -> Response {
@@ -194,7 +196,7 @@ async fn run_ws(st: St, sock: WebSocket, ip: IpAddr, q: WsQuery) -> anyhow::Resu
     let serial = st.hub.next_serial();
     let (replaced, came_online) = {
         let mut devs = st.hub.devices.write();
-        let conn = crate::state::WsConn { serial, client: client_role, tx: tx.clone() };
+        let conn = crate::state::WsConn { serial, client: client_role, tx: tx.clone(), nodes: q.nodes == Some(1) };
         match devs.get_mut(&device_id) {
             Some(d) => {
                 let was = d.reachable();
@@ -229,6 +231,7 @@ async fn run_ws(st: St, sock: WebSocket, ip: IpAddr, q: WsQuery) -> anyhow::Resu
                     app_version: if client_role { String::new() } else { q.app_version.clone().unwrap_or_default() },
                     update_aware: false,
                     connected_at: now,
+                    node_rtts: Default::default(),
                 };
                 let up = d.reachable();
                 devs.insert(device_id, d);
@@ -249,6 +252,9 @@ async fn run_ws(st: St, sock: WebSocket, ip: IpAddr, q: WsQuery) -> anyhow::Resu
         crate::upgrade::on_connected(&st, device_id, q.app_version.as_deref().unwrap_or_default());
     }
     let _ = tx.send(WsMsg::Ready { device_id, public_ip: ip.to_string(), udp_port: st.port, assist_code });
+    if q.nodes == Some(1) {
+        let _ = tx.send(WsMsg::Nodes { items: st.nodes.list() });
+    }
 
     // 写出任务
     let writer = tokio::spawn(async move {
@@ -358,8 +364,13 @@ fn alloc_assist_code(st: &St, id: DeviceId) -> String {
 
 async fn handle_msg(st: &St, me: DeviceId, kind: DeviceKind, my_ip: IpAddr, msg: WsMsg) {
     match msg {
-        WsMsg::Connect { req_id, target, mode, assist_code } => {
-            if let Err((code, message)) = handle_connect(st, me, kind, my_ip, &req_id, target, mode, assist_code).await {
+        WsMsg::NodeRtts { items } => {
+            if let Some(d) = st.hub.devices.write().get_mut(&me) {
+                d.node_rtts = items.into_iter().take(64).map(|r| (r.id, r.rtt_ms)).collect();
+            }
+        }
+        WsMsg::Connect { req_id, target, mode, assist_code, exclude_nodes } => {
+            if let Err((code, message)) = handle_connect(st, me, kind, my_ip, &req_id, target, mode, assist_code, exclude_nodes).await {
                 st.hub.send(&me, WsMsg::ConnectError { req_id, code: code.into(), message });
             }
         }
@@ -396,6 +407,9 @@ async fn handle_msg(st: &St, me: DeviceId, kind: DeviceKind, my_ip: IpAddr, msg:
             if let Some(c) = info {
                 let bytes = st.relay.pairs.read().get(&conn_id).map(|p| p.bytes.load(Ordering::Relaxed)).unwrap_or(0);
                 st.relay.remove(&conn_id);
+                if c.relay_node != 0 {
+                    st.nodes.send(c.relay_node, galaxy_proto::node::NodeMsg::RelayRemove { conn_id });
+                }
                 let other = if c.from_device_id == me { c.to_device_id } else { c.from_device_id };
                 st.hub.send(&other, WsMsg::ConnClose { conn_id });
                 let actor = audit::Actor { kind: "user", id: c.user_id.to_string(), name: c.username.clone(), ip: String::new() };
@@ -419,6 +433,7 @@ async fn handle_connect(
     target: Option<DeviceId>,
     mode: ConnMode,
     assist_code: Option<String>,
+    exclude_nodes: Vec<u32>,
 ) -> Result<(), (&'static str, String)> {
     if !kind.can_control() {
         return Err(("forbidden", "该设备不能发起控制".into()));
@@ -467,7 +482,22 @@ async fn handle_connect(
     };
 
     let conn_id = ConnId::random();
-    let pair: Arc<RelayPair> = st.relay.create(conn_id);
+    // 选中转节点：两端都认得节点时才考虑从服务器（一端是老版本就照旧用本服务器）
+    let node = pick_node(st, me, target, &exclude_nodes).await;
+    let (tokens, relay_node) = match node {
+        Some(n) => {
+            let tokens = [galaxy_crypto::random_bytes::<16>(), galaxy_crypto::random_bytes::<16>()];
+            if crate::node::create_relay(st, n.id, conn_id, tokens).await {
+                (tokens, Some(n))
+            } else {
+                (st.relay.create(conn_id).tokens, None)
+            }
+        }
+        None => {
+            let pair: Arc<RelayPair> = st.relay.create(conn_id);
+            (pair.tokens, None)
+        }
+    };
     let now = galaxy_proto::now_ms();
     let ticket = ConnTicket {
         v: 1,
@@ -493,6 +523,7 @@ async fn handle_connect(
             to_device_name: target_name.clone(),
             path: PathKind::Connecting,
             started_at: now,
+            relay_node: relay_node.as_ref().map_or(0, |n| n.id),
         },
     );
     let same = my_ip == target_ip;
@@ -505,9 +536,10 @@ async fn handle_connect(
             from_user: Some(UserBrief { id: user_id, username: user.0.clone(), display_name: user.1.clone() }),
             ticket: signed.data.clone(),
             ticket_sig: signed.sig.clone(),
-            relay_token: pair.tokens[1].to_vec(),
+            relay_token: tokens[1].to_vec(),
             peer_public_ip: my_ip.to_string(),
             same_public_ip: same,
+            relay_node: relay_node.clone(),
         },
     );
     st.hub.send(
@@ -518,15 +550,60 @@ async fn handle_connect(
             target,
             ticket: signed.data,
             ticket_sig: signed.sig,
-            relay_token: pair.tokens[0].to_vec(),
+            relay_token: tokens[0].to_vec(),
             peer_public_ip: target_ip.to_string(),
             same_public_ip: same,
+            relay_node: relay_node.clone(),
         },
     );
     bump_stat(st, "connections", 1).await;
     let actor = audit::Actor { kind: "user", id: user_id.to_string(), name: user.0, ip: my_ip.to_string() };
-    audit::log(st, &actor, "connection.start", Target::new("device", target.to_hex(), target_name), json!({ "mode": format!("{mode:?}").to_lowercase(), "conn_id": conn_id.to_hex() })).await;
+    audit::log(
+        st,
+        &actor,
+        "connection.start",
+        Target::new("device", target.to_hex(), target_name),
+        json!({ "mode": format!("{mode:?}").to_lowercase(), "conn_id": conn_id.to_hex(), "relay_node": relay_node.as_ref().map_or(0, |n| n.id) }),
+    )
+    .await;
     Ok(())
+}
+
+/// 这次连接用哪台从服务器中转；None 表示用本服务器。两端（主控那条信令、被控那条信令）都认得节点才选；
+/// 后台给设备指定的节点优先（被控端的优先于主控端的），否则两端延迟之和最小（见 node::choose）
+async fn pick_node(st: &St, me: DeviceId, target: DeviceId, exclude: &[u32]) -> Option<galaxy_proto::ws::RelayNode> {
+    let (ctl, host) = {
+        let devs = st.hub.devices.read();
+        let c = devs.get(&me)?;
+        let t = devs.get(&target)?;
+        let ctl_ok = c.conns.iter().any(|x| x.client && x.nodes) || c.conns.iter().all(|x| x.nodes);
+        let host_ok = t.conns.iter().any(|x| !x.client && x.nodes) || (!t.kind.can_host() && t.conns.iter().all(|x| x.nodes));
+        if !ctl_ok || !host_ok {
+            tracing::debug!("不经中转节点：主控端认得节点 {ctl_ok}，被控端认得节点 {host_ok}");
+            return None;
+        }
+        (c.node_rtts.clone(), t.node_rtts.clone())
+    };
+    let usable: Vec<u32> = st.nodes.list().iter().map(|n| n.id).collect();
+    if usable.is_empty() {
+        return None;
+    }
+    let (a, b) = (target.0.to_vec(), me.0.to_vec());
+    let pins: [i64; 2] = st
+        .db
+        .call(move |c| {
+            let get = |id: &Vec<u8>| c.query_row("SELECT relay_node FROM devices WHERE id = ?1", params![id], |r| r.get::<_, i64>(0)).optional().map(|v| v.unwrap_or(-1));
+            Ok([get(&a)?, get(&b)?])
+        })
+        .await
+        .unwrap_or([-1, -1]);
+    let id = crate::node::choose(&usable, exclude, pins, &ctl, &host);
+    tracing::debug!("选中转：{id}（可用节点 {usable:?}，排除 {exclude:?}，指定 被控 {} 主控 {}，延迟 主控 {ctl:?} 被控 {host:?}）", pins[0], pins[1]);
+    if id == 0 {
+        None
+    } else {
+        st.nodes.info(id)
+    }
 }
 
 // ---------------- 中转转发（UDP 与 TCP 共用） ----------------

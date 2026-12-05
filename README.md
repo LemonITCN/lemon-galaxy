@@ -42,6 +42,8 @@
 
    安装后会打印初始化网址和「客户端填写的服务器地址」（带证书指纹），之后随时可用 `lemon-galaxy-server status` 再看。云服务器的安全组要放行 TCP 与 UDP 7443 端口。
    改端口、对外地址或证书：带上新参数再运行一次 `install-service`（没写的参数沿用上次）；启停：`start-service` / `stop-service` / `restart-service`；卸载：`uninstall-service`（数据目录保留）；升级：`self-update`（验发布签名，装了服务会自动重启）。
+
+   **中转节点**（可选，多地部署）：在别的地区再装一台服务器，在主服务器后台「中转节点」点「添加节点」拿到加入命令，在那台上运行 `lemon-galaxy-server --public-host <它的域名或 IP> join '<主服务器地址>' <加入码>` 即成为中转节点。账号与设备都在主服务器，节点只做中转与打洞的地址探测；各端自动测到每台的延迟，每次连接选两端延迟之和最小的那台中转，也可以在后台设备详情里给设备指定节点。设计见 [docs/protocol.md](docs/protocol.md) 6.2。
 2. 打开初始化网址创建管理员、绑定两步验证，在后台「用户」里创建账号。
 3. Linux 被控端：
    - 有桌面的机器（桌面端）：装 `.deb`（`sudo apt install ./lemon-galaxy-worker_<版本>_amd64.deb`）或 `.rpm`（`sudo dnf install ./lemon-galaxy-worker-<版本>.x86_64.rpm`），从应用菜单打开「LemonGalaxy 被控端」登录。服务开机自启，托盘显示状态。

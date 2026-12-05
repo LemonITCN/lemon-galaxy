@@ -1,5 +1,6 @@
 // 仅开发用：内存假数据（npm run dev:mock）。生产构建不会打包这个目录。
 import type {
+  RelayNode,
   AdminUser,
   AiGrant,
   AiProvider,
@@ -41,6 +42,7 @@ export const db = {
   users: [] as User[],
   grants: new Map<number, AiGrant[]>(),
   devices: [] as Device[],
+  nodes: [] as RelayNode[],
   connections: [] as Connection[],
   providers: [] as AiProvider[],
   audit: [] as AuditEntry[],
@@ -221,8 +223,16 @@ for (let i = 0; i < 46; i++) {
           added_at: NOW - int(2, 50) * DAY,
         })),
     created_at: NOW - int(3, 55) * DAY,
+    relay_node: i === 3 ? 2 : -1,
   })
 }
+
+// ---------- 中转节点 ----------
+db.nodes.push(
+  { id: 1, name: '上海', host: 'sh.galaxy.example.com', port: 7443, fingerprint: 'sha256-' + hex(43), version: '0.1.0.112', enabled: true, online: true, pairs: 3, connections: 2, pinned_devices: 0, relay_bytes: 38 * 1024 ** 3, created_at: NOW - 12 * DAY, last_seen_at: NOW - 20_000, ip: '101.132.8.21' },
+  { id: 2, name: '美西', host: 'us-west.galaxy.example.com', port: 7443, fingerprint: 'sha256-' + hex(43), version: '0.1.0.112', enabled: true, online: true, pairs: 1, connections: 1, pinned_devices: 1, relay_bytes: 12 * 1024 ** 3, created_at: NOW - 9 * DAY, last_seen_at: NOW - 15_000, ip: '34.83.11.9' },
+  { id: 3, name: '新加坡', host: '18.141.2.77', port: 7443, fingerprint: 'sha256-' + hex(43), version: '0.1.0.110', enabled: true, online: false, pairs: 0, connections: 0, pinned_devices: 0, relay_bytes: 2 * 1024 ** 3, created_at: NOW - 3 * DAY, last_seen_at: NOW - 5 * HOUR, ip: '' },
+)
 
 export function recountDevices() {
   for (const u of db.users) {
@@ -255,6 +265,7 @@ for (let i = 0; i < 7; i++) {
     path,
     started_at: NOW - int(1, 300) * 60_000,
     relay_bytes: path.startsWith('relay') ? int(2, 900) * 1024 * 1024 : 0,
+    relay_node: path.startsWith('relay') ? (i % 2 ? 1 : 0) : 0,
   })
 }
 

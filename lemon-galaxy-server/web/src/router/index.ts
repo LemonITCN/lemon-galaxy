@@ -60,6 +60,12 @@ export const router = createRouter({
           meta: { titleKey: 'nav.connections', groupKey: 'nav.groupManage', menu: '/admin/connections' },
         },
         {
+          path: 'nodes',
+          name: 'nodes',
+          component: () => import('@/views/NodesView.vue'),
+          meta: { titleKey: 'nav.nodes', groupKey: 'nav.groupManage', menu: '/admin/nodes' },
+        },
+        {
           path: 'ai/providers',
           name: 'ai-providers',
           component: () => import('@/views/ai/AiProvidersView.vue'),

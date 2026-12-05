@@ -172,6 +172,43 @@ export interface Device {
   assist_mode: boolean
   accounts: DeviceAccount[]
   created_at: number
+  /** 后台指定的中转节点：-1 自动按延迟选，0 主服务器，其余为节点编号 */
+  relay_node: number
+}
+
+// ---------- 中转节点 ----------
+
+export interface RelayNode {
+  id: number
+  name: string
+  host: string
+  port: number
+  fingerprint: string
+  version: string
+  enabled: boolean
+  online: boolean
+  /** 节点上现有的中转对数（节点每分钟报一次） */
+  pairs: number
+  /** 当前经它中转的连接数 */
+  connections: number
+  /** 指定了它的设备数 */
+  pinned_devices: number
+  relay_bytes: number
+  created_at: number
+  last_seen_at: number
+  ip: string
+}
+
+export interface NodeList {
+  items: RelayNode[]
+  primary: { address: string; connections: number }
+}
+
+export interface NodeInvite {
+  code: string
+  expires_at: number
+  primary: string
+  command: string
 }
 
 export interface DeviceQuery {
@@ -201,6 +238,8 @@ export interface Connection {
   path: ConnectionPath
   started_at: number
   relay_bytes: number
+  /** 经哪台节点中转，0 为主服务器 */
+  relay_node: number
 }
 
 // ---------- 大模型 ----------

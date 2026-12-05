@@ -33,6 +33,8 @@ impl Connector {
         ms.set_server(server.resolve());
         let lan = LanDiscovery::new(ms.clone());
         let lan_key = galaxy_crypto::lan_key(&account_pubkey);
+        // 测到各中转节点的延迟报给服务器（服务器推了节点列表才测）
+        crate::nodes::spawn_prober(ms.clone(), &signal, server.clone());
         Arc::new(Self { ms, ep, lan, signal, identity, server, account_pubkey, cert, lan_key })
     }
 
@@ -151,18 +153,20 @@ impl Connector {
     /// 临时协助不重试（对方要在弹窗里点允许，重试会再弹一次）
     async fn establish_retry(self: &Arc<Self>, target: Option<DeviceId>, mode: ConnMode, assist: Option<AssistSecret>) -> Result<Arc<PeerSession>> {
         if assist.is_some() {
-            return self.establish(target, mode, assist).await.map_err(Attempt::into_error);
+            return self.establish(target, mode, assist, &[]).await.map_err(Attempt::into_error);
         }
-        match self.establish(target, mode, None).await {
-            Err(Attempt::Retry(e)) => {
-                tracing::info!("连接没成功（{e}），换一次新连接再试");
-                self.establish(target, mode, None).await.map_err(Attempt::into_error)
+        match self.establish(target, mode, None, &[]).await {
+            Err(Attempt::Retry(e, node)) => {
+                // 经中转节点没通：这次别再选它（服务器改用别的节点或主服务器）
+                let exclude: Vec<u32> = node.into_iter().collect();
+                tracing::info!("连接没成功（{e}），换一次新连接再试{}", if exclude.is_empty() { String::new() } else { format!("，不用中转节点 {exclude:?}") });
+                self.establish(target, mode, None, &exclude).await.map_err(Attempt::into_error)
             }
             r => r.map_err(Attempt::into_error),
         }
     }
 
-    async fn establish(self: &Arc<Self>, target: Option<DeviceId>, mode: ConnMode, assist: Option<AssistSecret>) -> std::result::Result<Arc<PeerSession>, Attempt> {
+    async fn establish(self: &Arc<Self>, target: Option<DeviceId>, mode: ConnMode, assist: Option<AssistSecret>, exclude: &[u32]) -> std::result::Result<Arc<PeerSession>, Attempt> {
         // 先查一轮局域网，和信令并行
         if let Some(t) = target {
             let me = self.clone();
@@ -174,13 +178,32 @@ impl Connector {
             });
         }
         let t0 = std::time::Instant::now();
-        let ok = self.signal.request_connect(target, mode, assist.as_ref().map(|a| a.device_code.clone())).await?;
-        let WsMsg::ConnectOk { conn_id, target: tdev, ticket, ticket_sig, relay_token, same_public_ip, .. } = ok else {
+        let ok = self.signal.request_connect(target, mode, assist.as_ref().map(|a| a.device_code.clone()), exclude.to_vec()).await?;
+        let WsMsg::ConnectOk { conn_id, target: tdev, ticket, ticket_sig, relay_token, same_public_ip, relay_node, .. } = ok else {
             return Err(ClientError::Protocol("信令应答错误".into()).into());
         };
         let token: [u8; 16] = relay_token.as_slice().try_into().map_err(|_| ClientError::Protocol("中转令牌错误".into()))?;
         let tag = galaxy_crypto::conn_tag(&conn_id.0);
         let peer = self.ms.add_peer(tdev, tag, Some(token));
+        // 经中转节点中转（服务器按两端延迟选的）：UDP 中转与 TCP 中转都找它
+        let node_id = relay_node.as_ref().map(|n| n.id);
+        let relay_server = match &relay_node {
+            Some(n) => {
+                let addrs = crate::nodes::resolve(&n.addr).await;
+                match (addrs.is_empty(), crate::nodes::node_server_addr(n)) {
+                    (false, Some(a)) => {
+                        tracing::info!("经中转节点「{}」（{}）中转", n.name, n.addr);
+                        self.ms.set_relay_servers(&peer, addrs);
+                        a
+                    }
+                    _ => {
+                        self.signal.send(WsMsg::ConnClose { conn_id });
+                        return Err(Attempt::Retry(ClientError::Network(format!("找不到中转节点 {}", n.addr)), node_id));
+                    }
+                }
+            }
+            None => self.server.clone(),
+        };
         let (stop_tx, stop_rx) = watch::channel(false);
         // 对方收到来连通知后马上发候选：一直没有说明通知没送到（对方信令刚好断了在重连），这次连接不会成
         let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -257,7 +280,7 @@ impl Connector {
         }
 
         // 中转兜底：UDP 绑定不上、或 UDP 中转丢包严重时走 TCP
-        tokio::spawn(galaxy_net::relay_tcp::relay_fallback(self.ms.clone(), peer.clone(), self.server.clone(), token, stop_rx.clone()));
+        tokio::spawn(galaxy_net::relay_tcp::relay_fallback(self.ms.clone(), peer.clone(), relay_server, token, stop_rx.clone()));
         self.ms.spawn_prober(peer.clone(), stop_rx.clone());
 
         // 等对方应答（发来候选）：服务器在线表里它在线，来连通知却可能没送到（它的信令刚断、正在重连）
@@ -265,6 +288,10 @@ impl Connector {
         while !answered.load(std::sync::atomic::Ordering::SeqCst) && tokio::time::Instant::now() < answer_by {
             if refused.load(std::sync::atomic::Ordering::SeqCst) {
                 let _ = stop_tx.send(true);
+                // 经中转节点时对方也可能是找不到节点才回绝：不用这个节点再试一次（真是关了远程，第二次照样回绝）
+                if node_id.is_some() {
+                    return Err(Attempt::Retry(ClientError::Network("对方连不上这个中转节点".into()), node_id));
+                }
                 return Err(Attempt::Fail(ClientError::Permission(if mode == ConnMode::Assist { "对方没有开启临时协助".into() } else { "对方已禁止远程".into() })));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -272,7 +299,7 @@ impl Connector {
         if !answered.load(std::sync::atomic::Ordering::SeqCst) {
             let _ = stop_tx.send(true);
             self.signal.send(WsMsg::ConnClose { conn_id });
-            return Err(Attempt::Retry(ClientError::Network("对方没有应答连接请求".into())));
+            return Err(Attempt::Retry(ClientError::Network("对方没有应答连接请求".into()), None));
         }
         // 等到有任何可用路径（最多 8 秒），再发起 QUIC
         let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
@@ -286,12 +313,12 @@ impl Connector {
             Ok(Err(e)) => {
                 let _ = stop_tx.send(true);
                 self.signal.send(WsMsg::ConnClose { conn_id });
-                return Err(Attempt::Retry(ClientError::Network(format!("无法建立连接：{e}"))));
+                return Err(Attempt::Retry(ClientError::Network(format!("无法建立连接：{e}")), node_id));
             }
             Err(_) => {
                 let _ = stop_tx.send(true);
                 self.signal.send(WsMsg::ConnClose { conn_id });
-                return Err(Attempt::Retry(ClientError::Network("连接超时：直连和中转都不通".into())));
+                return Err(Attempt::Retry(ClientError::Network("连接超时：直连和中转都不通".into()), node_id));
             }
         };
 
@@ -329,15 +356,16 @@ impl Connector {
 const ANSWER_WAIT: Duration = Duration::from_secs(6);
 
 /// 一次建立连接的结果：Retry 是换一次新连接可能就好的（对方没应答、路径没通），Fail 是再试也一样的（权限、认证）
+/// Retry 带着这次用的中转节点（重试时排除它）
 enum Attempt {
-    Retry(ClientError),
+    Retry(ClientError, Option<u32>),
     Fail(ClientError),
 }
 
 impl Attempt {
     fn into_error(self) -> ClientError {
         match self {
-            Attempt::Retry(e) | Attempt::Fail(e) => e,
+            Attempt::Retry(e, _) | Attempt::Fail(e) => e,
         }
     }
 }

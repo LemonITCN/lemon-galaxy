@@ -580,6 +580,8 @@ impl HostService {
         // 临时协助带全部设备信息（未登录的设备也要登记）；已登录的每次连上报版本与更新通道
         let sig = if assist { SignalClient::start(self.cfg.server.clone(), self.identity.clone(), None, Some(params)) } else { SignalClient::start_device(self.cfg.server.clone(), self.identity.clone(), params) };
         *self.signal.write() = Some(sig.clone());
+        // 测到各中转节点的延迟报给服务器（服务器推了节点列表才测）
+        galaxy_client::nodes::spawn_prober(self.ms.clone(), &sig, self.cfg.server.clone());
         // 事件循环（持有弱引用，服务释放后自动结束）
         let weak = Arc::downgrade(self);
         let mut sub = sig.subscribe();
@@ -683,7 +685,7 @@ impl HostService {
                 // 升级要查新版本，放到单独的任务里，不挡别的信令
                 tokio::spawn(self.clone().on_upgrade_request(req_id, cert, request));
             }
-            WsMsg::Incoming { conn_id, mode, from_device, from_user, ticket, ticket_sig, relay_token, .. } => {
+            WsMsg::Incoming { conn_id, mode, from_device, from_user, ticket, ticket_sig, relay_token, relay_node, .. } => {
                 if !self.state.read().remote_enabled {
                     self.send(WsMsg::ConnClose { conn_id });
                     return;
@@ -693,7 +695,29 @@ impl HostService {
                     return;
                 }
                 let Ok(token) = <[u8; 16]>::try_from(relay_token.as_slice()) else { return };
+                // 服务器选了中转节点：先解析它的地址（域名要查 DNS），UDP 与 TCP 中转都找它
+                let relay = match &relay_node {
+                    Some(n) => {
+                        let addrs = galaxy_client::nodes::resolve(&n.addr).await;
+                        match (addrs.is_empty(), galaxy_client::nodes::node_server_addr(n)) {
+                            (false, Some(a)) => Some((addrs, a)),
+                            _ => {
+                                tracing::warn!("找不到中转节点 {}，这次连接不接", n.addr);
+                                self.send(WsMsg::ConnClose { conn_id });
+                                return;
+                            }
+                        }
+                    }
+                    None => None,
+                };
                 let peer = self.ms.add_peer(from_device, galaxy_crypto::conn_tag(&conn_id.0), Some(token));
+                let relay_server = match relay {
+                    Some((addrs, a)) => {
+                        self.ms.set_relay_servers(&peer, addrs);
+                        a
+                    }
+                    None => self.cfg.server.clone(),
+                };
                 let (stop, stop_rx) = watch::channel(false);
                 if let Some(old) = self.pending.lock().insert(from_device, Pending { conn_id, mode, from_user, ticket: Some(SignedBlob { data: ticket, sig: ticket_sig }), at: Instant::now(), stop }) {
                     let _ = old.stop.send(true);
@@ -710,7 +734,7 @@ impl HostService {
                     }
                     me.send(WsMsg::Candidates { conn_id, items: mine });
                     // UDP 中转绑不上、或丢包严重时走 TCP 中转（与主控端同一套）
-                    galaxy_net::relay_tcp::relay_fallback(me.ms.clone(), peer2, me.cfg.server.clone(), token, relay_stop).await;
+                    galaxy_net::relay_tcp::relay_fallback(me.ms.clone(), peer2, relay_server, token, relay_stop).await;
                 });
                 self.ms.spawn_prober(peer, stop_rx);
             }

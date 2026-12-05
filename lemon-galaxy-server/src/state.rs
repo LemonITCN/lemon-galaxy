@@ -57,6 +57,8 @@ pub struct WsConn {
     pub serial: u64,
     pub client: bool,
     pub tx: mpsc::UnboundedSender<WsMsg>,
+    /// 这一端认得中转节点（连信令时带 nodes=1）：能收节点列表、能经节点中转
+    pub nodes: bool,
 }
 
 pub struct OnlineDevice {
@@ -72,6 +74,8 @@ pub struct OnlineDevice {
     pub update_aware: bool,
     #[allow(dead_code)]
     pub connected_at: i64,
+    /// 这台设备报的到各中转节点（0 = 本服务器）的往返延迟（毫秒）
+    pub node_rtts: HashMap<u32, u32>,
 }
 
 impl OnlineDevice {
@@ -165,7 +169,12 @@ pub struct Relay {
 
 impl Relay {
     pub fn create(&self, conn_id: ConnId) -> Arc<RelayPair> {
-        let tokens = [galaxy_crypto::random_bytes::<16>(), galaxy_crypto::random_bytes::<16>()];
+        self.create_with(conn_id, [galaxy_crypto::random_bytes::<16>(), galaxy_crypto::random_bytes::<16>()])
+    }
+
+    /// 用给定的令牌登记一对中转（从服务器收到主服务器的 RelayCreate 时）
+    pub fn create_with(&self, conn_id: ConnId, tokens: [[u8; 16]; 2]) -> Arc<RelayPair> {
+        self.remove(&conn_id);
         let pair = Arc::new(RelayPair {
             conn_id,
             tokens,
@@ -222,6 +231,8 @@ pub struct ConnInfo {
     pub to_device_name: String,
     pub path: PathKind,
     pub started_at: i64,
+    /// 这次中转用的节点（0 = 本服务器）
+    pub relay_node: u32,
 }
 
 pub struct PendingLogin {
@@ -273,6 +284,10 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub setup_token: Mutex<Option<String>>,
     pub updates: crate::update::UpdateStatus,
+    /// 连着本服务器的中转节点（本服务器是主服务器时）
+    pub nodes: crate::node::Nodes,
+    /// 本服务器是从服务器（中转节点）：只做中转与地址探测
+    pub node_mode: bool,
 }
 
 pub type St = Arc<AppState>;

@@ -42,7 +42,10 @@ pub fn routes() -> Router<St> {
         .route("/users/{id}/revoke-sessions", post(revoke_user_sessions))
         .route("/users/{id}/ai-grants", get(get_grants).put(put_grants))
         .route("/devices", get(list_devices))
-        .route("/devices/{id}", get(get_device).delete(delete_device))
+        .route("/devices/{id}", get(get_device).patch(patch_device).delete(delete_device))
+        .route("/nodes", get(list_nodes))
+        .route("/nodes/invite", post(invite_node))
+        .route("/nodes/{id}", axum::routing::patch(patch_node).delete(delete_node))
         .route("/devices/{id}/revoke", post(revoke_device))
         .route("/connections", get(list_connections))
         .route("/connections/{id}/terminate", post(terminate_connection))
@@ -896,7 +899,7 @@ async fn put_grants(State(st): State<St>, Admin(s): Admin, Path(id): Path<i64>, 
 
 // ---------------- 设备 ----------------
 
-const DEVICE_COLS: &str = "id, kind, platform, os_version, arch, hostname, app_version, last_seen_at, last_ip, created_at, macs";
+const DEVICE_COLS: &str = "id, kind, platform, os_version, arch, hostname, app_version, last_seen_at, last_ip, created_at, macs, relay_node";
 
 fn device_from_row(r: &Row) -> r2d2_sqlite::rusqlite::Result<(Vec<u8>, Value)> {
     let id: Vec<u8> = r.get(0)?;
@@ -914,6 +917,8 @@ fn device_from_row(r: &Row) -> r2d2_sqlite::rusqlite::Result<(Vec<u8>, Value)> {
             "last_ip": r.get::<_, String>(8)?,
             "created_at": r.get::<_, i64>(9)?,
             "macs": r.get::<_, String>(10)?.split(',').filter(|m| !m.is_empty()).collect::<Vec<_>>(),
+            // 后台给这台设备指定的中转节点：-1 自动，0 主服务器，其余为节点编号
+            "relay_node": r.get::<_, i64>(11)?,
         }),
     ))
 }
@@ -1077,6 +1082,174 @@ async fn delete_device(State(st): State<St>, Admin(s): Admin, Path(id): Path<Str
     Ok(ok())
 }
 
+#[derive(Deserialize)]
+struct PatchDevice {
+    /// -1 自动选，0 主服务器，其余为节点编号
+    relay_node: i64,
+}
+
+/// 给设备指定中转节点（被控端与主控端都指定了时以被控端为准；指定的节点不在线时自动选）
+async fn patch_device(State(st): State<St>, Admin(s): Admin, Path(id): Path<String>, Json(b): Json<PatchDevice>) -> AppResult<Json<Value>> {
+    let did = parse_dev(&id)?;
+    if b.relay_node < -1 {
+        return Err(AppError::bad_request("relay_node").lang(s.lang));
+    }
+    let (raw, n) = (did.0.to_vec(), b.relay_node);
+    let exists = st
+        .db
+        .call(move |c| {
+            if n > 0 && c.query_row("SELECT COUNT(*) FROM relay_nodes WHERE id = ?1", params![n], |r| r.get::<_, i64>(0))? == 0 {
+                return Ok(None);
+            }
+            Ok(Some(c.execute("UPDATE devices SET relay_node = ?1 WHERE id = ?2", params![n, raw])?))
+        })
+        .await?;
+    match exists {
+        None => return Err(AppError::bad_request("中转节点不存在").lang(s.lang)),
+        Some(0) => return Err(AppError::not_found().lang(s.lang)),
+        _ => {}
+    }
+    audit::log(&st, &s.actor(), "device.relay_node", Target::new("device", did.to_hex(), ""), json!({ "relay_node": n })).await;
+    Ok(Json(device_value(&st, did).await.map_err(|e| e.lang(s.lang))?))
+}
+
+// ---------------- 中转节点 ----------------
+
+async fn list_nodes(State(st): State<St>, Admin(_s): Admin) -> AppResult<Json<Value>> {
+    let rows: Vec<Value> = st
+        .db
+        .call(|c| {
+            let mut stmt = c.prepare(
+                "SELECT n.id, n.name, n.host, n.port, n.fingerprint, n.version, n.enabled, n.created_at, n.last_seen_at, n.relay_bytes,
+                        (SELECT COUNT(*) FROM devices d WHERE d.relay_node = n.id)
+                 FROM relay_nodes n ORDER BY n.id",
+            )?;
+            let v = stmt
+                .query_map([], |r| {
+                    Ok(json!({
+                        "id": r.get::<_, i64>(0)?,
+                        "name": r.get::<_, String>(1)?,
+                        "host": r.get::<_, String>(2)?,
+                        "port": r.get::<_, i64>(3)?,
+                        "fingerprint": r.get::<_, String>(4)?,
+                        "version": r.get::<_, String>(5)?,
+                        "enabled": r.get::<_, i64>(6)? != 0,
+                        "created_at": r.get::<_, i64>(7)?,
+                        "last_seen_at": r.get::<_, i64>(8)?,
+                        "relay_bytes": r.get::<_, i64>(9)?,
+                        "pinned_devices": r.get::<_, i64>(10)?,
+                    }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(v)
+        })
+        .await?;
+    let online = st.nodes.online.read();
+    let active: HashMap<u32, usize> = {
+        let mut m = HashMap::new();
+        for c in st.conns.read().values() {
+            *m.entry(c.relay_node).or_insert(0) += 1;
+        }
+        m
+    };
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|mut v| {
+            let id = v["id"].as_i64().unwrap_or(0) as u32;
+            let l = online.get(&id);
+            v["online"] = json!(l.is_some());
+            v["pairs"] = json!(l.map_or(0, |l| l.pairs));
+            v["ip"] = json!(l.map(|l| l.ip.clone()).unwrap_or_default());
+            if let Some(l) = l {
+                v["version"] = json!(l.version);
+            }
+            v["connections"] = json!(active.get(&id).copied().unwrap_or(0));
+            v
+        })
+        .collect();
+    Ok(Json(json!({ "items": items, "primary": { "address": st.client_address(), "connections": active.get(&0).copied().unwrap_or(0) } })))
+}
+
+#[derive(Deserialize)]
+struct InviteReq {
+    name: String,
+}
+
+async fn invite_node(State(st): State<St>, Admin(s): Admin, Json(b): Json<InviteReq>) -> AppResult<Json<Value>> {
+    let name = b.name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err(AppError::bad_request("名称 1 到 40 个字").lang(s.lang));
+    }
+    let n2 = name.clone();
+    let (code, exp) = st.db.call(move |c| crate::node::create_invite_sync(c, &n2)).await?;
+    audit::log(&st, &s.actor(), "node.invite", Target::new("node", "", &name), json!({})).await;
+    let addr = st.client_address();
+    Ok(Json(json!({
+        "code": code,
+        "expires_at": exp,
+        "primary": addr,
+        "command": format!("lemon-galaxy-server --public-host <从服务器的域名或 IP> join '{addr}' {code}"),
+    })))
+}
+
+#[derive(Deserialize)]
+struct PatchNode {
+    name: Option<String>,
+    enabled: Option<bool>,
+}
+
+async fn patch_node(State(st): State<St>, Admin(s): Admin, Path(id): Path<i64>, Json(b): Json<PatchNode>) -> AppResult<Json<Value>> {
+    let name = b.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty() && n.chars().count() <= 40);
+    let (n2, en) = (name.clone(), b.enabled);
+    let changed = st
+        .db
+        .call(move |c| {
+            let mut k = 0;
+            if let Some(n) = &n2 {
+                k += c.execute("UPDATE relay_nodes SET name = ?1 WHERE id = ?2", params![n, id])?;
+            }
+            if let Some(e) = en {
+                k += c.execute("UPDATE relay_nodes SET enabled = ?1 WHERE id = ?2", params![e as i64, id])?;
+            }
+            Ok(k)
+        })
+        .await?;
+    if changed == 0 && (name.is_some() || b.enabled.is_some()) {
+        return Err(AppError::not_found().lang(s.lang));
+    }
+    if let Some(l) = st.nodes.online.write().get_mut(&(id as u32)) {
+        if let Some(n) = &name {
+            l.name = n.clone();
+        }
+        if let Some(e) = b.enabled {
+            l.enabled = e;
+        }
+    }
+    crate::node::broadcast(&st);
+    audit::log(&st, &s.actor(), "node.update", Target::new("node", id.to_string(), name.as_deref().unwrap_or("")), json!({ "enabled": b.enabled })).await;
+    Ok(ok())
+}
+
+/// 删除节点：在线的通知它别再连；指定了它的设备改回自动
+async fn delete_node(State(st): State<St>, Admin(s): Admin, Path(id): Path<i64>) -> AppResult<Json<Value>> {
+    let n = st
+        .db
+        .call(move |c| {
+            c.execute("UPDATE devices SET relay_node = -1 WHERE relay_node = ?1", params![id])?;
+            c.execute("DELETE FROM relay_nodes WHERE id = ?1", params![id])
+        })
+        .await?;
+    if n == 0 {
+        return Err(AppError::not_found().lang(s.lang));
+    }
+    if let Some(l) = st.nodes.online.write().remove(&(id as u32)) {
+        let _ = l.tx.send(galaxy_proto::node::NodeMsg::Revoked { message: "节点已在主服务器后台删除".into() });
+    }
+    crate::node::broadcast(&st);
+    audit::log(&st, &s.actor(), "node.delete", Target::new("node", id.to_string(), ""), json!({})).await;
+    Ok(ok())
+}
+
 // ---------------- 连接 ----------------
 
 async fn list_connections(State(st): State<St>, Admin(_s): Admin) -> AppResult<Json<Value>> {
@@ -1098,6 +1271,9 @@ async fn terminate_connection(State(st): State<St>, Admin(s): Admin, Path(id): P
     let info = st.conns.write().remove(&cid);
     st.relay.remove(&cid);
     if let Some(c) = info {
+        if c.relay_node != 0 {
+            st.nodes.send(c.relay_node, galaxy_proto::node::NodeMsg::RelayRemove { conn_id: cid });
+        }
         st.hub.send(&c.from_device_id, WsMsg::ConnClose { conn_id: cid });
         st.hub.send(&c.to_device_id, WsMsg::ConnClose { conn_id: cid });
         audit::log(&st, &s.actor(), "connection.end", Target::new("connection", cid.to_hex(), ""), json!({ "terminated": true })).await;
@@ -1187,6 +1363,8 @@ async fn patch_settings(State(st): State<St>, Admin(s): Admin, Json(req): Json<V
     }
     *st.settings.write() = new;
     st.save_settings().await?;
+    // 中转开关、单连接限速同步给各中转节点
+    crate::node::push_settings(&st);
     audit::log(&st, &s.actor(), "settings.update", Target::none(), req).await;
     get_settings(State(st), Admin(s)).await
 }

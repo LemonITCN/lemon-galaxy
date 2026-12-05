@@ -17,6 +17,7 @@ mod error;
 mod keys;
 mod logfile;
 mod menu;
+mod node;
 mod qr;
 mod service;
 mod state;
@@ -112,6 +113,17 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AiCmd,
     },
+    /// 作为中转节点（从服务器）加入主服务器：只做中转与打洞的地址探测，账号与设备都在主服务器。
+    /// 主服务器地址要带指纹（主服务器上 info 显示的整串），加入码在主服务器后台「中转节点」或 `node invite` 生成。
+    /// 加入后运行（或重启系统服务）即以节点身份工作；--public-host 是各端连本节点用的域名或 IP（不填用主服务器看到的来源 IP）
+    Join { primary: String, code: String },
+    /// 退出中转节点身份（删掉 node.json），之后作为独立服务器运行
+    Leave,
+    /// 中转节点管理（在主服务器上用，通常在 Web 后台操作）
+    Node {
+        #[command(subcommand)]
+        cmd: NodeCmd,
+    },
     /// 升级服务器程序（从 GitHub 取最新发布，验发布签名；Linux、Windows 与 macOS）。装了系统服务会自动重启它
     SelfUpdate {
         /// 只检查，不升级
@@ -140,6 +152,16 @@ enum AiCmd {
         #[arg(long, default_value = "*")]
         models: String,
     },
+}
+
+#[derive(Subcommand)]
+enum NodeCmd {
+    /// 生成一次性加入码（24 小时内有效），在从服务器上运行 join 时用
+    Invite { name: String },
+    /// 列出中转节点
+    List,
+    /// 给设备指定中转节点：节点编号，0 为主服务器，auto 为自动按延迟选
+    Pin { device: String, node: String },
 }
 
 #[derive(Subcommand)]
@@ -378,6 +400,67 @@ fn real_main(double_click: bool) -> anyhow::Result<()> {
 
     let (db, _db_path, settings) = open_data(&ctx.data_dir, ctx.public_host.as_deref())?;
     match &cli.cmd {
+        Some(Cmd::Join { primary, code }) => {
+            let keys = keys::Keys::load(&ctx.data_dir, &settings.public_host, &ctx.tls_source())?;
+            let cfg = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(node::join_primary(
+                primary,
+                code,
+                keys.sign.public(),
+                &settings.public_host,
+                ctx.port,
+                &keys.fingerprint,
+            ))?;
+            std::fs::write(node::config_path(&ctx.data_dir), serde_json::to_string_pretty(&cfg)?)?;
+            println!("已作为中转节点「{}」（编号 {}）加入主服务器 {}", cfg.name, cfg.node_id, cfg.primary);
+            match service::restart_if_installed() {
+                Ok(true) => println!("已重启系统服务，现在以中转节点身份运行。"),
+                _ => println!("运行 lemon-galaxy-server run（或装成系统服务）后开始工作。端口 {} 的 TCP 与 UDP 都要对外开放。", ctx.port),
+            }
+            Ok(())
+        }
+        Some(Cmd::Leave) => {
+            let p = node::config_path(&ctx.data_dir);
+            if p.exists() {
+                std::fs::remove_file(&p)?;
+                println!("已退出中转节点身份。主服务器后台里这个节点可以删掉；重启后作为独立服务器运行。");
+            } else {
+                println!("本服务器不是中转节点。");
+            }
+            Ok(())
+        }
+        Some(Cmd::Node { cmd }) => match cmd {
+            NodeCmd::Invite { name } => {
+                let (code, exp) = db.call_sync(|c| node::create_invite_sync(c, name))?;
+                let keys = keys::Keys::load(&ctx.data_dir, &settings.public_host, &ctx.tls_source())?;
+                let addr = state::client_address(&settings.public_host, ctx.port, &keys.fingerprint);
+                println!("加入码：{code}（{} 分钟内有效，只能用一次）", (exp - galaxy_proto::now_ms()) / 60_000);
+                println!("在从服务器上运行：");
+                println!("  lemon-galaxy-server --public-host <从服务器的域名或 IP> join '{addr}' {code}");
+                Ok(())
+            }
+            NodeCmd::Pin { device, node } => {
+                let n: i64 = if node == "auto" { -1 } else { node.parse().map_err(|_| anyhow::anyhow!("节点写编号、0（主服务器）或 auto"))? };
+                let prefix = device.to_uppercase();
+                let changed = db.call_sync(|c| c.execute("UPDATE devices SET relay_node = ?1 WHERE hex(id) LIKE ?2 || '%'", params![n, prefix]))?;
+                anyhow::ensure!(changed > 0, "找不到设备 {device}");
+                println!("已给 {changed} 台设备指定中转节点：{}", if n < 0 { "自动".to_string() } else { n.to_string() });
+                Ok(())
+            }
+            NodeCmd::List => {
+                let rows: Vec<(i64, String, String, i64, i64, String, i64)> = db.call_sync(|c| {
+                    let mut s = c.prepare("SELECT id, name, host, port, enabled, version, last_seen_at FROM relay_nodes ORDER BY id")?;
+                    let v = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?.collect::<Result<Vec<_>, _>>()?;
+                    Ok(v)
+                })?;
+                if rows.is_empty() {
+                    println!("还没有中转节点。用 lemon-galaxy-server node invite <名称> 生成加入码。");
+                }
+                for (id, name, host, port, en, ver, seen) in rows {
+                    println!("{id}\t{name}\t{}:{port}\t{ver}\t{}{}", state::bracket_host(&host), if en != 0 { "启用" } else { "停用" }, if seen > 0 { format!("\t最近在线 {}", seen) } else { String::new() });
+                }
+                Ok(())
+            }
+        },
         Some(Cmd::Admin { cmd }) => admin_cli(&db, cmd),
         Some(Cmd::Ai { cmd }) => {
             let keys = keys::Keys::load(&ctx.data_dir, &settings.public_host, &ctx.tls_source())?;
@@ -566,6 +649,7 @@ fn bind_dual(bind: &str, port: u16) -> anyhow::Result<(std::net::TcpListener, st
 }
 
 async fn run(ctx: ServeCtx, db: db::Db, db_path: PathBuf, settings: state::Settings, shutdown: impl Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
+    let node_cfg = node::load_config(&ctx.data_dir);
     let keys = keys::Keys::load(&ctx.data_dir, &settings.public_host, &ctx.tls_source())?;
     let (tcp_std, udp_std) = bind_dual(&ctx.bind, ctx.port)
         .or_else(|e| {
@@ -603,11 +687,22 @@ async fn run(ctx: ServeCtx, db: db::Db, db_path: PathBuf, settings: state::Setti
         http,
         setup_token: Mutex::new(setup_token.clone()),
         updates: Default::default(),
+        nodes: Default::default(),
+        node_mode: node_cfg.is_some(),
     });
 
     tokio::spawn(udp::run(st.clone()));
     tokio::spawn(housekeeping(st.clone()));
-    tokio::spawn(update::run(st.clone()));
+    if let Some(cfg) = node_cfg.clone() {
+        // 从服务器：只做中转与地址探测，令牌由主服务器经长连接登记
+        tokio::spawn(node::run_node_link(st.clone(), cfg, ctx.public_host.clone().unwrap_or_default()));
+    } else {
+        tokio::spawn(update::run(st.clone()));
+    }
+
+    if let Some(cfg) = &node_cfg {
+        return run_node(st, tcp, cfg, shutdown).await;
+    }
 
     let csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
     let app = Router::new()
@@ -617,6 +712,8 @@ async fn run(ctx: ServeCtx, db: db::Db, db_path: PathBuf, settings: state::Setti
         .route("/api/v1/ai/chat/completions", post(ai::client_chat))
         .route("/api/v1/ws", get(ws::ws_handler))
         .route("/api/v1/relay", get(ws::relay_handler))
+        .route("/api/v1/nodes/join", post(node::join))
+        .route("/api/v1/nodes/ws", get(node::ws_handler))
         .fallback(web::static_handler)
         .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(csp)))
         .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
@@ -657,6 +754,40 @@ async fn run(ctx: ServeCtx, db: db::Db, db_path: PathBuf, settings: state::Setti
     Ok(())
 }
 
+/// 从服务器（中转节点）：只开 TCP 中转（UDP 中转与地址探测在 udp::run），不开后台与客户端接口
+async fn run_node(st: state::St, tcp: tokio::net::TcpListener, cfg: &node::NodeConfig, shutdown: impl Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
+    let app = Router::new()
+        .route("/api/v1/relay", get(ws::relay_handler))
+        .route("/", get(|| async { "LemonGalaxy relay node" }))
+        .with_state(st.clone());
+    let listener = tls::TlsListener::new(tcp, st.keys.tls.clone())?;
+    tracing::info!(
+        "LemonGalaxy 中转节点「{}」（{}）{} 已启动，端口 {}（TCP + UDP），主服务器 {}",
+        cfg.name,
+        cfg.node_id,
+        galaxy_proto::APP_VERSION,
+        st.port,
+        cfg.primary
+    );
+    let stop = tokio_util::sync::CancellationToken::new();
+    let stop2 = stop.clone();
+    tokio::spawn(async move {
+        shutdown.await;
+        stop2.cancel();
+    });
+    let stop3 = stop.clone();
+    let serve = axum::serve(listener, app.into_make_service_with_connect_info::<tls::PeerAddr>()).with_graceful_shutdown(async move { stop3.cancelled().await });
+    tokio::select! {
+        r = serve.into_future() => r?,
+        _ = async {
+            stop.cancelled().await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        } => {}
+    }
+    tracing::info!("中转节点已停止");
+    Ok(())
+}
+
 /// 定时清理：过期的中转、登录状态、会话、审计日志。
 async fn housekeeping(st: state::St) {
     let mut tick = tokio::time::interval(Duration::from_secs(60));
@@ -689,8 +820,8 @@ async fn housekeeping(st: state::St) {
                     Ok(())
                 })
                 .await;
-            // 中转流量计入当日统计
-            let total = st.relay.total_bytes.swap(0, std::sync::atomic::Ordering::Relaxed);
+            // 中转流量计入当日统计（中转节点的流量每分钟报给主服务器，由主服务器计）
+            let total = if st.node_mode { 0 } else { st.relay.total_bytes.swap(0, std::sync::atomic::Ordering::Relaxed) };
             if total > 0 {
                 state::bump_stat(&st, "relay_bytes", total as i64).await;
             }

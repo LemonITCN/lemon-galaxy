@@ -151,11 +151,12 @@ impl SignalClient {
     /// 发起连接请求，等待服务器回复 connect_ok / connect_error。
     /// 服务器收到就马上回（不等被控端），几秒没回应说明信令连接已经假死（手机切后台回来、换了网络，
     /// 系统还没发现 TCP 断了）：断开重连后再发一次，不让用户干等十几秒再看「服务器响应超时」
-    pub async fn request_connect(&self, target: Option<DeviceId>, mode: ConnMode, assist_code: Option<String>) -> Result<WsMsg> {
+    /// `exclude_nodes`：刚才不通的中转节点，这次别选
+    pub async fn request_connect(&self, target: Option<DeviceId>, mode: ConnMode, assist_code: Option<String>, exclude_nodes: Vec<u32>) -> Result<WsMsg> {
         if !self.ensure_connected(CONNECT_WAIT).await {
             return Err(ClientError::Network("连不上服务器，请检查网络".into()));
         }
-        match self.request_connect_once(target, mode, assist_code.clone(), FIRST_REPLY_WAIT).await? {
+        match self.request_connect_once(target, mode, assist_code.clone(), exclude_nodes.clone(), FIRST_REPLY_WAIT).await? {
             Some(m) => Ok(m),
             None => {
                 tracing::info!("服务器 {} 秒没有回应连接请求，重连信令后再试一次", FIRST_REPLY_WAIT.as_secs());
@@ -166,7 +167,7 @@ impl SignalClient {
                 if !self.wait_connected(CONNECT_WAIT).await {
                     return Err(ClientError::Network("连不上服务器，请检查网络".into()));
                 }
-                self.request_connect_once(target, mode, assist_code, Duration::from_secs(10))
+                self.request_connect_once(target, mode, assist_code, exclude_nodes, Duration::from_secs(10))
                     .await?
                     .ok_or_else(|| ClientError::Network("服务器响应超时".into()))
             }
@@ -174,10 +175,10 @@ impl SignalClient {
     }
 
     /// 发一次连接请求；`wait` 内没有回应返回 None
-    async fn request_connect_once(&self, target: Option<DeviceId>, mode: ConnMode, assist_code: Option<String>, wait: Duration) -> Result<Option<WsMsg>> {
+    async fn request_connect_once(&self, target: Option<DeviceId>, mode: ConnMode, assist_code: Option<String>, exclude_nodes: Vec<u32>, wait: Duration) -> Result<Option<WsMsg>> {
         let req_id = uuid::Uuid::new_v4().simple().to_string();
         let mut sub = self.subscribe();
-        self.send(WsMsg::Connect { req_id: req_id.clone(), target, mode, assist_code });
+        self.send(WsMsg::Connect { req_id: req_id.clone(), target, mode, assist_code, exclude_nodes });
         let fut = async {
             loop {
                 match sub.recv().await {
@@ -296,6 +297,7 @@ async fn session(
     stop: &mut watch::Receiver<bool>,
     wake: &Wake,
 ) -> anyhow::Result<()> {
+    // nodes=1：认得中转节点（收节点列表、报延迟、能经节点中转；docs/protocol.md 6.2）
     let mut url = server.ws_url("/api/v1/ws");
     if let Some(a) = assist {
         url.push_str(&format!(
@@ -311,6 +313,7 @@ async fn session(
             enc(&r.os_version), enc(&r.arch), enc(&r.app_version), enc(&r.update_channel)
         ));
     }
+    url.push_str(if url.contains('?') { "&nodes=1" } else { "?nodes=1" });
     let mut req = url.into_client_request()?;
     if let Some(t) = token {
         req.headers_mut().insert("authorization", format!("Bearer {t}").parse()?);
