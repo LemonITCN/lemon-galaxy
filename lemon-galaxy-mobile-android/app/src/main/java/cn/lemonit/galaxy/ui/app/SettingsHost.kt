@@ -122,15 +122,22 @@ private fun rememberActiveSettings(container: AppContainer, nav: Navigator, open
     val canExportLog = remember { container.core.logPath()?.let { File(it).isFile } == true }
     // 系统权限：回到前台、申请完、申请记录变了都重新读
     val activity = context.findActivity()
-    var permissions by remember { mutableStateOf(AppPermissions.states(context, activity, prefs.cameraAsked)) }
-    val refreshPermissions = { permissions = AppPermissions.states(context, activity, container.settings.prefs.value.cameraAsked) }
+    var permissions by remember { mutableStateOf(AppPermissions.states(context, activity, prefs.cameraAsked, prefs.micAsked)) }
+    val refreshPermissions = {
+        val p = container.settings.prefs.value
+        permissions = AppPermissions.states(context, activity, p.cameraAsked, p.micAsked)
+    }
     LifecycleResumeEffect(Unit) {
         refreshPermissions()
         onPauseOrDispose { }
     }
-    LaunchedEffect(prefs.cameraAsked) { refreshPermissions() }
+    LaunchedEffect(prefs.cameraAsked, prefs.micAsked) { refreshPermissions() }
     val cameraRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         container.settings.update { p -> p.copy(cameraAsked = true) }
+        refreshPermissions()
+    }
+    val micRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        container.settings.update { p -> p.copy(micAsked = true) }
         refreshPermissions()
     }
     // 打开设置首页或「账号与安全」（或切回来）时刷新验证器列表；平板上两页同时出现，短时间内只刷一次
@@ -243,6 +250,11 @@ private fun rememberActiveSettings(container: AppContainer, nav: Navigator, open
             when (permission.permission) {
                 AppPermission.CAMERA -> when (permission.status) {
                     PermissionStatus.REQUEST -> cameraRequest.launch(Manifest.permission.CAMERA)
+                    PermissionStatus.SETTINGS -> AppPermissions.openAppSettings(context)
+                    PermissionStatus.GRANTED -> Unit
+                }
+                AppPermission.MICROPHONE -> when (permission.status) {
+                    PermissionStatus.REQUEST -> micRequest.launch(Manifest.permission.RECORD_AUDIO)
                     PermissionStatus.SETTINGS -> AppPermissions.openAppSettings(context)
                     PermissionStatus.GRANTED -> Unit
                 }

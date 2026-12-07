@@ -43,6 +43,7 @@ pub fn routes() -> Router<St> {
         .route("/vault/{id}", put(vault_put).delete(vault_delete))
         .route("/updates/latest", get(crate::update::latest))
         .route("/updates/files/{id}", get(crate::update::file))
+        .route("/voice-models/{model}/{file}", get(crate::voice::file))
         .merge(crate::qr::routes())
 }
 

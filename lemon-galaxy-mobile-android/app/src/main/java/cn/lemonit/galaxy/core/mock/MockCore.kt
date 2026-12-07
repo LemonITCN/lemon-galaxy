@@ -351,6 +351,24 @@ internal class MockClient(
         }
     }
 
+    override fun voiceModelId(): String = "mock-voice-model"
+    override fun voiceModelSize(): ULong = 134_000_000uL
+
+    /** 模拟内核：下载过一次（写了标记）就算有，识别本身由界面层的模拟识别器代替 */
+    override fun voiceModelReady(dir: String): Boolean = java.io.File(dir, ".ready").isFile
+
+    override fun downloadVoiceModel(dir: String, listener: TransferListener) {
+        scope.launch {
+            val total = voiceModelSize()
+            for (i in 1..10) {
+                delay(80)
+                listener.onProgress(total / 10u * i.toULong(), total)
+            }
+            runCatching { java.io.File(dir).mkdirs(); java.io.File(dir, ".ready").writeText(voiceModelId()) }
+            listener.onFinished(null)
+        }
+    }
+
     private fun updateDevice(deviceId: String, block: (DeviceInfo) -> DeviceInfo) {
         devices = devices.map { if (it.id == deviceId) block(it) else it }
         listener.onDevicesChanged()

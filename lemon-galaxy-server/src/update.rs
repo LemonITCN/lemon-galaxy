@@ -150,7 +150,7 @@ async fn check_inner(st: &St) -> anyhow::Result<usize> {
     Ok(added)
 }
 
-async fn download(st: &St, url: &str, dest: &std::path::Path, want_sha256: &str) -> anyhow::Result<()> {
+pub(crate) async fn download(st: &St, url: &str, dest: &std::path::Path, want_sha256: &str) -> anyhow::Result<()> {
     let part = dest.with_extension("part");
     let mut f = tokio::fs::File::create(&part).await?;
     let r = st.http.get(url).timeout(Duration::from_secs(1800)).send().await?.error_for_status()?;
@@ -328,11 +328,16 @@ pub fn update_version_for(latest: &std::collections::HashMap<String, String>, ch
 /// 更新文件下载。支持断点续传：请求头 `Range: bytes=起点-` / `bytes=起点-终点`（只认一段）回 206，
 /// 起点超出文件回 416；不带或看不懂的 Range 照常回整个文件（200）。
 pub async fn file(State(st): State<St>, _u: crate::auth::User, Path(id): Path<i64>, headers: axum::http::HeaderMap) -> AppResult<Response> {
-    use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let row: Option<(String, String)> = st.db.call(move |c| c.query_row("SELECT version, file_name FROM update_packages WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?))).optional()).await?;
     let Some((version, name)) = row else { return Err(AppError::new(StatusCode::NOT_FOUND, "not_found")) };
     let path = updates_dir(&st).join(&version).join(&name);
-    let mut f = tokio::fs::File::open(&path).await.map_err(|_| AppError::new(StatusCode::NOT_FOUND, "not_found"))?;
+    serve_file(&path, &name, &headers).await
+}
+
+/// 把本地文件发给客户端（支持 Range 断点续传）。文件不在时 404。更新包与语音模型共用。
+pub(crate) async fn serve_file(path: &std::path::Path, name: &str, headers: &axum::http::HeaderMap) -> AppResult<Response> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let mut f = tokio::fs::File::open(path).await.map_err(|_| AppError::new(StatusCode::NOT_FOUND, "not_found"))?;
     let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
     let internal = |e: String| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal").detail(e);
     let b = Response::builder()

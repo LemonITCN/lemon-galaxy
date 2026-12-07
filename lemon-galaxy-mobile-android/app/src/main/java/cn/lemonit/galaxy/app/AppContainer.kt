@@ -75,6 +75,8 @@ class AppContainer(
     val terminals = TerminalController(scope, connections, appContext) { hosts.data.value.targetName(it) }
     val transfers = TransferManager(appContext, scope, connections)
     val rdp = RdpController(client, scope, appContext, ::toastError)
+    /** 远程桌面悬浮话筒的本机语音识别（模型第一次用时下载） */
+    val voice = cn.lemonit.galaxy.app.voice.VoiceInputController(client, appContext, mock = core is cn.lemonit.galaxy.core.mock.MockCore)
     val updates = UpdateController(client, scope, appContext, currentVersion = {
         appContext?.let { c -> runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() } ?: "0.0.0"
     }, toast = ::toast, toastError = ::toastError)

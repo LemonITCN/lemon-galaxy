@@ -27,6 +27,7 @@ mod tui;
 mod udp;
 mod update;
 mod upgrade;
+mod voice;
 mod web;
 mod ws;
 

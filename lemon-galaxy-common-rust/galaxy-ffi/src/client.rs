@@ -1366,6 +1366,39 @@ impl GalaxyClient {
         });
     }
 
+    // ---------------- 语音输入模型 ----------------
+
+    /// 手机端语音输入用的模型 ID（模型文件放在 `<数据目录>/<模型 ID>/` 下，文件名见 galaxy-proto 的 voice 模块）。
+    pub fn voice_model_id(&self) -> String {
+        galaxy_proto::voice::DEFAULT_MODEL.to_string()
+    }
+
+    /// 整个模型的字节数（第一次下载前提示用）。
+    pub fn voice_model_size(&self) -> u64 {
+        galaxy_proto::voice::model(galaxy_proto::voice::DEFAULT_MODEL).map(|m| m.total_size()).unwrap_or(0)
+    }
+
+    /// `dir` 里的模型是否已下好（只看标记与文件大小，很快）。
+    pub fn voice_model_ready(&self, dir: String) -> bool {
+        galaxy_proto::voice::model(galaxy_proto::voice::DEFAULT_MODEL).is_some_and(|m| galaxy_client::voice_model::is_ready(m, std::path::Path::new(&dir)))
+    }
+
+    /// 把语音模型下到 `dir`：先自己的服务器、取不到再官网，逐个文件核对 SHA-256，可断点续传。
+    /// 进度经 listener 的 on_progress（整个模型），完成或失败经 on_finished。
+    pub fn download_voice_model(&self, dir: String, listener: Arc<dyn TransferListener>) {
+        let inner = self.inner.clone();
+        rt().spawn(async move {
+            let r = async {
+                let api = inner.api()?;
+                let m = galaxy_proto::voice::model(galaxy_proto::voice::DEFAULT_MODEL).ok_or_else(|| GalaxyError::Other { detail: "没有语音模型".into() })?;
+                let l = listener.clone();
+                galaxy_client::voice_model::ensure(&api, m, std::path::Path::new(&dir), &move |d, t| l.on_progress(d, t)).await.map_err(GalaxyError::from)
+            }
+            .await;
+            listener.on_finished(r.err().map(|e| e.to_string()));
+        });
+    }
+
     // ---------------- SSH 直连 ----------------
 
     /// 连接加密库里的 ssh_host 条目。需要密码、口令或确认主机密钥时经 `prompt` 问用户。

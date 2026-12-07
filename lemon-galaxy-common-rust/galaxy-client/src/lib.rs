@@ -39,6 +39,7 @@ pub mod session;
 pub mod signal;
 pub mod ssh;
 pub mod update;
+pub mod voice_model;
 pub mod vault;
 pub mod vrecv;
 pub mod wake;

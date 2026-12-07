@@ -1217,6 +1217,13 @@ private fun ToolsPanel(ui: RemoteUi, elapsed: String?, actions: RemoteActions) {
                 enabled = ui.mouseMode,
             ) { actions.onMouseKeys(!ui.mouseKeys) },
         )
+        add(
+            Tool(
+                Lucide.Mic,
+                stringResource(R.string.rd_voice_pad),
+                active = ui.voicePad,
+            ) { actions.onVoicePad(!ui.voicePad) },
+        )
         add(Tool(Lucide.Clipboard, stringResource(R.string.rd_send_clipboard)) { actions.onClipboardSend() })
         add(Tool(Lucide.Copy, stringResource(R.string.rd_get_clipboard)) { actions.onClipboardGet() })
         add(Tool(Lucide.FolderOpen, stringResource(R.string.rd_files)) { actions.onFiles() })

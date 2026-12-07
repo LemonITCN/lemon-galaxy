@@ -17,6 +17,7 @@ pub mod model;
 pub mod node;
 pub mod peer;
 pub mod update;
+pub mod voice;
 pub mod wire;
 pub mod ws;
 

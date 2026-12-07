@@ -322,6 +322,9 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$cameraX")
     implementation("androidx.camera:camera-view:$cameraX")
 
+    // 语音输入的本机识别：sherpa-onnx（Apache-2.0，onnxruntime 静态链接），随仓库提供，见 vendor/sherpa-onnx/README.md
+    implementation(files("../vendor/sherpa-onnx/sherpa-onnx-2.0.3.aar"))
+
     testImplementation("junit:junit:4.13.2")
     // 主机 JVM 上跑真内核冒烟测试要用带桌面本地库的 JNA（安卓用的 @aar 只有安卓 .so）
     testImplementation("net.java.dev.jna:jna:5.19.1")

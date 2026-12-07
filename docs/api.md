@@ -343,6 +343,12 @@ kind：`folder`、`device_meta`、`ssh_host`、`rdp_host`、`credential`、`snip
   组件：`control`、`worker`（被控服务单文件）、`worker-desktop`（被控端桌面端：Windows 压缩包平台 `windows` / `windows7` / `windowsxp`，Linux 安装包平台 `linux-deb` / `linux-rpm`，见 [auto-update.md](auto-update.md)）、`mobile`、`server`。
 - `GET /api/v1/updates/files/{id}` → 文件。支持断点续传：带 `Range: bytes=起点-`（只认一段）回 206 与 `Content-Range`，起点超出文件回 416；不带 Range 回整个文件
 
+### 6.1 语音输入模型
+
+- `GET /api/v1/voice-models/{model}/{file}`（要登录）→ 手机端语音输入用的 sherpa-onnx 模型文件，Range 续传同上。
+  只发 galaxy-proto `voice.rs` 清单里的模型与文件（清单里写死每个文件的大小与 SHA-256，客户端下完自己核对）。
+  文件在服务器数据目录 `voice-models/<model>/`；没有（或大小不对）时回 `404 not_found`，同时在后台从官网补齐，见 [voice-input.md](voice-input.md)。
+
 ### 7. WebSocket 信令 `GET /api/v1/ws`
 
 请求头 `Authorization: Bearer <session_token>`；临时协助模式（未登录）用 `?assist=1&device_id=...`。

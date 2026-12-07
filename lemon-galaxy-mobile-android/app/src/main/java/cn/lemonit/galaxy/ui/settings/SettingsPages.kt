@@ -477,12 +477,17 @@ private fun PermissionRow(state: PermissionState, onAction: () -> Unit) {
     val c = Galaxy.colors
     val (icon, title, info) = when (state.permission) {
         AppPermission.CAMERA -> Triple(Lucide.Camera, R.string.perm_camera, R.string.perm_camera_info)
+        AppPermission.MICROPHONE -> Triple(Lucide.Mic, R.string.perm_mic, R.string.perm_mic_info)
         AppPermission.INSTALL_PACKAGES -> Triple(Lucide.Package, R.string.perm_install, R.string.perm_install_info)
     }
     ListRow(
         stringResource(title),
         icon = icon,
-        iconBackground = if (state.permission == AppPermission.CAMERA) c.gray else c.orange,
+        iconBackground = when (state.permission) {
+            AppPermission.CAMERA -> c.gray
+            AppPermission.MICROPHONE -> c.red
+            AppPermission.INSTALL_PACKAGES -> c.orange
+        },
         titleAccessory = { InfoButton(stringResource(info)) },
         onClick = if (state.status != PermissionStatus.GRANTED) onAction else null,
         trailing = {

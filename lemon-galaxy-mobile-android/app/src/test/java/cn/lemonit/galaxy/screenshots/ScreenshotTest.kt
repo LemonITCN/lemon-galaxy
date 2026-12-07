@@ -697,6 +697,8 @@ class ScreenshotTest {
         displays: List<DisplayInfo>? = null,
         addDisplay: Boolean = false,
         edit: (RemoteUi) -> RemoteUi = { it },
+        /** 显示悬浮话筒（模拟识别器）；非空时确认卡片里已有这段文字 */
+        voiceDraft: String? = null,
         /** 画面上有转圈（无限动画）时为假：不打开自动推进等空闲，免得等不到 */
         settle: Boolean = true,
         then: (RemoteViewState) -> Unit = {},
@@ -728,6 +730,8 @@ class ScreenshotTest {
                         initialKeyboard = keyboard,
                         initialAddDisplay = addDisplay,
                         state = view,
+                        voice = if (voiceDraft != null) mockVoice() else null,
+                        initialVoiceDraft = voiceDraft?.takeIf { it.isNotEmpty() },
                     )
                 }
             }
@@ -743,6 +747,28 @@ class ScreenshotTest {
         compose.mainClock.advanceTimeBy(400)
         capture(name, dark)
     }
+
+    private fun mockVoice(): cn.lemonit.galaxy.app.voice.VoiceInputController {
+        val core = cn.lemonit.galaxy.core.mock.MockCore { name -> java.io.File("src/mock/assets/$name").readBytes() }
+        val client = core.newGalaxyClient(cn.lemonit.galaxy.core.platform.MemorySecureStore(), object : cn.lemonit.galaxy.core.bridge.ClientListener {
+            override fun onState(state: cn.lemonit.galaxy.core.bridge.ClientState) = Unit
+            override fun onDevicesChanged() = Unit
+            override fun onVaultChanged() = Unit
+            override fun onSessionRevoked() = Unit
+        })
+        return cn.lemonit.galaxy.app.voice.VoiceInputController(client, context, mock = true)
+    }
+
+    /** 悬浮话筒（右下，与左侧鼠标按键同样式）+ 屏幕上方的确认卡片 */
+    @Test @Config(qualifiers = PHONE_LAND_ZH)
+    fun remoteVoiceDraftZhDark() = remote(true, "remote_voice_draft", voiceDraft = "帮我把这个文件发给张经理，下午三点前要。")
+
+    @Test @Config(qualifiers = PHONE_LAND_EN)
+    fun remoteVoiceDraftEnLight() = remote(false, "remote_voice_draft", voiceDraft = "Please send this file to Alex before 3 pm.")
+
+    /** 只有话筒（没有确认卡片） */
+    @Test @Config(qualifiers = PHONE_ZH)
+    fun remoteVoicePadPortraitZhLight() = remote(false, "remote_voice_pad", voiceDraft = "")
 
     private val threeDisplays = listOf(
         DisplayInfo(1u, "Built-in Retina Display", 2560u, 1440u, 2.0f, true, false),
@@ -1143,6 +1169,7 @@ class ScreenshotTest {
         update = UpdateState.Available(MockData.update(zh)),
         permissions = listOf(
             PermissionState(AppPermission.CAMERA, if (dark) PermissionStatus.REQUEST else PermissionStatus.SETTINGS),
+            PermissionState(AppPermission.MICROPHONE, PermissionStatus.GRANTED),
             PermissionState(AppPermission.INSTALL_PACKAGES, PermissionStatus.GRANTED),
         ),
         canExportLog = true,

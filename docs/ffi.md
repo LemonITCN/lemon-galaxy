@@ -198,6 +198,8 @@ macOS 用 CGVirtualDisplay 实现（`Platform/VirtualDisplays.swift`），安卓
 
 - `check_update(component, platform, arch, current) -> Option<UpdateInfo>`：向自己的服务器查询；返回前已用内置发布公钥验过 SHA256SUMS 的签名，并确认文件在清单里。`component`：control / mobile / worker；`platform`：macos / android / windows / ios。
 - `download_update(info, dest, listener)`：下载到本地文件并核对 SHA-256；`TransferListener.on_progress / on_finished`。安装由各端自己做（Mac 换 .app、安卓调安装器、Windows 换程序）。
+- 语音输入模型（[voice-input.md](voice-input.md)）：`voice_model_id()`、`voice_model_size()`、`voice_model_ready(dir)`（只看标记与大小）、
+  `download_voice_model(dir, listener)`（先自己的服务器、取不到再官网，逐个文件核对 SHA-256，可续传；进度按整个模型算）。
   - Windows 主控端（`lemon-galaxy-control-windows/LemonGalaxy/App/UpdateInstall.cs`）：登录后后台每 6 小时查一次并预先下载，侧栏「设置」上出现标记，不点不装。设置 → 关于点「立即更新」后一路自动、不弹任何窗口：解压并核对新程序文件齐全 → 当前版本的 exe 复制到 `%LOCALAPPDATA%\LemonGalaxy\updates\helper-*` 当辅助程序（`--apply-update plan.json`）→ 主程序记下界面状态后退出 → 辅助程序等旧进程退出（20 秒不退就结束它），新文件先复制进程序目录下的 `.lg-update-*` 并核对 SHA-256，再逐个改名替换（正在运行的文件也能改名；带替换日志，断电后下次启动时自动换回）→ 启动新程序（`--update-token`），新程序界面画出来后置位事件 `Local\LemonGalaxy.UpdateStarted.<令牌>` 报到；启动后退出、两分钟没打开或替换出错都换回旧文件并打开旧程序（`--update-failed`，原因在 `updates\result.json`）。重新打开后回到原来的窗口位置、分区与设置页，设备终端接回原来的会话，远程桌面、文件标签与开着的端口映射重新连上（要问密码的 SSH 主机除外）。文本编辑窗口里有没保存的改动时不更新，先提示保存。
   - 程序目录当前用户不可写（如 Program Files）或在临时目录里时不提权，改装到 `%LOCALAPPDATA%\Programs\LemonGalaxy`：旧位置不动；用户的开始菜单、桌面、固定到任务栏里指向旧 exe 的快捷方式改到新位置（公共的改不了就留着），开始菜单里没有就建一个；新位置记在 `%LOCALAPPDATA%\LemonGalaxy\install.json`，从旧位置打开时转去新位置，不会两份同时在跑。设置与数据目录本来就在用户目录，不受影响。日志 `updates\update.log`。
 - 服务器定期（默认每小时，后台可改；以前默认 6 小时，存着旧默认值的启动时改成 1）从 GitHub 拉最新发布，签名无效或没有签名的发布不镜像。

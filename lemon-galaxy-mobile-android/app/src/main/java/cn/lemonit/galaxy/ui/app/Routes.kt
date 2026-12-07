@@ -520,6 +520,8 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
         ).also {
             it.setMouseKeys(prefs.remoteMouseKeys)
             it.setMouseKeysPos(prefs.mouseKeysX, prefs.mouseKeysY)
+            it.setVoicePad(prefs.remoteVoicePad)
+            it.setVoicePadPos(prefs.voicePadX, prefs.voicePadY)
             it.start()
         }
     }
@@ -574,6 +576,15 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
                 container.settings.update { it.copy(mouseKeysX = x, mouseKeysY = y) }
                 controller.setMouseKeysPos(x, y)
             }
+            override fun onVoicePad(on: Boolean) {
+                container.settings.update { it.copy(remoteVoicePad = on) }
+                controller.setVoicePad(on)
+            }
+            override fun onVoicePadMoved(x: Float, y: Float) {
+                container.settings.update { it.copy(voicePadX = x, voicePadY = y) }
+                controller.setVoicePadPos(x, y)
+            }
+            override fun onMicAsked() = container.settings.update { it.copy(micAsked = true) }
             override fun onMouseMode(on: Boolean) {
                 // 记住选择，下次打开远程桌面沿用
                 container.settings.update { it.copy(remoteMouseMode = on) }
@@ -668,6 +679,7 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
                 modifier = modifier,
             )
         },
+        voice = container.voice,
     )
     savedRecording?.let { info ->
         val shareTitle = stringResource(R.string.rd_record_share)

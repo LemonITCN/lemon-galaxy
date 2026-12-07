@@ -117,6 +117,15 @@ interface RemoteActions {
 
     /** 拖把手挪了悬浮鼠标按键的位置（比例），调用方记住。 */
     fun onMouseKeysMoved(x: Float, y: Float) = Unit
+
+    /** 悬浮话筒显示 / 隐藏（调用方记住选择）。 */
+    fun onVoicePad(on: Boolean) = Unit
+
+    /** 拖把手挪了悬浮话筒的位置（比例），调用方记住。 */
+    fun onVoicePadMoved(x: Float, y: Float) = Unit
+
+    /** 按住话筒时申请过麦克风权限（设置里的系统权限页据此判断要不要去系统设置开）。 */
+    fun onMicAsked() = Unit
     fun onClipboardSend()
     fun onClipboardGet()
     fun onDisconnect()
@@ -175,6 +184,10 @@ fun RemoteDesktopScreen(
     initialKeyboard: Boolean = false,
     /** 打开时显示器面板里已展开加虚拟屏表单（截图用） */
     initialAddDisplay: Boolean = false,
+    /** 悬浮话筒的本机语音识别；null 时不显示话筒（截图、预览） */
+    voice: cn.lemonit.galaxy.app.voice.VoiceInputController? = null,
+    /** 截图用：话筒的确认卡片里已有这段文字 */
+    initialVoiceDraft: String? = null,
     state: RemoteViewState = remember { RemoteViewState() },
 ) {
     val density = LocalDensity.current
@@ -505,13 +518,28 @@ fun RemoteDesktopScreen(
         }
         // 悬浮鼠标按键放在画面之外（同层兄弟），按键上的手指不会进画面手势
         if (keysShown) {
-            // 左侧留出刘海 / 圆角，右侧留出菜单把手
+            // 整块屏幕都能拖（刘海两侧、右侧菜单旁、画面外的黑边），不必压在画面上；只离屏幕边缘留 6dp（与 iOS 一致）
+            val margin = with(density) { 6.dp.toPx() }
             MouseKeysBar(
                 keys, ui.mouseKeysX, ui.mouseKeysY,
-                areaW = cw - with(density) { 72.dp.toPx() }, areaH = ch - with(density) { 24.dp.toPx() },
+                areaW = cw - margin * 2, areaH = ch - margin * 2,
                 onPress = ::sendKeys,
                 onMoved = { x, y -> currentActions.onMouseKeysMoved(x, y) },
-                modifier = Modifier.windowInsetsPadding(WindowInsets.displayCutout).padding(start = 12.dp, top = 12.dp),
+                modifier = Modifier.padding(6.dp),
+            )
+        }
+        // 悬浮话筒：与操作方式无关，只看工具里的开关；只能查看时不显示（输不进去）
+        if (voice != null && ui.voicePad && ui.status == RemoteStatus.STREAMING && !ui.viewOnly) {
+            val margin = with(density) { 6.dp.toPx() }
+            VoicePad(
+                voice, ui.voicePadX, ui.voicePadY,
+                areaW = cw - margin * 2, areaH = ch - margin * 2,
+                onMoved = { x, y -> currentActions.onVoicePadMoved(x, y) },
+                onSend = { t -> currentActions.onInput(listOf(InputEvent.Text(t))) },
+                onNotice = { t, s -> notice = Notice(t, s) },
+                onMicAsked = { currentActions.onMicAsked() },
+                modifier = Modifier.padding(6.dp),
+                initialDraft = initialVoiceDraft,
             )
         }
         if (keyboardOpen) {

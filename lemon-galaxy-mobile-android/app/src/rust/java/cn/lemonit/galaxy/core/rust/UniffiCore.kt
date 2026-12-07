@@ -186,6 +186,18 @@ internal class UniffiClient(private val c: FGalaxyClient) : GalaxyClientInterfac
             },
         )
 
+    override fun voiceModelId(): String = c.voiceModelId()
+    override fun voiceModelSize(): ULong = c.voiceModelSize()
+    override fun voiceModelReady(dir: String): Boolean = c.voiceModelReady(dir)
+    override fun downloadVoiceModel(dir: String, listener: TransferListener) =
+        c.downloadVoiceModel(
+            dir,
+            object : FTransferListener {
+                override fun onProgress(done: ULong, total: ULong) = listener.onProgress(done, total)
+                override fun onFinished(error: String?) = listener.onFinished(error)
+            },
+        )
+
     override fun upgradeDevice(deviceId: String, listener: UpgradeListener) =
         c.upgradeDevice(
             deviceId,

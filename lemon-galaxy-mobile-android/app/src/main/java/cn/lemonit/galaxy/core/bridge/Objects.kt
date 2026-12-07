@@ -115,6 +115,18 @@ interface GalaxyClientInterface {
     /** 下载新版本到本地文件并核对 SHA-256，进度与结果经 [listener]。 */
     fun downloadUpdate(info: UpdateInfo, dest: String, listener: TransferListener)
 
+    /** 语音输入用的本机识别模型 ID（文件放在 `<目录>/<模型 ID>/`，文件名见 VoiceModel）。 */
+    fun voiceModelId(): String
+
+    /** 整个语音模型的字节数（第一次下载前提示用）。 */
+    fun voiceModelSize(): ULong
+
+    /** [dir] 里的语音模型是否已下好（只看标记与文件大小，很快）。 */
+    fun voiceModelReady(dir: String): Boolean
+
+    /** 下载语音模型到 [dir]：先自己的服务器、取不到再官网，逐个文件核对 SHA-256，可断点续传。 */
+    fun downloadVoiceModel(dir: String, listener: TransferListener)
+
     /**
      * 远程升级被控端（ffi.md 5.0）：立即返回，对方自己走完整个零交互升级，进度经 [listener]。
      * 内核先经服务器发起（一个 HTTPS 请求，点完立刻走开也行），之后看服务器推来的设备升级状态（[DeviceInfo.updateState]）；

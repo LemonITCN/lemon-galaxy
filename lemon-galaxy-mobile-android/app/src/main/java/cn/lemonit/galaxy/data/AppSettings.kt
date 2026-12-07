@@ -57,6 +57,13 @@ data class Prefs(
     /** 悬浮鼠标按键的位置（在画面可用区域里的比例） */
     val mouseKeysX: Float = 0f,
     val mouseKeysY: Float = 0.3f,
+    /** 远程桌面的悬浮话筒（按住说话，本机识别），工具里开关，默认开 */
+    val remoteVoicePad: Boolean = true,
+    /** 悬浮话筒的位置（在屏幕可用区域里的比例），默认右下 */
+    val voicePadX: Float = 1f,
+    val voicePadY: Float = 0.8f,
+    /** 申请过麦克风权限（之后仍没授权、系统也不再给理由，就只能引导去系统设置开） */
+    val micAsked: Boolean = false,
     /** 远程桌面播放被控端声音（默认开，记住用户的选择） */
     val remoteAudio: Boolean = true,
     val terminalInputBox: Boolean = false,
@@ -105,6 +112,10 @@ class AppSettings(private val sp: SharedPreferences?) {
             remoteMouseKeys = p.getBoolean("remote_mouse_keys", d.remoteMouseKeys),
             mouseKeysX = p.getFloat("mouse_keys_x", d.mouseKeysX),
             mouseKeysY = p.getFloat("mouse_keys_y", d.mouseKeysY),
+            remoteVoicePad = p.getBoolean("remote_voice_pad", d.remoteVoicePad),
+            voicePadX = p.getFloat("voice_pad_x", d.voicePadX),
+            voicePadY = p.getFloat("voice_pad_y", d.voicePadY),
+            micAsked = p.getBoolean("mic_asked", d.micAsked),
             remoteAudio = p.getBoolean("remote_audio", d.remoteAudio),
             terminalInputBox = p.getBoolean("terminal_input_box", d.terminalInputBox),
             fileSort = p.getString("file_sort", null) ?: d.fileSort,
@@ -138,6 +149,10 @@ class AppSettings(private val sp: SharedPreferences?) {
             putBoolean("remote_mouse_keys", n.remoteMouseKeys)
             putFloat("mouse_keys_x", n.mouseKeysX)
             putFloat("mouse_keys_y", n.mouseKeysY)
+            putBoolean("remote_voice_pad", n.remoteVoicePad)
+            putFloat("voice_pad_x", n.voicePadX)
+            putFloat("voice_pad_y", n.voicePadY)
+            putBoolean("mic_asked", n.micAsked)
             putBoolean("remote_audio", n.remoteAudio)
             putBoolean("terminal_input_box", n.terminalInputBox)
             putString("file_sort", n.fileSort)

@@ -297,6 +297,23 @@
     <string name="rd_mouse_left">Left</string>
     <string name="rd_mouse_right">Right</string>
     <string name="rd_mouse_keys_move">Drag to move the mouse keys</string>
+    <string name="rd_voice_pad">Voice input</string>
+    <string name="rd_voice_pad_move">Drag to move the microphone</string>
+    <string name="rd_voice_draft">Recognized text</string>
+    <string name="rd_voice_send">Send</string>
+    <string name="rd_voice_hold">Hold to talk</string>
+    <string name="rd_voice_listening">Listening…</string>
+    <string name="rd_voice_recognizing">Recognizing…</string>
+    <string name="rd_voice_preparing">Loading the on-device speech model…</string>
+    <string name="rd_voice_downloading">First use: downloading the speech model %1$d%% (%2$s)</string>
+    <string name="rd_voice_downloaded">Speech model ready. Hold the microphone to talk</string>
+    <string name="rd_voice_download_failed">Couldn\'t download the speech model</string>
+    <string name="rd_voice_release_done">Release to finish, slide up to cancel</string>
+    <string name="rd_voice_release_cancel">Release to cancel</string>
+    <string name="rd_voice_empty">Didn\'t catch that</string>
+    <string name="rd_voice_mic_denied">No microphone access</string>
+    <string name="rd_voice_open_settings">Allow LemonGalaxy to use the microphone in Settings</string>
+    <string name="rd_voice_failed">Speech recognition failed</string>
     <string name="rd_mode_info">Touch: tap where you want to click, long-press to right-click, drag to drag.\nMouse (default): move the pointer like a trackpad. One-finger tap = left click, two-finger tap = right click, two-finger drag = scroll, long-press then move = drag.\nPinch to zoom, two-finger double-tap to switch between fit and zoomed. While zoomed in, two-finger drag pans in touch mode; in mouse mode the view follows the pointer.\nSwipe up or down on the side menu to switch displays.\nSound (when the device supports it): plays the device\'s sound on this phone.\nYour input mode and sound choices are remembered.</string>
     <string name="rd_display">Display</string>
     <string name="rd_quality">Quality</string>
@@ -650,6 +667,8 @@
     <string name="perm_camera_info">Used to scan sign-in QR codes shown on other devices and server address QR codes.</string>
     <string name="perm_install">Install unknown apps</string>
     <string name="perm_install_info">Used to install a new version after it has been downloaded by Check for updates.</string>
+    <string name="perm_mic">Microphone</string>
+    <string name="perm_mic_info">Used by hold-to-talk in the remote desktop. Speech is turned into text on this device and never uploaded.</string>
     <string name="perm_granted">Allowed</string>
     <string name="perm_allow">Allow</string>
     <string name="perm_open_settings">Open settings</string>

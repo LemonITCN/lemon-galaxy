@@ -70,6 +70,10 @@ data class RemoteUi(
     val mouseKeys: Boolean = true,
     val mouseKeysX: Float = 0f,
     val mouseKeysY: Float = 0.3f,
+    /** 悬浮话筒（按住说话，本机识别后经确认卡片发 Text 事件），与操作方式无关 */
+    val voicePad: Boolean = true,
+    val voicePadX: Float = 1f,
+    val voicePadY: Float = 0.8f,
     /** 对端能力里有 "client_cursor"：鼠标模式下被控端画面里不画光标，由本机画（跟手） */
     val clientCursor: Boolean = false,
     /** 对端能力里还有 "cursor_shape"（要求同时有 "client_cursor"）：鼠标模式下本机按远端的光标形状画指针（docs/protocol.md 8.3.1） */
@@ -707,6 +711,10 @@ class RemoteDesktopController(
     fun setMouseKeys(on: Boolean) = _ui.update { it.copy(mouseKeys = on) }
 
     fun setMouseKeysPos(x: Float, y: Float) = _ui.update { it.copy(mouseKeysX = x, mouseKeysY = y) }
+
+    fun setVoicePad(on: Boolean) = _ui.update { it.copy(voicePad = on) }
+
+    fun setVoicePadPos(x: Float, y: Float) = _ui.update { it.copy(voicePadX = x, voicePadY = y) }
 
     fun setMouseMode(on: Boolean) {
         _ui.update { it.copy(mouseMode = on) }

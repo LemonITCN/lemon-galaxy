@@ -210,7 +210,7 @@ const DOWNLOAD_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 /// 网络断开后自动接着下的次数（每次从断开处续传）
 const DOWNLOAD_RETRIES: u32 = 3;
 
-async fn download_retrying(api: &Api, info: &UpdateInfo, dest: &Path, progress: &(dyn Fn(u64, u64) + Send + Sync)) -> Result<()> {
+pub(crate) async fn download_retrying(api: &Api, info: &UpdateInfo, dest: &Path, progress: &(dyn Fn(u64, u64) + Send + Sync)) -> Result<()> {
     let mut attempt = 0;
     loop {
         match download_one(api, info, dest, progress).await {

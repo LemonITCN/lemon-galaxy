@@ -18,3 +18,6 @@
 -keep,includedescriptorclasses class cn.lemonit.galaxy.**$$serializer { *; }
 -keepclassmembers class cn.lemonit.galaxy.** { *** Companion; }
 -keepclasseswithmembers class cn.lemonit.galaxy.** { kotlinx.serialization.KSerializer serializer(...); }
+
+# sherpa-onnx：本地库按类名、字段名读识别配置（JNI GetFieldID），整个包都不能混淆
+-keep class com.k2fsa.sherpa.onnx.** { *; }
