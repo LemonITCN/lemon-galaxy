@@ -394,16 +394,30 @@ async fn totp_disable(State(st): State<St>, User(s): User, Json(req): Json<TotpC
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn logout(State(st): State<St>, UserAny(s): UserAny) -> AppResult<Json<Value>> {
+#[derive(serde::Deserialize, Default)]
+struct LogoutReq {
+    /// 只作废这个会话，设备仍属于账号：Windows 主控端的本机被控服务用的是主控端的设备身份，
+    /// 它退出时不能把主控端也从账号里去掉
+    #[serde(default)]
+    session_only: bool,
+}
+
+async fn logout(State(st): State<St>, UserAny(s): UserAny, body: Option<Json<LogoutReq>>) -> AppResult<Json<Value>> {
+    let session_only = body.map(|Json(b)| b.session_only).unwrap_or(false);
     let (th, uid, raw) = (s.token_hash.clone(), s.user_id as i64, s.device_id.0.to_vec());
     st.db
         .call(move |c| {
             c.execute("DELETE FROM sessions WHERE token_hash = ?1", params![th])?;
+            if session_only {
+                return Ok(0);
+            }
             c.execute("DELETE FROM device_accounts WHERE device_id = ?1 AND user_id = ?2", params![raw, uid])
         })
         .await?;
-    crate::ws::refresh_device_accounts(&st, s.device_id).await;
-    st.hub.notify_user(s.user_id, WsMsg::DevicesChanged);
+    if !session_only {
+        crate::ws::refresh_device_accounts(&st, s.device_id).await;
+        st.hub.notify_user(s.user_id, WsMsg::DevicesChanged);
+    }
     Ok(Json(json!({ "ok": true })))
 }
 

@@ -975,28 +975,32 @@ internal static class AiViews
     /// <summary>设置页「新对话的默认档位」：分段选择，超过上限的置灰</summary>
     public static FrameworkElement ModePicker(AiMode mode, AiMode max, Action<AiMode> pick)
     {
-        var grid = new Grid();
-        var col = 0;
+        // 外框左对齐、按内容取宽，星号列在这里不起作用会按各自文字宽度挤在一起；改成等宽格并给每格最小宽度和左右留白
+        var grid = new UniformGrid { Rows = 1 };
         foreach (var m in AiModes.Selectable)
         {
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var sel = mode == m;
             var allowed = m.Rank() <= max.Rank();
             var color = m == AiMode.FullTrust ? Th.P.Danger : Th.P.Accent;
             var fg = sel ? (m == AiMode.FullTrust ? Brushes.White : Th.AccentText) : allowed ? Th.Text : Th.Tertiary;
             var b = new Btn
             {
-                Height = 54, CornerRadius = new CornerRadius(7), Normal = sel ? Th.B(color) : Brushes.Transparent, HoverBrush = sel ? Th.B(color) : Th.Hover2,
-                Child = K.Center(K.Col(4, K.Center(K.Icon(ModeIcon(m), 15, fg, 1.8)), K.Center(K.Text(L.T(m.LabelKey()), 12, fg, sel ? FontWeights.SemiBold : FontWeights.Normal)))),
+                Height = 58, MinWidth = 108, Margin = new Thickness(1.5, 0, 1.5, 0), Padding = new Thickness(14, 0, 14, 0),
+                CornerRadius = new CornerRadius(6), Normal = sel ? Th.B(color) : Brushes.Transparent, HoverBrush = sel ? Th.B(color) : Th.Hover2,
+                Child = K.Center(K.Col(6, K.Center(K.Icon(ModeIcon(m), 16, fg, 1.8)), K.Center(K.Text(L.T(m.LabelKey()), 12.5, fg, sel ? FontWeights.SemiBold : FontWeights.Normal)))),
             };
             b.UpdateLook();
             b.IsEnabled = allowed;
             var mm = m;
             b.Click += () => pick(mm);
-            Grid.SetColumn(b, col++);
             grid.Children.Add(b);
         }
-        return new Border { Padding = new Thickness(3), Background = Th.Card, BorderBrush = Th.Border, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), MaxWidth = 580, HorizontalAlignment = HorizontalAlignment.Left, Child = grid };
+        // 底色与 K.Segmented 一致（浅色轨道、无描边），放在设置卡片里不会出现卡片套卡片
+        return new Border
+        {
+            Padding = new Thickness(3), CornerRadius = new CornerRadius(9), HorizontalAlignment = HorizontalAlignment.Left, Child = grid,
+            Background = Th.B(Th.P.IsDark ? Palettes.A(Colors.White, 0.06) : Palettes.A(Colors.Black, 0.05)),
+        };
     }
 }
 

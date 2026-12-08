@@ -1200,6 +1200,9 @@ impl Control {
             return Err(Response::err(ErrorCode::Invalid, c.tr("请填写用户名和密码。", "Enter your username and password.")));
         }
         let st = HostState::load(&self.state_path());
+        if st.control_identity {
+            return Err(control_managed(c));
+        }
         if !st.server.is_empty() && st.server != server.to_string_full() && !st.accounts.is_empty() && !replace {
             return Ok(Response::Login { step: LoginStep::ConfirmServerChange { current_server: st.server.clone(), accounts: st.accounts.len() as u32 } });
         }
@@ -1243,6 +1246,9 @@ impl Control {
     async fn login_qr_start(&self, c: &Conn, server: &str, replace: bool) -> Result<Response, Response> {
         let server = ServerAddr::parse(server.trim()).map_err(|e| bad_server(c, &e))?;
         let st = HostState::load(&self.state_path());
+        if st.control_identity {
+            return Err(control_managed(c));
+        }
         if !st.server.is_empty() && st.server != server.to_string_full() && !st.accounts.is_empty() && !replace {
             return Ok(Response::Login { step: LoginStep::ConfirmServerChange { current_server: st.server.clone(), accounts: st.accounts.len() as u32 } });
         }
@@ -1409,7 +1415,7 @@ impl Control {
         if let Ok(server) = ServerAddr::parse(&st.server) {
             if let Ok(api) = Api::new(server, c.lang()) {
                 api.set_token(Some(a.token.clone()));
-                let _ = tokio::time::timeout(Duration::from_secs(10), api.post::<_, serde_json::Value>("/auth/logout", &serde_json::json!({}))).await;
+                let _ = tokio::time::timeout(Duration::from_secs(10), api.post::<_, serde_json::Value>("/auth/logout", &galaxy_host::logout_body(&st))).await;
             }
         }
         self.edit(c, |st| {
@@ -1905,4 +1911,12 @@ mod tests {
         assert!(read_events(&d.join("none"), 3).is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
+}
+
+/// 本机被控用的是本机主控端的设备身份（Windows 主控端「本机被控」）：主控设备只能属于一个账号，不能在这里另加账号
+fn control_managed(c: &Conn) -> Response {
+    Response::err(
+        ErrorCode::NotApplicable,
+        c.tr("这台电脑的本机被控由 LemonGalaxy 主控端管理，只能用主控端登录的账号，请在主控端里更换账号。", "Local hosting on this computer is managed by the LemonGalaxy app and uses its account; switch accounts there."),
+    )
 }

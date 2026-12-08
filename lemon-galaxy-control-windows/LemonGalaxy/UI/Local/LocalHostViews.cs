@@ -181,6 +181,12 @@ internal static class LocalHostViews
             action = K.PrimaryButton(L.T("local.win.start"), w.Start);
         }
         else if (h.Status == null) text = L.T("local.notice.connecting");
+        else if (w.NeedsMerge)
+        {
+            // 以前装的服务用的是自己的一份设备身份：设备列表里这台电脑是两台，再开启一次交给它主控端的身份
+            text = L.T("local.notice.merge");
+            action = K.PrimaryButton(L.T("local.notice.mergeAction"), w.Enable);
+        }
         else if (needView && !h.Rights.ViewConfig) text = L.T("local.notice.noView");
         else return null;
         return new Border

@@ -54,6 +54,7 @@
 - 以指定账号运行：终端、命令、文件子进程用该账号的令牌启动——已登录则取会话令牌，否则 S4U 登录（无需密码，只能访问本机资源）；管理员账号用提升后的完整令牌（与 Windows 自带 OpenSSH 一致）。
 - 终端用 ConPTY（Windows 10 1809 / Server 2019 起），更老的系统退回按行发送的简化终端（输出按控制台代码页转成 UTF-8）；没有 PowerShell 的系统（XP、Vista）默认 shell 用 cmd。
 - 协议里的路径一律用「/」：Windows 写成 `/C:/Users/x`，`/` 列出各个盘。
+- Windows 主控端的「本机被控」也是这个服务：开启时主控端把自己的设备身份（设备 ID + 设备密钥，一次性文件读完即删）交给 `login --qr-handoff … --adopt-identity …`，服务以主控设备的身份、主控端那个账号登录（`host.json` 记 `control_identity`，不能另加账号），信令上主控端是主控连接、服务是被控连接，设备列表里一台电脑一行（与 Mac 主控端一致）。服务退出账号时带 `session_only` 只作废自己的会话，不把主控端从账号里去掉。以前用自己一份身份装的服务，主控端「本机被控」页顶上提示合并，合并时原来那台被控设备从账号里退出。
 - 数据目录：管理员为 `%ProgramData%\LemonGalaxy\worker`（只给 SYSTEM 与管理员组），普通用户为 `%LOCALAPPDATA%\LemonGalaxy\worker`。
 - 正式包要求 Windows 10 / Server 2016 起（Rust 标准库的要求）；另用 win7 编译目标出老系统兼容版（`scripts/build-windows-legacy.sh`，调研见 [research/windows-xp-32bit.md](research/windows-xp-32bit.md)），截屏退回 GDI：
   - `windows7-x86_64`：Windows 7 SP1 / 8 / 8.1 / Server 2008 R2–2012 R2；

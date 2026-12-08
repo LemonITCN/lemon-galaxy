@@ -98,6 +98,9 @@ internal sealed class AppModel
     private readonly Dictionary<string, Task<SshConnection>> sshConnecting = new();
     private readonly Dictionary<string, string> assistNames = new();
 
+    /// <summary>本机安全存储（设备身份在这里）：开启本机被控时把设备身份交给系统服务</summary>
+    public readonly SecureStore Store;
+
     public AppModel(AppSettings settings, bool selfTest, bool forceMock, MockOptions? mockOptions = null)
     {
         Current = this;
@@ -108,6 +111,7 @@ internal sealed class AppModel
         var adapter = new ClientListenerAdapter(this);
         // 模拟内核不碰系统的安全存储
         SecureStore store = selfTest || forceMock ? new MemoryStore() : new DpapiStore(IOPath.Combine(AppInfo.DataDir, "secure"));
+        Store = store;
         var config = new CoreConfig(AppInfo.DataDir, AppInfo.CacheDir, "info", Platform.Windows, DeviceKind.Control, AppInfo.Version,
             AppInfo.OsVersion, AppInfo.Hostname, L.Pack.CoreLocale,
             // 本机被控交给系统服务 LemonGalaxyWorker，内核不在进程内跑被控

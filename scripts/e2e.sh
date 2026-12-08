@@ -307,6 +307,41 @@ LAST="$(grep -o -E '(二维码：|QR: )lemongalaxy://login\?[^ ]*' "$WORK/qrwork
 "$BIN/galaxy-dev" --data "$WORK/ctl" qr-approve "$LAST" >/dev/null 2>&1 && fail "用过的二维码还能再确认"
 echo "扫码登录通过"
 
+step "被控端接管主控端的设备身份（Windows 主控端「本机被控」）：同一台设备一行、两条连接，被控端退出不把主控端带走"
+hexfile() { od -An -tx1 "$1" | tr -d ' \n\r'; }
+"$BIN/galaxy-dev" --data "$WORK/actl" login "$ADDR" alice alice-new-pass-456 | tail -1
+AID="$(hexfile "$WORK/actl/keys/device_id")"
+[ "${#AID}" = 32 ] || fail "读不到主控端的设备 ID"
+printf '%s\n%s\n' "$AID" "$(hexfile "$WORK/actl/keys/device_key")" >"$WORK/adopt-id.txt"
+BEFORE="$("$BIN/galaxy-dev" --data "$WORK/ctl" devices | wc -l | tr -d ' ')"
+timeout 60 "$BIN/lemon-galaxy-worker" --data-dir "$WORK/aworker" login --server "$ADDR" --user alice --system-user "$(id -un)" \
+  --qr-handoff "$WORK/adopt-qr.txt" --adopt-identity "$WORK/adopt-id.txt" >"$WORK/aworker-login.log" 2>&1 </dev/null &
+QP=$!
+for i in $(seq 1 100); do [ -s "$WORK/adopt-qr.txt" ] && break; sleep 0.1; done
+[ -s "$WORK/adopt-qr.txt" ] || fail "被控端没有写出授权内容"
+# 实际是主控端自己给自己的本机被控授权
+"$BIN/galaxy-dev" --data "$WORK/actl" qr-approve "$(cat "$WORK/adopt-qr.txt")" | tail -1
+wait $QP || fail "接管身份的被控端登录失败"
+[ -e "$WORK/adopt-id.txt" ] && fail "交来的设备身份文件没有删掉"
+[ "$(hexfile "$WORK/aworker/keys/device_id")" = "$AID" ] || fail "被控端没有换成主控端的设备 ID"
+"$BIN/lemon-galaxy-worker" --data-dir "$WORK/aworker" run >"$WORK/aworker.log" 2>&1 &
+PIDS+=($!)
+sleep 2
+DEVS="$("$BIN/galaxy-dev" --data "$WORK/ctl" devices)"
+echo "$DEVS" | grep "^$AID"
+[ "$(echo "$DEVS" | grep -c "^$AID")" = 1 ] || fail "主控端那台设备应只有一行"
+echo "$DEVS" | grep "^$AID" | grep -q " control " || fail "接管后设备类型应仍是主控设备"
+echo "$DEVS" | grep "^$AID" | grep -q "在线" || fail "接管后这台设备应能被连（被控连接在线）"
+[ "$(echo "$DEVS" | wc -l | tr -d ' ')" = "$BEFORE" ] || fail "接管身份不该多出设备（之前 $BEFORE 行）"
+check "adopt-e2e" timeout 60 "$BIN/galaxy-dev" --data "$WORK/ctl" exec "$AID" "echo adopt-e2e"
+"$BIN/lemon-galaxy-worker" --data-dir "$WORK/aworker" login --server "$ADDR" --user alice </dev/null >"$WORK/aworker-relogin.log" 2>&1 && fail "接管了主控端身份的被控端不该再单独登录账号"
+grep -E "主控端管理|managed by the LemonGalaxy app" "$WORK/aworker-relogin.log" >/dev/null || fail "单独登录被拒时没有说明原因"
+"$BIN/lemon-galaxy-worker" --data-dir "$WORK/aworker" logout alice | tail -1
+sleep 1
+"$BIN/galaxy-dev" --data "$WORK/actl" devices >/dev/null || fail "被控端退出后主控端的会话也没了"
+"$BIN/galaxy-dev" --data "$WORK/ctl" devices | grep -q "^$AID" || fail "被控端退出后主控端那台设备不该从账号里消失"
+echo "接管身份通过"
+
 # 放最后：会给 alice 开两步验证（测完删掉最后一个验证器即关闭），管理员是单独建的
 step "两步验证：一个账号多个验证器（管理员与普通用户）"
 if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then

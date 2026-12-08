@@ -339,11 +339,14 @@ impl HostService {
     }
 
     pub async fn remove_account(self: &Arc<Self>, user_id: u64) {
-        let acct = self.state.read().accounts.iter().find(|a| a.user_id == user_id).cloned();
+        let (acct, body) = {
+            let st = self.state.read();
+            (st.accounts.iter().find(|a| a.user_id == user_id).cloned(), crate::logout_body(&st))
+        };
         if let Some(a) = acct {
             if let Ok(api) = galaxy_client::api::Api::new(self.cfg.server.clone(), "zh-CN") {
                 api.set_token(Some(a.token.clone()));
-                let _ = api.post::<_, serde_json::Value>("/auth/logout", &serde_json::json!({})).await;
+                let _ = api.post::<_, serde_json::Value>("/auth/logout", &body).await;
             }
         }
         self.state.write().accounts.retain(|a| a.user_id != user_id);

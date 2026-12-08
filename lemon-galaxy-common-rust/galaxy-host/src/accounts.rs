@@ -85,6 +85,10 @@ pub struct HostState {
     /// 空 = 默认 1920x1080@60，`off` = 不加，`宽x高[@刷新率]` = 自定义
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub headless_display: String,
+    /// 设备身份是本机主控端移交来的（Windows 主控端「本机被控」）：与主控端同一台设备，只登录主控端的那一个账号，
+    /// 证书按主控设备签；不能另加账号（主控设备同一时间只能属于一个账号）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub control_identity: bool,
 }
 
 /// 解析无头兜底屏设置，返回 (宽, 高, 刷新率)；关闭或写错时为 None。
@@ -116,6 +120,16 @@ mod headless_tests {
         assert_eq!(p(" 3840X2160@30 "), Some((3840, 2160, 30)));
         assert_eq!(p("100x100"), None);
         assert_eq!(p("abc"), None);
+    }
+}
+
+/// 被控端退出账号时发给服务器 /auth/logout 的内容：用的是本机主控端的设备身份时只作废自己的会话，
+/// 不把这台设备（也就是主控端）从账号里去掉
+pub fn logout_body(st: &HostState) -> serde_json::Value {
+    if st.control_identity {
+        serde_json::json!({ "session_only": true })
+    } else {
+        serde_json::json!({})
     }
 }
 

@@ -70,6 +70,11 @@ internal sealed class WorkerServiceModel
     }
 
     private static string Q(string s) => "\"" + s.Replace("\"", "") + "\"";
+    private static string Hex(byte[] b) => BitConverter.ToString(b).Replace("-", "").ToLowerInvariant();
+
+    /// <summary>服务在运行、连得上，但用的不是主控端的设备身份（以前装的）：设备列表里这台电脑是两台，需要再开启一次来合并</summary>
+    public bool NeedsMerge => State == WorkerState.Running && app.Local.Status is { DeviceId.Length: > 0 } s && app.User != null
+        && !string.Equals(s.DeviceId, app.Client.DeviceId(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>正在开启 / 关闭（UAC 之后在后台跑）</summary>
     public bool Busy { get; private set; }
@@ -77,9 +82,11 @@ internal sealed class WorkerServiceModel
     public string? LastError { get; private set; }
 
     /// <summary>
-    /// 开启本机被控：只弹一次 UAC，不开命令行、不要密码。以管理员身份在后台运行「被控端 login --qr-handoff 文件 && install-service」：
-    /// 被控端把扫码登录的内容写进文件（不显示），这里用主控端已登录的账号直接授权（同手机扫码确认，账号机密用一次性密钥加密、
-    /// 不经服务器），被控端核对授权的就是这个账号后装成系统服务。
+    /// 开启本机被控：只弹一次 UAC，不开命令行、不要密码。以管理员身份在后台运行「被控端 login --qr-handoff 文件 --adopt-identity 文件 && install-service」：
+    /// 被控端接管主控端的设备身份（与 Mac 主控端一样，这台电脑在设备列表里只有一台设备：主控端连信令的主控连接、服务连被控连接），
+    /// 把扫码登录的内容写进文件（不显示），这里用主控端已登录的账号直接授权（同手机扫码确认，账号机密用一次性密钥加密、
+    /// 不经服务器），被控端核对授权的就是这个账号后装成系统服务。服务已在运行时先停下，免得它把旧的登录状态写回去。
+    /// 以前装的服务用的是自己的一份身份（设备列表里同一台电脑两行）：再走一遍这里就合并，原来那台被控设备从账号里退出。
     /// </summary>
     public void Enable()
     {
@@ -92,11 +99,21 @@ internal sealed class WorkerServiceModel
         var tag = Guid.NewGuid().ToString("N");
         var handoff = IOPath.Combine(dir, "login-" + tag + ".txt");
         var log = IOPath.Combine(dir, "enable-" + tag + ".log");
-        try { Directory.CreateDirectory(dir); } catch (Exception e) { app.ShowError(e); return; }
+        var identity = IOPath.Combine(dir, "identity-" + tag + ".txt");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var id = app.Store.Get("device_id");
+            var key = app.Store.Get("device_key");
+            if (id is not { Length: 16 } || key is not { Length: 32 }) { app.ShowToast(L.T("local.win.needLogin"), true); return; }
+            // 一次性文件，被控端读完即删；放在只有本人与管理员能读的本机数据目录里
+            File.WriteAllText(identity, Hex(id) + "\n" + Hex(key) + "\n");
+        }
+        catch (Exception e) { TryDelete(identity); app.ShowError(e); return; }
         var w = Q(AppInfo.WorkerExe);
-        var cmd = $"{w} login --server {Q(server!)} --user {Q(user!)} --qr-handoff {Q(handoff)} > {Q(log)} 2>&1 && {w} install-service >> {Q(log)} 2>&1";
+        var cmd = $"net stop {ServiceName} >nul 2>&1 & {w} login --server {Q(server!)} --user {Q(user!)} --qr-handoff {Q(handoff)} --adopt-identity {Q(identity)} > {Q(log)} 2>&1 && {w} install-service >> {Q(log)} 2>&1";
         var p = StartElevatedHidden(cmd);
-        if (p == null) return;
+        if (p == null) { TryDelete(identity); return; }
         SetBusy(true);
         Ui.Run(async () =>
         {
@@ -130,6 +147,7 @@ internal sealed class WorkerServiceModel
                 p.Dispose();
                 TryDelete(handoff);
                 TryDelete(handoff + ".tmp");
+                TryDelete(identity);
                 TryDelete(log);
             }
             LastError = error;

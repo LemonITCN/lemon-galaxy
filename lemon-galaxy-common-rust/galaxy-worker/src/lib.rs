@@ -435,8 +435,55 @@ async fn login(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String]) -> i32
             return 1;
         }
     };
-    let id = Identity::load_or_create(&store(dir));
-    let m = meta(os, DeviceKind::Worker);
+    // 接管本机主控端的设备身份（只和 --qr-handoff 一起用）：本机被控与主控端是同一台设备，设备列表里只有一行
+    let adopt = match flag(rest, "--adopt-identity") {
+        Some(_) if handoff.is_none() => {
+            eprintln!("{}", t!("--adopt-identity 只能和 --qr-handoff 一起用", "--adopt-identity requires --qr-handoff"));
+            return 2;
+        }
+        Some(p) => match read_adopted_identity(&p) {
+            Some(i) => Some(i),
+            None => {
+                eprintln!("{}", t!("读不出主控端交来的设备身份", "Cannot read the device identity handed over by the control app"));
+                return 1;
+            }
+        },
+        None => None,
+    };
+    if adopt.is_none() && st.control_identity {
+        eprintln!("{}", t!("这台电脑的本机被控由 LemonGalaxy 主控端管理，请在主控端「本机被控」里开启或更换账号", "Local hosting on this computer is managed by the LemonGalaxy app; change it there"));
+        return 1;
+    }
+    let id = match adopt {
+        Some(new) => {
+            let old = Identity::load_or_create(&store(dir));
+            if old.device_id != new.device_id {
+                // 原来那份身份登录的账号作废：逐个退出（服务器上那台单独的被控设备随之从账号里消失），再换身份
+                if let Ok(server) = ServerAddr::parse(&st.server) {
+                    for a in &st.accounts {
+                        if let Ok(api) = Api::new(server.clone(), if zh() { "zh-CN" } else { "en" }) {
+                            api.set_token(Some(a.token.clone()));
+                            let _ = tokio::time::timeout(std::time::Duration::from_secs(10), api.post::<_, serde_json::Value>("/auth/logout", &serde_json::json!({}))).await;
+                        }
+                    }
+                }
+                st.accounts.clear();
+                let s = store(dir);
+                s.set("device_id", &new.device_id.0);
+                s.set("device_key", &new.key.to_bytes());
+            }
+            st.control_identity = true;
+            os.secure_data_dir(dir);
+            if let Err(e) = st.save(&path) {
+                eprintln!("{}: {e}", t!("保存失败", "Save failed"));
+                return 1;
+            }
+            new
+        }
+        None => Identity::load_or_create(&store(dir)),
+    };
+    // 证书按设备登记的类型签：接管了主控端身份就是主控设备
+    let m = meta(os, if st.control_identity { DeviceKind::Control } else { DeviceKind::Worker });
     let logged = if qr {
         match qr_login(&api, &id, &m, handoff.as_deref()).await {
             Some(l) => {
@@ -471,6 +518,18 @@ async fn login(os: &dyn WorkerOs, dir: &std::path::Path, rest: &[String]) -> i32
         }
     };
     login_save(os, dir, rest, &server, &api, logged).await
+}
+
+/// 主控端交来的设备身份文件：第一行设备 ID、第二行设备私钥（都是十六进制）。读完马上删掉
+fn read_adopted_identity(path: &str) -> Option<Identity> {
+    let text = std::fs::read_to_string(path).ok();
+    let _ = std::fs::remove_file(path);
+    let text = text?;
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let device_id = galaxy_proto::DeviceId::from_hex(lines.next()?)?;
+    let key = hex::decode(lines.next()?).ok()?;
+    let key = galaxy_crypto::SignKey::from_bytes(&key).ok()?;
+    Some(Identity { device_id, key })
 }
 
 /// 扫码登录：终端里画二维码，等手机确认；过期自动换一张（最多五张）
@@ -671,7 +730,7 @@ async fn logout(dir: &std::path::Path, rest: &[String]) -> i32 {
     if let Ok(server) = ServerAddr::parse(&st.server) {
         if let Ok(api) = Api::new(server, "zh-CN") {
             api.set_token(Some(a.token.clone()));
-            let _ = api.post::<_, serde_json::Value>("/auth/logout", &serde_json::json!({})).await;
+            let _ = api.post::<_, serde_json::Value>("/auth/logout", &galaxy_host::logout_body(&st)).await;
         }
     }
     st.accounts.retain(|x| x.user_id != a.user_id);

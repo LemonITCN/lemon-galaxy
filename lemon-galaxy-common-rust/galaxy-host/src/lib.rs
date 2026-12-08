@@ -25,7 +25,7 @@ pub mod win;
 #[cfg(windows)]
 pub mod win_cu;
 
-pub use accounts::{AccountStatus, HostAccount, HostPolicy};
+pub use accounts::{logout_body, AccountStatus, HostAccount, HostPolicy};
 pub use service::{HostConfig, HostEvents, HostService, HostStatus};
 
 /// 本机主机名。
