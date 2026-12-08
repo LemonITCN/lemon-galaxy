@@ -82,8 +82,8 @@ public final class RimeEngine: @unchecked Sendable {
 
         var traits = RimeTraits()
         traits.data_size = Int32(MemoryLayout<RimeTraits>.size - MemoryLayout<Int32>.size)
-        let strings = [Self.sharedDataDir.path, user.path, "LemonGalaxy", "lemongalaxy", "1", "rime.lemongalaxy", ""]
-            .map { strdup($0) }
+        let values: [String] = [Self.sharedDataDir.path, user.path, "LemonGalaxy", "lemongalaxy", "1", "rime.lemongalaxy", ""]
+        let strings: [UnsafeMutablePointer<CChar>?] = values.map { strdup($0) }
         defer { strings.forEach { free($0) } }
         traits.shared_data_dir = UnsafePointer(strings[0])
         traits.user_data_dir = UnsafePointer(strings[1])
