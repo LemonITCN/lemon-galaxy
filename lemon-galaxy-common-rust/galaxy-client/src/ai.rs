@@ -144,8 +144,26 @@ impl SessionExecutor {
         self.sessions.lock().insert(id, (AiTarget::Local(l), name));
     }
 
+    /// 有没有这个目标、且连接还活着（断了的会被清掉，调用方据此重连）。
     pub fn has(&self, id: &str) -> bool {
+        self.prune_closed();
         self.sessions.lock().contains_key(id)
+    }
+
+    /// 清掉已断开的设备会话与 SSH 会话。被控端重启、网络断过之后旧会话就失效了，
+    /// 留着的话 AI 每一步都会拿它去用、一直报 closed，永远不会重新连接。
+    fn prune_closed(&self) {
+        self.sessions.lock().retain(|id, (t, _)| {
+            let dead = match t {
+                AiTarget::Device(s) => s.is_closed(),
+                AiTarget::Ssh(s, _) => s.is_closed(),
+                AiTarget::Local(_) => false,
+            };
+            if dead {
+                tracing::info!("AI 目标 {id} 的连接已断开，下次使用时重新连接");
+            }
+            !dead
+        });
     }
 
     fn sess(&self, target: &str) -> anyhow::Result<Arc<PeerSession>> {
@@ -174,6 +192,7 @@ fn shell_quote(s: &str) -> String {
 
 impl Executor for SessionExecutor {
     fn targets(&self) -> Vec<TargetInfo> {
+        self.prune_closed();
         self.sessions
             .lock()
             .iter()

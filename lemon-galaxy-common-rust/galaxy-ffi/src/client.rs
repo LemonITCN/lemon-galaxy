@@ -1713,7 +1713,8 @@ impl ag_core::Workspace for ChatWorkspace {
     fn connect(&self, target: &str) -> ag_core::BoxFut<'_, anyhow::Result<()>> {
         let target = target.to_string();
         Box::pin(async move {
-            if self.exec.sessions.lock().contains_key(&target) {
+            // 已断开的旧会话 has() 会清掉，这里就会重新连接
+            if self.exec.has(&target) {
                 return Ok(());
             }
             let inner = self.inner()?;
