@@ -42,7 +42,8 @@ COMMON=(-project LemonGalaxy.xcodeproj -scheme LemonGalaxy -configuration "$CONF
 xcodebuild -resolvePackageDependencies -project LemonGalaxy.xcodeproj -scheme LemonGalaxy -derivedDataPath "$DD" >/dev/null
 
 if [ "$SIM" = 1 ]; then
-  xcodebuild "${COMMON[@]}" -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' build
+  # 模拟器版只编 Apple 芯片：输入法用的 librime 只有 arm64（scripts/build-librime.sh），Intel 模拟器链接不上
+  xcodebuild "${COMMON[@]}" -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' EXCLUDED_ARCHS=x86_64 build
   echo "模拟器版：$DD/Build/Products/$CONFIG-iphonesimulator/LemonGalaxy.app"
 fi
 if [ "$DEVICE" = 1 ]; then
