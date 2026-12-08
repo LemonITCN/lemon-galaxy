@@ -49,7 +49,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 pub(crate) const LOCAL_DATA_DIR: &str = "./lemon-galaxy-data";
 
 #[derive(Parser)]
-#[command(name = "lemon-galaxy-server", version, about = "LemonGalaxy 服务器")]
+#[command(name = "lemon-galaxy-server", version = galaxy_proto::APP_VERSION, about = "LemonGalaxy 服务器")]
 struct Cli {
     /// 数据目录（数据库与密钥）。前台运行默认为当前目录下的 lemon-galaxy-data；
     /// 系统服务默认为 %ProgramData%\LemonGalaxy\server（Windows）、/var/lib/lemon-galaxy-server（Linux）
@@ -383,6 +383,11 @@ fn real_main(double_click: bool) -> anyhow::Result<()> {
                 Some(u) if *check => println!("有新版本 {}（当前 {}）。运行 lemon-galaxy-server self-update 升级", u.version, galaxy_proto::APP_VERSION),
                 Some(u) => {
                     println!("已升级到 {}：{}", u.version, u.path.display());
+                    match &u.also {
+                        Some(Ok(p)) => println!("正在运行的这份 {} 也已换成 {}。", p.display(), u.version),
+                        Some(Err(e)) => println!("正在运行的这份程序没能一起换掉（{e}），它还是 {}；以后请直接运行 {}。", galaxy_proto::APP_VERSION, u.path.display()),
+                        None => {}
+                    }
                     match service::restart_if_installed() {
                         Ok(true) => println!("已重启系统服务，新版本已生效。"),
                         Ok(false) => println!("请重启服务器让新版本生效。"),

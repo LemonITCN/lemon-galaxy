@@ -47,10 +47,6 @@ fn systemctl(args: &[&str]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
-}
-
 /// systemd 的 ExecStart 参数写法：普通字符原样，其余加双引号转义；% 与 $ 要写两遍。
 fn quote(s: &str) -> String {
     let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._:@,+=-".contains(c));
@@ -91,7 +87,7 @@ fn unit_text(cfg: &SvcConfig) -> String {
 pub fn install(cfg: &SvcConfig) -> anyhow::Result<Result<bool, String>> {
     anyhow::ensure!(Path::new("/run/systemd/system").exists(), "没有检测到 systemd。请用你的系统的方式让这条命令开机自动运行：\n{} {} run", std::env::current_exe()?.display(), cfg.args().join(" "));
     let src = std::env::current_exe()?;
-    if !same_file(&src, Path::new(BIN)) {
+    if super::should_copy_self(&src, Path::new(BIN)) {
         // 先写临时文件再改名：正在运行的旧程序不受影响
         let tmp = format!("{BIN}.new");
         std::fs::copy(&src, &tmp).map_err(|e| anyhow::anyhow!("无法复制到 {tmp}：{e}"))?;

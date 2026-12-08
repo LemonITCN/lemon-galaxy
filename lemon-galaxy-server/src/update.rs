@@ -485,6 +485,8 @@ pub struct SelfUpdated {
     pub version: String,
     /// 被替换的程序（只检查时为空）
     pub path: PathBuf,
+    /// 正在运行的这份程序不是服务那份时（比如在下载目录里运行 ./lemon-galaxy-server），也一并换掉：Ok(路径) 换成功，Err 换失败的说明
+    pub also: Option<Result<PathBuf, String>>,
 }
 
 /// 命令行 `self-update`：服务器自己升级（从 GitHub 取最新发布，验发布签名与 SHA-256，替换程序）。
@@ -497,7 +499,7 @@ pub async fn self_update(repo: &str, check_only: bool) -> anyhow::Result<Option<
         return Ok(None);
     }
     if check_only {
-        return Ok(Some(SelfUpdated { version, path: PathBuf::new() }));
+        return Ok(Some(SelfUpdated { version, path: PathBuf::new(), also: None }));
     }
     let (name, program) = server_asset(&version, std::env::consts::OS, galaxy_proto::update::this_arch()).ok_or_else(|| anyhow::anyhow!("自动升级只支持 Linux、Windows 与 macOS 版服务器，其他系统请手动下载替换"))?;
     let url_of = |n: &str| rel.assets.iter().find(|a| a.name == n).map(|a| a.browser_download_url.clone());
@@ -518,7 +520,16 @@ pub async fn self_update(repo: &str, check_only: bool) -> anyhow::Result<Option<
         let hint = if e.kind() == std::io::ErrorKind::PermissionDenied { "（需要管理员 / root 权限）" } else { "" };
         anyhow::anyhow!("替换 {} 失败：{e}{hint}", target.display())
     })?;
-    Ok(Some(SelfUpdated { version, path: target }))
+    // 服务那份换了，用户手上运行的这份还是旧的，下次进菜单就还是旧版本（旧菜单再装服务甚至会把新版换回去），一起换掉
+    let also = std::env::current_exe().ok().filter(|me| !same_path(me, &target)).map(|me| replace_program(&me, &bin).map(|_| me.clone()).map_err(|e| format!("{}：{e}", me.display())));
+    Ok(Some(SelfUpdated { version, path: target, also }))
+}
+
+fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
 }
 
 /// 从发布包（.tar.gz 或 .zip）里取出程序。

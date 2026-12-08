@@ -91,10 +91,6 @@ fn parse_print(out: &str) -> (String, Option<u32>) {
     (state, pid)
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
-}
-
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
@@ -183,7 +179,7 @@ pub fn firewall_added_msg(port: u16) -> String {
 pub fn install(cfg: &SvcConfig) -> anyhow::Result<Result<bool, String>> {
     let src = std::env::current_exe()?;
     std::fs::create_dir_all(INSTALL_DIR).map_err(|e| anyhow::anyhow!("无法创建 {INSTALL_DIR}：{e}"))?;
-    if !same_file(&src, Path::new(BIN)) {
+    if super::should_copy_self(&src, Path::new(BIN)) {
         // 先写临时文件再改名：正在运行的旧程序不受影响
         let tmp = format!("{BIN}.new");
         std::fs::copy(&src, &tmp).map_err(|e| anyhow::anyhow!("无法复制到 {tmp}：{e}"))?;

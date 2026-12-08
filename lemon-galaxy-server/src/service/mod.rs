@@ -400,6 +400,27 @@ pub fn update_target() -> Option<PathBuf> {
     platform::update_target()
 }
 
+/// 读出某个 lemon-galaxy-server 程序文件的版本（运行它的 `--version`）。
+fn binary_version(bin: &Path) -> Option<String> {
+    let out = std::process::Command::new(bin).arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout);
+    out.status.success().then(|| s.trim().rsplit(' ').next().unwrap_or("").to_string()).filter(|v| !v.is_empty())
+}
+
+/// 安装服务时要不要把正在运行的程序复制到服务的固定位置：不同文件、且不会把新版换成旧版。
+pub(crate) fn should_copy_self(src: &Path, target: &Path) -> bool {
+    if matches!((std::fs::canonicalize(src), std::fs::canonicalize(target)), (Ok(a), Ok(b)) if a == b) {
+        return false;
+    }
+    match binary_version(target) {
+        Some(v) if galaxy_proto::update::version_newer(&v, galaxy_proto::APP_VERSION) => {
+            println!("系统服务的程序 {} 已是 {v}，比正在运行的这份（{}）新，不覆盖它，只改服务参数。", target.display(), galaxy_proto::APP_VERSION);
+            false
+        }
+        _ => true,
+    }
+}
+
 /// 装了服务就重启它。返回是否重启了。
 pub fn restart_if_installed() -> anyhow::Result<bool> {
     platform::restart_if_installed()

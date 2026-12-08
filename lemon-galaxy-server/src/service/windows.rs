@@ -142,7 +142,7 @@ pub fn install(cfg: &SvcConfig) -> anyhow::Result<Result<bool, String>> {
     // 复制到固定位置，服务不依赖下载目录里的那一份
     let src = std::env::current_exe()?;
     let target = installed_exe();
-    if !same_file(&src, &target) {
+    if super::should_copy_self(&src, &target) {
         stop_existing(&manager);
         std::fs::create_dir_all(install_dir())?;
         let _ = std::fs::remove_file(target.with_extension("old"));
