@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		4C47A10000000000000000B1 /* GalaxyKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4C47A10000000000000000D1 /* GalaxyKit */; };
+		4C47A100000000000000009B /* GalaxyIme in Frameworks */ = {isa = PBXBuildFile; productRef = 4C47A100000000000000009D /* GalaxyIme */; };
 		4C47A10000000000000000B2 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 4C47A10000000000000000D2 /* SwiftTerm */; };
 		4C47A10000000000000000B3 /* Locales in Resources */ = {isa = PBXBuildFile; fileRef = 4C47A10000000000000000A3 /* Locales */; };
 		4C47A10000000000000000B4 /* TerminalThemes in Resources */ = {isa = PBXBuildFile; fileRef = 4C47A10000000000000000A4 /* TerminalThemes */; };
@@ -38,6 +39,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4C47A10000000000000000B1 /* GalaxyKit in Frameworks */,
+				4C47A100000000000000009B /* GalaxyIme in Frameworks */,
 				4C47A10000000000000000B2 /* SwiftTerm in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -104,6 +106,7 @@
 			name = LemonGalaxy;
 			packageProductDependencies = (
 				4C47A10000000000000000D1 /* GalaxyKit */,
+				4C47A100000000000000009D /* GalaxyIme */,
 				4C47A10000000000000000D2 /* SwiftTerm */,
 			);
 			productName = LemonGalaxy;
@@ -272,6 +275,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 4C47A10000000000000000E1 /* XCLocalSwiftPackageReference "." */;
 			productName = GalaxyKit;
+		};
+		4C47A100000000000000009D /* GalaxyIme */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4C47A10000000000000000E1 /* XCLocalSwiftPackageReference "." */;
+			productName = GalaxyIme;
 		};
 		4C47A10000000000000000D2 /* SwiftTerm */ = {
 			isa = XCSwiftPackageProductDependency;

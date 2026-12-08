@@ -32,6 +32,8 @@ struct PermissionsSection: View {
         case .photosAdd: return Color(uiColor: .systemOrange)
         case .faceID: return Color(uiColor: .systemGreen)
         case .localNetwork: return Color(uiColor: .systemBlue)
+        case .microphone: return Color(uiColor: .systemRed)
+        case .speech: return Color(uiColor: .systemIndigo)
         }
     }
 

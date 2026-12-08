@@ -32,7 +32,12 @@ let package = Package(
     platforms: [.iOS(.v16), .macOS(.v13)],
     products: [
         .library(name: "GalaxyKit", targets: ["GalaxyKit"]),
+        .library(name: "GalaxyIme", targets: ["GalaxyIme"]),
         .executable(name: "galaxy-core-smoke", targets: ["GalaxyCoreSmoke"]),
+    ],
+    dependencies: [
+        // 日文假名汉字转换 azooKey（MIT，带默认词典）：精简后随仓库放在 ThirdParty/AzooKey，由 scripts/vendor-azookey.sh 生成
+        .package(path: "ThirdParty/AzooKey"),
     ],
     targets: [
         .target(
@@ -63,6 +68,23 @@ let package = Package(
                 .linkedFramework("CoreMedia"),
                 .linkedFramework("CoreVideo"),
             ]
+        ),
+        // 内置输入法引擎：librime（中文，ThirdParty/Librime.xcframework 由 scripts/build-librime.sh 生成）+ azooKey（日文）
+        .binaryTarget(name: "Librime", path: "ThirdParty/Librime.xcframework"),
+        .target(
+            name: "GalaxyIme",
+            dependencies: [
+                "Librime",
+                .product(name: "AzooKeyDictionary", package: "AzooKey"),
+            ],
+            path: "Sources/GalaxyIme",
+            resources: [.copy("Rime")],
+            linkerSettings: [.linkedLibrary("c++")]
+        ),
+        .testTarget(
+            name: "GalaxyImeTests",
+            dependencies: ["GalaxyIme"],
+            path: "Tests/GalaxyImeTests"
         ),
         .executableTarget(
             name: "GalaxyCoreSmoke",

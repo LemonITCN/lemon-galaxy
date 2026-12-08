@@ -1,0 +1,23 @@
+# 由 scripts/gen-rime-data.py 生成，不要手改
+config_version: "1"
+schema_list:
+  - schema: lemon_pinyin
+  - schema: lemon_t9
+  - schema: lemon_dp_ziranma
+  - schema: lemon_dp_flypy
+  - schema: lemon_dp_mspy
+  - schema: lemon_dp_sogou
+  - schema: lemon_dp_abc
+  - schema: lemon_dp_pyjj
+menu:
+  page_size: 9
+punctuator:
+  full_shape:
+    __include: punctuation:/full_shape
+  half_shape:
+    __include: punctuation:/half_shape
+key_binder:
+  bindings: []
+recognizer:
+  patterns:
+    punct: '^/([0-9]0?|[A-Za-z]+)$'

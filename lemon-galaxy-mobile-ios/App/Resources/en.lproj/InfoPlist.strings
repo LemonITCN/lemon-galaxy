@@ -4,3 +4,5 @@
 "NSLocalNetworkUsageDescription" = "Find and connect to your devices on the local network, even when the server is unreachable.";
 "NSPhotoLibraryUsageDescription" = "Choose photos and videos to upload to a remote device.";
 "NSPhotoLibraryAddUsageDescription" = "Save remote desktop recordings to your photo library.";
+"NSMicrophoneUsageDescription" = "Hold to talk in the remote desktop floating input. Speech is turned into text on this device and typed on the remote computer.";
+"NSSpeechRecognitionUsageDescription" = "Turn what you say in the remote desktop floating input into text.";

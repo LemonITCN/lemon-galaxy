@@ -1,6 +1,7 @@
 import SwiftUI
 import LocalAuthentication
 import GalaxyKit
+import GalaxyIme
 
 // 设置的二级页（行内小标题 + 返回）。功能与行为同原来单页设置一致，只是按页重新组织。
 
@@ -375,6 +376,37 @@ struct RemoteSettingsPage: View {
                     Spacer()
                     InfoButton(text: loc("remote.modeInfo"), size: 15)
                 }
+            }
+            .galaxyRow()
+            Section {
+                CheckRow(title: loc("ime.builtin"), icon: "keyboard.badge.ellipsis", selected: settings.imeBuiltin) { settings.imeBuiltin = true }
+                CheckRow(title: loc("ime.system"), icon: "keyboard", selected: !settings.imeBuiltin) { settings.imeBuiltin = false }
+            } header: {
+                HStack {
+                    Text(loc("ime.defaultKeyboard"))
+                    Spacer()
+                    InfoButton(text: loc("ime.builtinInfo"), size: 15)
+                }
+            }
+            .galaxyRow()
+            Section(loc("ime.zhLayout")) {
+                ForEach([("full", "ime.zhFull"), ("t9", "ime.zhT9"), ("double", "ime.zhDouble")], id: \.0) { key, title in
+                    CheckRow(title: loc(title), selected: settings.imeZhLayout == key) { settings.imeZhLayout = key }
+                }
+            }
+            .galaxyRow()
+            if settings.imeZhLayout == "double" {
+                Section(loc("ime.doubleScheme")) {
+                    ForEach(RimeSchema.doublePinyin, id: \.self) { schema in
+                        CheckRow(title: loc("ime.dp." + schema.rawValue.replacingOccurrences(of: "lemon_dp_", with: "")),
+                                 selected: settings.imeDoubleScheme == schema.rawValue) { settings.imeDoubleScheme = schema.rawValue }
+                    }
+                }
+                .galaxyRow()
+            }
+            Section(loc("ime.jaLayout")) {
+                CheckRow(title: loc("ime.jaRomaji"), selected: settings.imeJaLayout != "kana") { settings.imeJaLayout = "romaji" }
+                CheckRow(title: loc("ime.jaKana"), selected: settings.imeJaLayout == "kana") { settings.imeJaLayout = "kana" }
             }
             .galaxyRow()
         }

@@ -43,6 +43,10 @@ final class RemoteSession: ObservableObject, Identifiable {
         didSet { if !mouseKeysOn { mouseKeys.cancel() } }
     }
     let mouseKeys = MouseKeysModel()
+    /// 悬浮输入（按住说话等），开关记在设置里
+    @Published var voicePadOn = false
+    /// 语音识别结果待确认（确认卡片里的文字）；nil 时不显示卡片
+    @Published var voiceDraft: String?
     @Published private(set) var videoSize = CGSize.zero
     @Published private(set) var codec: VideoCodec = .h264
     @Published private(set) var peer: PeerConnection?
@@ -68,6 +72,12 @@ final class RemoteSession: ObservableObject, Identifiable {
     /// 画面是否放大 / 是否原始像素（菜单「视图」用；只在这几项变化时发布，捏合过程中不跟着每帧刷新）
     @Published private(set) var viewFlags = ViewportFlags()
     let canvas = RemoteCanvasView()
+    /// 内置悬浮键盘的输入逻辑（上屏文字、功能键都走 canvas，和系统键盘一样受快捷键条的修饰键影响）
+    private(set) lazy var ime = ImeController(
+        settings: app?.settings ?? AppSettings(),
+        sendText: { [weak self] text in self?.canvas.insertText(text) },
+        sendKey: { [weak self] id in self?.canvas.pressKey(id) }
+    )
     /// 画面上方的短暂提示（缩放倍数、切换显示器、操作方式）
     let hud = RemoteHud()
     weak var app: AppModel?
@@ -119,6 +129,7 @@ final class RemoteSession: ObservableObject, Identifiable {
         quality = app.settings.defaultQuality
         mouseMode = app.settings.remoteMouseMode
         mouseKeysOn = app.settings.remoteMouseKeys
+        voicePadOn = app.settings.voicePad
         canvas.mouseMode = mouseMode
         let keys = mouseKeys
         keys.send = { [weak self] presses in self?.canvas.mouseKeys(presses) }
@@ -843,9 +854,11 @@ final class RemoteSession: ObservableObject, Identifiable {
 @MainActor
 enum RemoteAudioSession {
     private static var users = 0
+    /// 悬浮输入正在按住说话：会话临时切到「可录可放」，远端声音照常播
+    private static var recording = false
 
     static func acquire() throws {
-        if users == 0 {
+        if users == 0 && !recording {
             let s = AVAudioSession.sharedInstance()
             try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try s.setActive(true)
@@ -856,8 +869,28 @@ enum RemoteAudioSession {
     static func release() {
         guard users > 0 else { return }
         users -= 1
-        if users == 0 {
+        if users == 0 && !recording {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    /// 语音输入开始录音（外放走扬声器而不是听筒；蓝牙耳机的麦克风也能用）
+    static func beginRecording() throws {
+        let s = AVAudioSession.sharedInstance()
+        try s.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP])
+        try s.setActive(true)
+        recording = true
+    }
+
+    /// 录音结束：还有远端声音在放就切回纯播放，否则交还会话
+    static func endRecording() {
+        guard recording else { return }
+        recording = false
+        let s = AVAudioSession.sharedInstance()
+        if users > 0 {
+            try? s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        } else {
+            try? s.setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 }

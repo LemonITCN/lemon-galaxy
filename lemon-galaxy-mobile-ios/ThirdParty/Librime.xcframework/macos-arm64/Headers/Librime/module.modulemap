@@ -1,0 +1,5 @@
+module Librime {
+    header "rime_api.h"
+    link "c++"
+    export *
+}

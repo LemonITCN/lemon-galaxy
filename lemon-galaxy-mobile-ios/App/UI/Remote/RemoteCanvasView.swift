@@ -70,10 +70,15 @@ final class RemoteCanvasView: UIView, UIKeyInput {
         shapeLayer.minificationFilter = .trilinear
         shapeLayer.isHidden = true
         layer.addSublayer(shapeLayer)
-        // iPad 外接鼠标 / 触控板：悬停移动光标、右键、双指滚动
-        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
+        // iPad 外接鼠标 / 触控板：悬停移动光标、右键、双指滚动。
+        // 只认间接指针：手指（和 Apple Pencil 悬停）不能走这里，否则鼠标模式下一点屏幕，光标就被挪到手指的绝对位置
+        let pointerOnly = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
+        hover.allowedTouchTypes = pointerOnly
+        addGestureRecognizer(hover)
         let right = UITapGestureRecognizer(target: self, action: #selector(secondaryClick(_:)))
         right.buttonMaskRequired = .secondary
+        right.allowedTouchTypes = pointerOnly
         addGestureRecognizer(right)
         let scroll = UIPanGestureRecognizer(target: self, action: #selector(pointerScroll(_:)))
         scroll.allowedScrollTypesMask = .continuous
@@ -448,7 +453,7 @@ final class RemoteCanvasView: UIView, UIKeyInput {
     }
 
     @objc private func hovered(_ g: UIHoverGestureRecognizer) {
-        guard g.state == .changed || g.state == .began else { return }
+        guard g.state == .changed || g.state == .began, touches.isEmpty else { return }
         let (x, y) = remote(g.location(in: self))
         emit([.mouseMove(x: x, y: y)])
     }
@@ -467,7 +472,16 @@ final class RemoteCanvasView: UIView, UIKeyInput {
     // MARK: 键盘（软键盘文字 → Text 事件；外接键盘按键 → HID 用法码）
 
     override var canBecomeFirstResponder: Bool { true }
-    override var inputAccessoryView: UIView? { keyBar }
+    /// 用内置悬浮键盘时：仍做第一响应者（外接键盘照常可用），但不弹系统键盘、不挂快捷键条
+    var builtinKeyboard = false {
+        didSet {
+            guard builtinKeyboard != oldValue else { return }
+            if isFirstResponder { reloadInputViews() }
+        }
+    }
+    private lazy var emptyInputView = UIView(frame: .zero)
+    override var inputView: UIView? { builtinKeyboard ? emptyInputView : nil }
+    override var inputAccessoryView: UIView? { builtinKeyboard ? nil : keyBar }
     var hasText: Bool { true }
     var autocorrectionType: UITextAutocorrectionType { get { .no } set {} }
     var autocapitalizationType: UITextAutocapitalizationType { get { .none } set {} }
@@ -606,12 +620,18 @@ final class RemoteCanvasView: UIView, UIKeyInput {
     }
 
     var onHideKeyboard: (() -> Void)?
+    /// 快捷键条上「切到内置键盘」
+    var onBuiltinKeyboard: (() -> Void)?
+
+    /// 内置键盘发功能键（id 同快捷键条：esc tab left right up down delete backspace enter home end pageUp pageDown）
+    func pressKey(_ id: String) { barKey(id) }
 
     private func makeKeyBar() -> KeyBarView {
         typealias I = KeyBarView.Item
         let mac = platform == .macos
         var items: [I] = [
             .action(id: "hide", symbol: "keyboard.chevron.compact.down"),
+            .action(id: "builtin", symbol: "globe"),
             .key(id: "esc", title: "esc", symbol: nil),
             .key(id: "tab", title: "tab", symbol: nil),
             .toggle(id: "ctrl", title: mac ? "⌃" : "ctrl"),
@@ -642,6 +662,9 @@ final class RemoteCanvasView: UIView, UIKeyInput {
         switch id {
         case "hide":
             onHideKeyboard?()
+            return
+        case "builtin":
+            onBuiltinKeyboard?()
             return
         case "esc": usage = Hid.esc
         case "tab": usage = Hid.tab

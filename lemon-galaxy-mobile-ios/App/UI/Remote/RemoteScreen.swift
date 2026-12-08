@@ -48,9 +48,12 @@ struct RemoteScreen: View {
     @ObservedObject var session: RemoteSession
     var onMinimize: (() -> Void)?
     @EnvironmentObject var app: AppModel
+    @EnvironmentObject private var settings: AppSettings
     @Environment(\.loc) private var loc
     @State private var expanded = false
     @State private var panel: RemotePanel?
+    /// 悬浮条离屏幕边缘的距离（不贴死屏幕圆角）
+    static let floatMargin: CGFloat = 6
 
     var body: some View {
         ZStack {
@@ -61,11 +64,25 @@ struct RemoteScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             recordingBadge
             if session.mouseMode && session.mouseKeysOn && session.status == .streaming {
-                // 左侧留出刘海 / 圆角，右侧留出菜单把手
+                // 整块屏幕都能拖（灵动岛两侧、右侧菜单旁、画面外的黑边），不必压在画面上；只离屏幕边缘留一点
                 MouseKeysBar(keys: session.mouseKeys)
-                    .padding(.leading, 12)
-                    .padding(.trailing, 60)
-                    .padding(.vertical, 12)
+                    .padding(Self.floatMargin)
+                    .ignoresSafeArea(.container)
+            }
+            if session.voicePadOn && session.status == .streaming && !session.viewOnly {
+                // 话筒同样整屏可拖（默认在右侧菜单把手旁边）；确认卡片在 VoicePad 里自己避开安全区
+                VoicePad(session: session, voice: VoiceInput.shared)
+            }
+            if session.keyboardShown && settings.imeBuiltin && session.status == .streaming {
+                FloatingKeyboard(session: session, ime: session.ime, voice: VoiceInput.shared,
+                                 onHide: { setKeyboard(false) },
+                                 onSystemKeyboard: { useBuiltinKeyboard(false) })
+            }
+            if session.voiceDraft != nil {
+                VoiceDraftCard(session: session)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
             RemoteNoticeLayer(hud: session.hud)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -78,6 +95,7 @@ struct RemoteScreen: View {
         .persistentSystemOverlays(.hidden)
         .onAppear {
             session.canvas.onHideKeyboard = { setKeyboard(false) }
+            session.canvas.onBuiltinKeyboard = { useBuiltinKeyboard(true) }
             OrientationLock.enterRemote()
             // 浮层的选中色跟用户配色走（取深色值）
             let a = Palettes.accentOnDark(app.settings.palette)
@@ -94,7 +112,17 @@ struct RemoteScreen: View {
 
     private func setKeyboard(_ on: Bool) {
         session.keyboardShown = on
+        session.canvas.builtinKeyboard = app.settings.imeBuiltin
+        if !on { session.ime.clearComposition() }
         if on { _ = session.canvas.becomeFirstResponder() } else { _ = session.canvas.resignFirstResponder() }
+    }
+
+    /// 内置键盘 ↔ 系统键盘（两边键盘上都有切换键；记住选择，下次弹出就是它）
+    private func useBuiltinKeyboard(_ on: Bool) {
+        session.ime.clearComposition()
+        app.settings.imeBuiltin = on
+        session.canvas.builtinKeyboard = on
+        if session.keyboardShown { _ = session.canvas.becomeFirstResponder() }
     }
 
     /// 菜单收起时左上角一直显示录像中（红点 + 计时）

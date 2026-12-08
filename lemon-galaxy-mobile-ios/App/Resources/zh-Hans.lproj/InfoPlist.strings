@@ -4,3 +4,5 @@
 "NSLocalNetworkUsageDescription" = "在局域网里发现并连接你的设备，服务器连不上时也能用。";
 "NSPhotoLibraryUsageDescription" = "选择要上传到远程设备的照片和视频。";
 "NSPhotoLibraryAddUsageDescription" = "把远程桌面录像存储到你的相册。";
+"NSMicrophoneUsageDescription" = "远程桌面悬浮输入的按住说话：声音只在本机识别成文字，再输入到远程电脑。";
+"NSSpeechRecognitionUsageDescription" = "把你在远程桌面悬浮输入里说的话识别成文字。";

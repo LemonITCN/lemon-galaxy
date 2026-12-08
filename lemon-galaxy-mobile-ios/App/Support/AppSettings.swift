@@ -43,9 +43,28 @@ final class AppSettings: ObservableObject {
     }
     /// 鼠标模式下画面左侧的悬浮鼠标按键（左键 / 右键），工具里开关，记住选择（与安卓一致）
     @Published var remoteMouseKeys: Bool { didSet { d.set(remoteMouseKeys, forKey: "remoteMouseKeys") } }
-    /// 悬浮鼠标按键的位置（在画面可用区域里的比例）
+    /// 悬浮鼠标按键的位置（在整块屏幕里的比例，灵动岛两侧与菜单旁也能放）
     @Published var mouseKeysX: Double { didSet { d.set(mouseKeysX, forKey: "mouseKeysX") } }
     @Published var mouseKeysY: Double { didSet { d.set(mouseKeysY, forKey: "mouseKeysY") } }
+    /// 远程桌面的悬浮话筒（按住说话，确认后发送），默认显示，工具里开关，记住选择
+    @Published var voicePad: Bool { didSet { d.set(voicePad, forKey: "voicePad") } }
+    /// 悬浮话筒的位置（在整块屏幕里的比例）；默认右下，在菜单把手（默认 0.4 高度）下方，不互相压住
+    @Published var voicePadX: Double { didSet { d.set(voicePadX, forKey: "voicePadX") } }
+    @Published var voicePadY: Double { didSet { d.set(voicePadY, forKey: "voicePadY") } }
+    /// 远程桌面弹出的键盘：内置悬浮键盘（默认）或系统键盘；两边键盘上都能一键切到另一个，切了就记住
+    @Published var imeBuiltin: Bool { didSet { d.set(imeBuiltin, forKey: "imeBuiltin") } }
+    /// 内置键盘当前语言：zh / en / ja（地球键轮换）
+    @Published var imeLanguage: String { didSet { d.set(imeLanguage, forKey: "imeLanguage") } }
+    /// 中文键盘：full 全拼 / t9 九宫格 / double 双拼
+    @Published var imeZhLayout: String { didSet { d.set(imeZhLayout, forKey: "imeZhLayout") } }
+    /// 双拼方案（RimeSchema 的 rawValue，如 lemon_dp_ziranma）
+    @Published var imeDoubleScheme: String { didSet { d.set(imeDoubleScheme, forKey: "imeDoubleScheme") } }
+    /// 日文键盘：romaji 罗马字全键盘 / kana 12 键假名
+    @Published var imeJaLayout: String { didSet { d.set(imeJaLayout, forKey: "imeJaLayout") } }
+    /// 悬浮键盘的位置（在整块屏幕里的比例）与大小（倍数）
+    @Published var imeX: Double { didSet { d.set(imeX, forKey: "imeX") } }
+    @Published var imeY: Double { didSet { d.set(imeY, forKey: "imeY") } }
+    @Published var imeScale: Double { didSet { d.set(imeScale, forKey: "imeScale") } }
     /// 远程桌面播放被控端声音（默认开，记住用户的选择）
     @Published var remoteAudio: Bool { didSet { d.set(remoteAudio, forKey: "remoteAudio") } }
     @Published var terminalInputBox: Bool { didSet { d.set(terminalInputBox, forKey: "terminalInputBox") } }
@@ -78,6 +97,17 @@ final class AppSettings: ObservableObject {
         remoteMouseKeys = d.object(forKey: "remoteMouseKeys") as? Bool ?? true
         mouseKeysX = d.object(forKey: "mouseKeysX") as? Double ?? 0
         mouseKeysY = d.object(forKey: "mouseKeysY") as? Double ?? 0.3
+        voicePad = d.object(forKey: "voicePad") as? Bool ?? true
+        voicePadX = d.object(forKey: "voicePadX") as? Double ?? 1
+        voicePadY = d.object(forKey: "voicePadY") as? Double ?? 0.8
+        imeBuiltin = d.object(forKey: "imeBuiltin") as? Bool ?? true
+        imeLanguage = d.string(forKey: "imeLanguage") ?? "zh"
+        imeZhLayout = d.string(forKey: "imeZhLayout") ?? "full"
+        imeDoubleScheme = d.string(forKey: "imeDoubleScheme") ?? "lemon_dp_ziranma"
+        imeJaLayout = d.string(forKey: "imeJaLayout") ?? "romaji"
+        imeX = d.object(forKey: "imeX") as? Double ?? 0.5
+        imeY = d.object(forKey: "imeY") as? Double ?? 1
+        imeScale = d.object(forKey: "imeScale") as? Double ?? 1
         remoteAudio = d.object(forKey: "remoteAudio") as? Bool ?? true
         terminalInputBox = d.bool(forKey: "terminalInputBox")
         showHiddenFiles = d.bool(forKey: "showHiddenFiles")

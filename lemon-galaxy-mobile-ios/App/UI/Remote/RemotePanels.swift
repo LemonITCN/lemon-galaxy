@@ -439,6 +439,7 @@ struct ToolsPanel: View {
         if session.supportsPrivacy { list.append(privacy) }
         list.append(record)
         list.append(mouseKeys)
+        if !session.viewOnly { list.append(voicePad) }
         list.append(ToolItem(id: "send", icon: "arrow.up.doc.on.clipboard", label: loc("remote.sendClipboard")) { session.sendClipboard() })
         list.append(ToolItem(id: "get", icon: "arrow.down.doc", label: loc("remote.getClipboard")) { session.fetchClipboard() })
         list.append(ToolItem(id: "files", icon: "folder", label: loc("remote.files"), action: actions.files))
@@ -454,6 +455,15 @@ struct ToolsPanel: View {
                         active: on, enabled: session.mouseMode) {
             session.mouseKeysOn.toggle()
             session.app?.settings.remoteMouseKeys = session.mouseKeysOn
+        }
+    }
+
+    private var voicePad: ToolItem {
+        let on = session.voicePadOn
+        return ToolItem(id: "voicePad", icon: on ? "mic.fill" : "mic", label: loc("remote.voicePad"), active: on) {
+            session.voicePadOn.toggle()
+            session.app?.settings.voicePad = session.voicePadOn
+            if !session.voicePadOn { VoiceInput.shared.cancel() }
         }
     }
 
