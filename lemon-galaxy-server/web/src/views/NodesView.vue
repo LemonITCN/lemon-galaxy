@@ -39,6 +39,7 @@ const columns = computed(() => [
   { title: t('nodes.colAddress'), key: 'addr', width: 230 },
   { title: t('nodes.colStatus'), key: 'status', width: 150 },
   { title: t('nodes.colLoad'), key: 'load', width: 150 },
+  { title: t('nodes.colProbe'), key: 'probe', width: 170 },
   { title: t('nodes.colTraffic'), key: 'traffic', width: 120 },
   { title: '', key: 'actions', width: 200, align: 'right' as const },
 ])
@@ -123,6 +124,9 @@ function closeInvite() {
       <span class="secondary nowrap">{{ t('nodes.primary') }}</span>
       <div class="addr"><CopyText :text="data.primary.address" mono /></div>
       <span class="secondary nowrap">{{ t('nodes.primaryConnections', { n: data.primary.connections }) }}</span>
+      <span v-if="data.probe_devices && data.primary.probe.measured" class="secondary nowrap">
+        {{ t('nodes.probeMedian', { ms: data.primary.probe.rtt_ms }) }}
+      </span>
     </div>
 
     <div class="panel">
@@ -149,6 +153,23 @@ function closeInvite() {
           <template v-else-if="column.key === 'load'">
             <div>{{ t('nodes.connections', { n: record.connections }) }}</div>
             <div v-if="record.pinned_devices" class="muted small">{{ t('nodes.pinned', { n: record.pinned_devices }) }}</div>
+          </template>
+          <template v-else-if="column.key === 'probe'">
+            <span v-if="!record.online || !record.enabled" class="muted">—</span>
+            <template v-else-if="!data?.probe_devices">
+              <span class="muted">{{ t('nodes.probeNone') }}</span>
+            </template>
+            <template v-else-if="record.probe.measured === 0">
+              <a-tooltip :title="t('nodes.probeUnreachableInfo')">
+                <StatusBadge tone="danger" :text="t('nodes.probeUnreachable')" />
+              </a-tooltip>
+            </template>
+            <template v-else>
+              <div>{{ t('nodes.probeMedian', { ms: record.probe.rtt_ms }) }}</div>
+              <div class="muted small">
+                {{ t('nodes.probeMeasured', { n: record.probe.measured, total: data.probe_devices }) }}
+              </div>
+            </template>
           </template>
           <template v-else-if="column.key === 'traffic'">
             <span class="secondary">{{ bytes(record.relay_bytes) }}</span>

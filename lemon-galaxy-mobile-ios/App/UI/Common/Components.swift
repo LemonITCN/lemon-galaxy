@@ -230,6 +230,27 @@ struct PathBadge: View {
     var color: Color { PathStyle.color(path.kind, p) }
 }
 
+/// 长按连接路径标记：弹轻提示说明具体怎么走（经主服务器 / 经哪台中转节点中转、TCP 中转、局域网、直连；GalaxyKit PathHint）
+struct PathHintPress: ViewModifier {
+    @ObservedObject var peer: PeerConnection
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.loc) private var loc
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .onLongPressGesture(minimumDuration: 0.4) {
+                guard let h = PathHint.text(peer.path.kind, relayNode: peer.relayNode) else { return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                app.showHint(loc.format(h.key, h.args))
+            }
+    }
+}
+
+extension View {
+    func pathHintOnLongPress(_ peer: PeerConnection) -> some View { modifier(PathHintPress(peer: peer)) }
+}
+
 struct EmptyState: View {
     let icon: String
     let title: String
@@ -250,6 +271,8 @@ struct Toast: Identifiable, Equatable {
     let id = UUID()
     let text: String
     let isError: Bool
+    /// 说明类提示（如长按路径标记）：信息图标，不是对勾
+    var isInfo = false
 }
 
 struct ToastView: View {
@@ -257,9 +280,9 @@ struct ToastView: View {
     @Environment(\.palette) private var p
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+            Image(systemName: toast.isError ? "exclamationmark.circle.fill" : toast.isInfo ? "info.circle.fill" : "checkmark.circle.fill")
                 .font(.system(size: 18))
-                .foregroundStyle(toast.isError ? p.danger : p.success)
+                .foregroundStyle(toast.isError ? p.danger : toast.isInfo ? p.accent : p.success)
             Text(toast.text).font(.subheadline.weight(.medium)).foregroundStyle(p.text).lineLimit(3)
         }
         .padding(.horizontal, 18)

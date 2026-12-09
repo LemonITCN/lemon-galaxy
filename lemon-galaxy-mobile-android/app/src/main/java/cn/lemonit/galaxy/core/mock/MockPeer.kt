@@ -139,6 +139,11 @@ internal class MockPeerSession(
 
     override fun path(): PathInfo = currentPath
 
+    override fun relayNode(): String? = when (currentPath.kind) {
+        PathKind.RELAY_UDP, PathKind.RELAY_TCP -> MockData.relayNodeFor(host.id)
+        else -> null
+    }
+
     override fun setListener(listener: PeerListener) {
         this.listener = listener
     }

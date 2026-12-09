@@ -91,6 +91,8 @@ data class RemoteUi(
     val videoW: Int = 0,
     val videoH: Int = 0,
     val path: PathInfo? = null,
+    /** 路径是中转时经哪台中转节点（null = 经主服务器中转，或不是中转）。 */
+    val relayNode: String? = null,
     /** 对端能力里有 "privacy"：工具栏显示隐私屏开关 */
     val privacySupported: Boolean = false,
     /** 有控制权限才能切换隐私屏 */
@@ -264,6 +266,8 @@ class RemoteDesktopController(
         return p
     }
 
+    private fun relayNodeOf(peer: PeerHandle): String? = if (peer.closed) null else runCatching { peer.session.relayNode() }.getOrNull()
+
     private fun bind(peer: PeerHandle) {
         val previous = boundPeer
         boundPeer = peer
@@ -274,6 +278,7 @@ class RemoteDesktopController(
                 // 换了会话：上一个会话加的虚拟屏已被被控端删掉
                 displays = if (previous != null) it.displays.filter { d -> d.id !in it.myVirtualIds } else it.displays,
                 path = peer.path.value,
+                relayNode = relayNodeOf(peer),
                 privacySupported = "privacy" in peer.info.capabilities,
                 privacyAllowed = peer.info.permissions.control,
                 viewOnly = !peer.info.permissions.control,
@@ -287,7 +292,7 @@ class RemoteDesktopController(
         }
         if (previous != null) refreshDisplays()
         peerJob = scope.launch {
-            launch { peer.path.collect { p -> _ui.update { it.copy(path = p) } } }
+            launch { peer.path.collect { p -> _ui.update { it.copy(path = p, relayNode = relayNodeOf(peer)) } } }
             // 自己加的少了（删掉或会话结束被控端自动删）：列表里也去掉
             launch {
                 peer.myVirtualDisplays.collect { ids ->

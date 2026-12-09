@@ -206,7 +206,7 @@ macOS 用 CGVirtualDisplay 实现（`Platform/VirtualDisplays.swift`），安卓
 - 远程升级（主控端在设备详情里「检查更新」，不用先开远程桌面；能被控的设备一直有这个按钮，不看服务器有没有镜像到新版本，对方已是最新就显示「已是最新版本」）：
   - 设备列表 `DeviceInfo.update_version`：服务器按设备上报的更新通道「组件/平台/架构」（已登录的被控端每次连上信令都报，老版本按设备类型与系统推断）算出的可升级版本，没有新版本为空。
   - 设备列表 `DeviceInfo.update_state: Option<DeviceUpdateInfo { stage, version, done, total, error, started_at_ms, updated_at_ms, speed_bps, eta_secs, text }>`：
-    被控端经服务器报的升级状态（谁发起的都有，结束后保留 10 分钟），服务器推来变化时内核调 `on_devices_changed`；`text` 是按界面语言给好的一行。
+    被控端经服务器报的升级状态（谁发起的都有，完成的保留 1 分钟、失败的保留 10 分钟），服务器推来变化时内核调 `on_devices_changed`；完成状态内核只给界面显示 1 分钟（本机第一次看到起算，到时再调一次 `on_devices_changed`）；`text` 是按界面语言给好的一行。
     界面「显示的升级状态」= 它优先、发起这台自己跟踪的兜底，规则见各端 DeviceUpgrade。
   - 主控一侧 `upgrade_device(device_id, UpgradeListener)`：立即返回；先经服务器发起（`galaxy_client::update::request_device_upgrade`，本机设备密钥签名，
     一个 HTTPS 请求，不用先连上对方），之后看服务器推来的升级状态推进 listener；服务器或对方不支持时退回下面的端到端方式：内核连上对方，能力列表里没有 `remote_update` 时报「对方版本太旧」，否则发 `MgmtReq::ApplyUpdate`（要控制权限、不能是临时协助），对方查到新版本后先回复版本号、再在后台自己走零交互升级。对方能报进度（能力 `update_status`）时，内核留着这条连接每 2 秒发 `MgmtReq::UpdateStatus`，把「正在下载 3.2 / 8.0 MB（40%，85 KB/s）」「正在安装」这样一行文字经 `on_progress` 交给界面，对方报「没装上」时立即以原因结束；连接随对方重启断开后，每 2 秒刷新设备列表，直到对方以新版本重新上线。断开后又以旧版本上线时先连上去问一次原因，问不到就等满一分钟算没装上。对方报进度时下载慢但一直在走就接着等（3 分钟没有进展、或满 1 小时才算超时），不报进度的老被控端最多等 10 分钟。对方本来就是最新时，`on_finished` 的版本取对方连上时自己报的版本（设备列表可能还是它自己定时更新之前的）。

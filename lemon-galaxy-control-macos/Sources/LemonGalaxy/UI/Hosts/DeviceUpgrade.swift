@@ -125,11 +125,39 @@ extension AppModel {
             let v = version ?? upgrades[id]?.targetVersion ?? ""
             upgrades[id] = .done(v)
             if !viewing { showToast(L("upgrade.toast.done", name, v)) }
+            UpgradeExpiry.schedule(id, model: self)
         } else {
             upgrades[id] = .upToDate(version ?? "")
+            UpgradeExpiry.schedule(id, model: self)
         }
         reloadDevices()
         Task { try? await client.refreshDevices() }
+    }
+}
+
+/// 本机跟踪的完成（已升级 / 已是最新）只显示一段时间，到时从 upgrades 删掉（@Published，列表与详情跟着刷新）。
+/// 和服务器、内核一致：服务器只保留完成状态 1 分钟，内核也只给界面 60 秒；失败不限时，等用户重试
+@MainActor
+enum UpgradeExpiry {
+    /// 显示多久（秒）；自测会临时改短
+    static var visibleFor: TimeInterval = 60
+    /// 每台设备最近一次完成的标识：期间又开始了新一轮（或又完成一次）时旧的定时不再动它
+    private static var tokens: [String: UUID] = [:]
+
+    static func schedule(_ id: String, model: AppModel) {
+        let token = UUID()
+        tokens[id] = token
+        let delay = visibleFor
+        Task { @MainActor [weak model] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard tokens[id] == token else { return }
+            tokens[id] = nil
+            guard let model else { return }
+            switch model.upgrades[id] {
+            case .done, .upToDate: model.upgrades[id] = nil
+            default: break
+            }
+        }
     }
 }
 

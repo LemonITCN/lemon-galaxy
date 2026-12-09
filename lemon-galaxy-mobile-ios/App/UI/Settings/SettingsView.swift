@@ -2,14 +2,14 @@ import SwiftUI
 import UIKit
 import GalaxyKit
 
-// 设置：首页（账号卡 + 两步验证状态卡 + 分组行）+ 二级页（SettingsPages.swift），三端同一份规范。
+// 设置：首页（账号卡 + 两步验证已开启时的状态卡 + 三组分组行）+ 二级页（SettingsPages.swift），三端同一份规范。
 // iPhone：首页是大标题列表，点行压栈进二级页。
 // iPad：三栏的中栏是首页（当前二级页那一行高亮），右栏是二级页，没选时是「账号与安全」。
 // 面板与确认框（修改密码、两步验证、导出日志、退出登录）统一由 SettingsPresenters 挂在外层，在哪一页打开都能弹出。
 
 /// 设置的二级页（首页分组行的顺序）
 enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
-    case account, appearance, terminal, language, remote, ai, transfers, privacy, about
+    case account, privacy, remote, terminal, ai, transfers, appearance, language, about
     var id: String { rawValue }
 
     var titleKey: String {
@@ -136,13 +136,43 @@ struct SettingsHomeView: View {
     var body: some View {
         List {
             if let u = account.user {
-                // 账号卡与两步验证卡是两张紧挨着的卡片：中间只留小间距
-                Section { accountCard(u) }.tightSectionSpacing(14)
-                Section { twoFactorCard(u) }
+                // 账号卡与两步验证卡是两张紧挨着的卡片：中间只留小间距。
+                // 两步验证没开时不单独显示一张卡（「账号与安全」那一行已写着未开启）
+                if twoFactorOn {
+                    Section { accountCard(u) }.tightSectionSpacing(14)
+                    Section { twoFactorCard }
+                } else {
+                    Section { accountCard(u) }
+                }
             }
-            Section(loc("settings.account")) {
+            // 三个分组，每组几行：账号与隐私 / 远程与文件 / 通用（关于放在通用里，同系统设置）
+            Section(loc("settings.accountPrivacy")) {
                 row(.account) {
                     if account.user != nil { Text(loc(twoFactorOn ? "settings.tfaOnValue" : "settings.tfaOffValue")) }
+                }
+                row(.privacy) {
+                    if permsNotAllowed > 0 {
+                        Text(loc("settings.permsNotAllowed", permsNotAllowed))
+                    } else if settings.appLock {
+                        Text(loc("settings.appLockOn"))
+                    }
+                }
+            }
+            Section(loc("settings.remoteFiles")) {
+                row(.remote) {
+                    Text(loc("quality." + settings.defaultQuality.rawValue) + " · " + loc(settings.remoteMouseMode ? "remote.modeMouse" : "remote.modeTouch"))
+                }
+                row(.terminal) {
+                    let t = TerminalTheme.named(settings.terminalTheme)
+                    HStack(spacing: 8) {
+                        TerminalThemeSwatch(theme: t)
+                        Text("\(t.name) · \(Int(settings.terminalFontSize)) pt")
+                    }
+                }
+                row(.ai) { Text(loc("mode." + settings.defaultAiMode.key)) }
+                // 全部上传下载（与文件页导航栏的「传输」同一页）：不进文件页也能找到
+                row(.transfers) {
+                    if transfers.activeCount > 0 { Text(loc("transfers.active", transfers.activeCount)) }
                 }
             }
             Section(loc("settings.general")) {
@@ -152,37 +182,7 @@ struct SettingsHomeView: View {
                         Circle().fill(p.accent).frame(width: 10, height: 10)
                     }
                 }
-                row(.terminal) {
-                    let t = TerminalTheme.named(settings.terminalTheme)
-                    HStack(spacing: 8) {
-                        TerminalThemeSwatch(theme: t)
-                        Text("\(t.name) · \(Int(settings.terminalFontSize)) pt")
-                    }
-                }
                 row(.language) { Text(languageName) }
-            }
-            Section(loc("settings.remoteAi")) {
-                row(.remote) {
-                    Text(loc("quality." + settings.defaultQuality.rawValue) + " · " + loc(settings.remoteMouseMode ? "remote.modeMouse" : "remote.modeTouch"))
-                }
-                row(.ai) { Text(loc("mode." + settings.defaultAiMode.key)) }
-            }
-            // 全部上传下载（与文件页导航栏的「传输」同一页）：不进文件页也能找到
-            Section(loc("settings.files")) {
-                row(.transfers) {
-                    if transfers.activeCount > 0 { Text(loc("transfers.active", transfers.activeCount)) }
-                }
-            }
-            Section(loc("settings.privacy")) {
-                row(.privacy) {
-                    if permsNotAllowed > 0 {
-                        Text(loc("settings.permsNotAllowed", permsNotAllowed))
-                    } else if settings.appLock {
-                        Text(loc("settings.appLockOn"))
-                    }
-                }
-            }
-            Section(loc("settings.about")) {
                 row(.about) { Text(AppInfo.version) }
             }
             Section {
@@ -304,64 +304,34 @@ struct SettingsHomeView: View {
         }
     }
 
-    /// 两步验证状态卡：已开启点按进「账号与安全」；未开启右侧「开启」直接打开添加验证器面板
-    @ViewBuilder private func twoFactorCard(_ u: UserInfo) -> some View {
-        if twoFactorOn {
-            let count = account.totpList.authenticators.map { a in loc(a.count == 1 ? "settings.authenticatorsOne" : "settings.authenticators", a.count) }
-            Button { open(.account) } label: {
-                HStack(spacing: 8) {
-                    // 「N 个验证器」放不下一行时挪到标题下面一行（英文标题长）
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) {
-                            TileLabel(title: loc("settings.tfaOnTitle"), symbol: "checkmark.shield.fill", color: Color(uiColor: .systemGreen))
-                                .lineLimit(1)
-                                .fixedSize()
-                            Spacer(minLength: 8)
-                            if let count { Text(count).foregroundStyle(p.secondaryText).lineLimit(1).fixedSize() }
-                        }
-                        HStack(spacing: 14) {
-                            IconTile(symbol: "checkmark.shield.fill", color: Color(uiColor: .systemGreen))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(loc("settings.tfaOnTitle")).foregroundStyle(p.text)
-                                if let count { Text(count).font(.subheadline).foregroundStyle(p.secondaryText).lineLimit(1) }
-                            }
-                            Spacer(minLength: 0)
-                        }
-                    }
-                    chevron
-                }
-                .contentShape(Rectangle())
-            }
-            .listRowBackground(p.card)
-        } else {
+    /// 两步验证已开启的状态卡（显示验证器个数），点按进「账号与安全」
+    private var twoFactorCard: some View {
+        let count = account.totpList.authenticators.map { a in loc(a.count == 1 ? "settings.authenticatorsOne" : "settings.authenticators", a.count) }
+        return Button { open(.account) } label: {
             HStack(spacing: 8) {
-                // 「开启」按钮保持完整，放不下时标题折行
-                TileLabel(title: loc("settings.tfaOffTitle"), symbol: "shield.fill", color: Color(uiColor: .systemOrange))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button(loc("settings.tfaTurnOn")) { model.totpAdd = account.user?.totpEnabled == true }
-                    .buttonStyle(TintedCapsuleButtonStyle())
-                    .fixedSize()
+                // 「N 个验证器」放不下一行时挪到标题下面一行（英文标题长）
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        TileLabel(title: loc("settings.tfaOnTitle"), symbol: "checkmark.shield.fill", color: Color(uiColor: .systemGreen))
+                            .lineLimit(1)
+                            .fixedSize()
+                        Spacer(minLength: 8)
+                        if let count { Text(count).foregroundStyle(p.secondaryText).lineLimit(1).fixedSize() }
+                    }
+                    HStack(spacing: 14) {
+                        IconTile(symbol: "checkmark.shield.fill", color: Color(uiColor: .systemGreen))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(loc("settings.tfaOnTitle")).foregroundStyle(p.text)
+                            if let count { Text(count).font(.subheadline).foregroundStyle(p.secondaryText).lineLimit(1) }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                chevron
             }
-            .listRowBackground(p.card)
+            .contentShape(Rectangle())
         }
-    }
-}
-
-/// 强调色浅底的小胶囊按钮（两步验证卡片上的「开启」）
-struct TintedCapsuleButtonStyle: ButtonStyle {
-    @Environment(\.palette) private var p
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 30)
-            .foregroundStyle(p.accent)
-            .background(Capsule().fill(p.accent.opacity(p.isDark ? 0.24 : 0.14)))
-            .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.6 : 1)
+        .listRowBackground(p.card)
     }
 }
 

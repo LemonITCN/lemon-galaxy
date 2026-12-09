@@ -224,14 +224,15 @@ for (let i = 0; i < 46; i++) {
         })),
     created_at: NOW - int(3, 55) * DAY,
     relay_node: i === 3 ? 2 : -1,
+    node_rtts: online ? { at: NOW - 30_000, items: [{ id: 0, rtt_ms: int(30, 90) }, { id: 1, rtt_ms: int(8, 40) }] } : null,
   })
 }
 
 // ---------- 中转节点 ----------
 db.nodes.push(
-  { id: 1, name: '上海', host: 'sh.galaxy.example.com', port: 7443, fingerprint: 'sha256-' + hex(43), version: '0.1.0.112', enabled: true, online: true, pairs: 3, connections: 2, pinned_devices: 0, relay_bytes: 38 * 1024 ** 3, created_at: NOW - 12 * DAY, last_seen_at: NOW - 20_000, ip: '101.132.8.21' },
-  { id: 2, name: '美西', host: 'us-west.galaxy.example.com', port: 7443, fingerprint: 'sha256-' + hex(43), version: '0.1.0.112', enabled: true, online: true, pairs: 1, connections: 1, pinned_devices: 1, relay_bytes: 12 * 1024 ** 3, created_at: NOW - 9 * DAY, last_seen_at: NOW - 15_000, ip: '34.83.11.9' },
-  { id: 3, name: '新加坡', host: '18.141.2.77', port: 7443, fingerprint: 'sha256-' + hex(43), version: '0.1.0.110', enabled: true, online: false, pairs: 0, connections: 0, pinned_devices: 0, relay_bytes: 2 * 1024 ** 3, created_at: NOW - 3 * DAY, last_seen_at: NOW - 5 * HOUR, ip: '' },
+  { id: 1, name: '上海', host: 'sh.galaxy.example.com', port: 7443, fingerprint: 'sha256-' + hex(43), version: '0.1.0.112', enabled: true, online: true, pairs: 3, connections: 2, pinned_devices: 0, relay_bytes: 38 * 1024 ** 3, created_at: NOW - 12 * DAY, last_seen_at: NOW - 20_000, ip: '101.132.8.21', probe: { measured: 9, rtt_ms: 18 } },
+  { id: 2, name: '美西', host: 'us-west.galaxy.example.com', port: 7443, fingerprint: 'sha256-' + hex(43), version: '0.1.0.112', enabled: true, online: true, pairs: 1, connections: 1, pinned_devices: 1, relay_bytes: 12 * 1024 ** 3, created_at: NOW - 9 * DAY, last_seen_at: NOW - 15_000, ip: '34.83.11.9', probe: { measured: 0, rtt_ms: 0 } },
+  { id: 3, name: '新加坡', host: '18.141.2.77', port: 7443, fingerprint: 'sha256-' + hex(43), version: '0.1.0.110', enabled: true, online: false, pairs: 0, connections: 0, pinned_devices: 0, relay_bytes: 2 * 1024 ** 3, created_at: NOW - 3 * DAY, last_seen_at: NOW - 5 * HOUR, ip: '', probe: { measured: 0, rtt_ms: 0 } },
 )
 
 export function recountDevices() {

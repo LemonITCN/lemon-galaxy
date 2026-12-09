@@ -69,6 +69,9 @@ import cn.lemonit.galaxy.ui.components.SearchField
 import cn.lemonit.galaxy.ui.components.StatusDot
 import cn.lemonit.galaxy.ui.components.SwipeAction
 import cn.lemonit.galaxy.ui.components.SwipeActionsRow
+import cn.lemonit.galaxy.ui.components.LocalSwipeRowGroup
+import cn.lemonit.galaxy.ui.components.closeSwipeRowsOnOutsideTap
+import cn.lemonit.galaxy.ui.components.rememberSwipeRowGroup
 import cn.lemonit.galaxy.ui.components.deviceKindIcon
 import cn.lemonit.galaxy.ui.components.deviceStatusColor
 import cn.lemonit.galaxy.ui.components.relativeTime
@@ -129,7 +132,7 @@ enum class AddKind { FOLDER, SSH, RDP, CREDENTIAL, SNIPPET, ASSIST }
 
 /**
  * 设备与主机页（两端同一结构）：大标题 + 搜索框 + 筛选胶囊 + 列表。
- * 导航栏左侧是账号连接状态，右侧是扫一扫、「+」和「更多」（凭据、片段、已知主机，不常用，收在这里）；下拉刷新。
+ * 导航栏左侧是账号连接状态，右侧是「+」（含扫码登录）和「更多」（凭据、片段、已知主机，不常用，收在这里）；下拉刷新。
  */
 @Composable
 fun HostsScreen(
@@ -143,16 +146,22 @@ fun HostsScreen(
     clientState: ClientState = ClientState.ONLINE,
     rdpForwards: List<RdpForward> = emptyList(),
 ) {
+    // 主机行左滑：同一时间只开一行，列表滚动 / 点别处时收回
+    val swipeGroup = rememberSwipeRowGroup()
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    androidx.compose.runtime.LaunchedEffect(listState, swipeGroup) {
+        androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { if (it) swipeGroup.closeAll() }
+    }
     LargeTitlePage(
         title = stringResource(R.string.hosts_title),
-        modifier = modifier,
+        modifier = modifier.closeSwipeRowsOnOutsideTap(swipeGroup),
+        state = listState,
         refreshing = refreshing,
         onRefresh = actions::onRefresh,
         titleTrailing = { ConnectionState(clientState) },
         actions = {
             GlassGroup {
-                BarIcon(Lucide.ScanQrCode, stringResource(R.string.qr_scan_title), actions::onScan)
-                AddMenu(actions::onAdd)
+                AddMenu(actions::onAdd, actions::onScan)
                 VaultMenu(actions::onOpenVault)
             }
         },
@@ -167,7 +176,11 @@ fun HostsScreen(
         }
         item("chips") { FilterChips(data, filter, actions) }
         if (rdpForwards.isNotEmpty()) item("rdp") { RdpForwardsSection(rdpForwards, actions) }
-        item("tree") { HostsTree(data, filter, actions, selectedKey, upgrades) }
+        item("tree") {
+            androidx.compose.runtime.CompositionLocalProvider(LocalSwipeRowGroup provides swipeGroup) {
+                HostsTree(data, filter, actions, selectedKey, upgrades)
+            }
+        }
     }
 }
 
@@ -259,7 +272,7 @@ private fun matches(e: VaultEntry, q: String): Boolean {
 }
 
 @Composable
-private fun AddMenu(onAdd: (AddKind) -> Unit) {
+private fun AddMenu(onAdd: (AddKind) -> Unit, onScan: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         BarIcon(Glyphs.Plus, stringResource(R.string.hosts_add), { open = true })
@@ -274,6 +287,11 @@ private fun AddMenu(onAdd: (AddKind) -> Unit) {
             IosMenuDivider()
             // 凭据、片段在各自页面（「更多」里）右上角添加（与 iOS 一致）
             IosMenuItem(stringResource(R.string.add_assist), { pick(AddKind.ASSIST) }, icon = Lucide.Link)
+            // 扫码确认别的设备登录（原导航栏单独的扫一扫按钮）
+            IosMenuItem(stringResource(R.string.add_scan_login), {
+                open = false
+                onScan()
+            }, icon = Lucide.ScanQrCode)
         }
     }
 }
@@ -404,7 +422,7 @@ private fun FolderRow(row: TreeRow, actions: HostsActions) {
     }
 }
 
-/** 主机行 + 长按菜单 + 左右滑（右滑收藏，左滑编辑）。 */
+/** 主机行 + 长按菜单 + 左滑露出收藏 / 编辑。 */
 @Composable
 private fun HostRowWithMenu(
     item: HostItem,
@@ -419,13 +437,13 @@ private fun HostRowWithMenu(
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.separatorInset(PageMargin + DepthIndent * depth + 34.dp + 12.dp)) {
         SwipeActionsRow(
-            leading = listOf(
+            trailing = listOf(
                 SwipeAction(
                     stringResource(if (item.favorite) R.string.action_unfavorite else R.string.action_favorite),
                     if (item.favorite) Lucide.Star else Lucide.StarFill, c.orange,
                 ) { actions.onItemAction(item, HostAction.FAVORITE) },
+                SwipeAction(stringResource(R.string.edit), Lucide.Pencil, c.accent) { actions.onItemAction(item, HostAction.EDIT) },
             ),
-            trailing = listOf(SwipeAction(stringResource(R.string.edit), Lucide.Pencil, c.accent) { actions.onItemAction(item, HostAction.EDIT) }),
         ) {
             ItemRow(item, depth, path, selected = selected, upgrade = upgrade, onLongClick = { menu = true }) { actions.onItem(item) }
         }

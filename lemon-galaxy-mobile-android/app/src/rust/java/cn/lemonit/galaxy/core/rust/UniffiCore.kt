@@ -231,6 +231,7 @@ internal class UniffiClient(private val c: FGalaxyClient) : GalaxyClientInterfac
 internal class UniffiPeer(private val p: FPeerSession) : PeerSessionInterface {
     override fun info(): PeerInfo = p.info().toBridge()
     override fun path(): PathInfo = p.path().toBridge()
+    override fun relayNode(): String? = p.relayNode()
 
     override fun setListener(listener: PeerListener) = p.setListener(object : FPeerListener {
         override fun onPathChanged(path: FPathInfo) = listener.onPathChanged(path.toBridge())

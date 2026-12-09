@@ -74,8 +74,10 @@ pub struct OnlineDevice {
     pub update_aware: bool,
     #[allow(dead_code)]
     pub connected_at: i64,
-    /// 这台设备报的到各中转节点（0 = 本服务器）的往返延迟（毫秒）
+    /// 这台设备报的到各中转节点（0 = 本服务器）的往返延迟（毫秒）；测不到的节点不在里面
     pub node_rtts: HashMap<u32, u32>,
+    /// 最近一次报延迟的时间（毫秒）；0 = 还没报过（老版本、还没收到节点列表或还没测完）
+    pub node_rtts_at: i64,
 }
 
 impl OnlineDevice {

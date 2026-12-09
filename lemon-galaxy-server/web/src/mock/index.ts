@@ -435,7 +435,7 @@ async function route(req: MockRequest): Promise<MockResponse> {
   // 中转节点
   if (M('GET', '/nodes')) {
     const nodes = db.nodes.map((n) => ({ ...n, pinned_devices: db.devices.filter((d) => d.relay_node === n.id).length }))
-    return ok({ items: nodes, primary: { address: 'galaxy.example.com:7443#sha256-' + 'x'.repeat(43), connections: db.connections.filter((c) => !c.relay_node).length } })
+    return ok({ items: nodes, primary: { address: 'galaxy.example.com:7443#sha256-' + 'x'.repeat(43), connections: db.connections.filter((c) => !c.relay_node).length, probe: { measured: 10, rtt_ms: 46 } }, probe_devices: 10 })
   }
   if (M('POST', '/nodes/invite')) {
     const code = 'LGN-K7MP-Q2XD-93HF-T6WR'

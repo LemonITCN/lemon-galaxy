@@ -150,6 +150,11 @@ enum MockData {
         return PathInfo(kind: .direct, rttMs: 18, remoteAddr: "203.0.113.24:51820")
     }
 
+    /// 走中转时经哪台中转节点（空 = 经主服务器中转）：GPU 服务器经香港节点（与安卓模拟内核同名）
+    static func relayNode(for d: DeviceInfo) -> String? {
+        d.id == "dev-gpu" ? "hk-relay-01" : nil
+    }
+
     static func permissions(for d: DeviceInfo) -> Permissions {
         if d.id == "dev-imac" {
             return Permissions(view: true, control: true, files: false, terminal: true, clipboard: true, audio: false, aiCap: .confirmAll)

@@ -174,6 +174,8 @@ export interface Device {
   created_at: number
   /** 后台指定的中转节点：-1 自动按延迟选，0 主服务器，其余为节点编号 */
   relay_node: number
+  /** 这台设备测到的 UDP 往返（id 0 = 本服务器）；测不到的节点不在 items 里。没报过时为 null */
+  node_rtts?: { at: number; items: { id: number; rtt_ms: number }[] } | null
 }
 
 // ---------- 中转节点 ----------
@@ -197,11 +199,20 @@ export interface RelayNode {
   created_at: number
   last_seen_at: number
   ip: string
+  /** 在线设备里测到它的台数与延迟中位数 */
+  probe: NodeProbe
+}
+
+export interface NodeProbe {
+  measured: number
+  rtt_ms: number
 }
 
 export interface NodeList {
   items: RelayNode[]
-  primary: { address: string; connections: number }
+  primary: { address: string; connections: number; probe: NodeProbe }
+  /** 报过节点延迟的在线设备数 */
+  probe_devices: number
 }
 
 export interface NodeInvite {

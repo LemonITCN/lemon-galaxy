@@ -167,6 +167,8 @@ private struct RailPath: View {
         }
         .minimumScaleFactor(0.8)
         .padding(.horizontal, 4)
+        // 长按弹出具体怎么走（经主服务器 / 经哪台中转节点中转等）
+        .pathHintOnLongPress(peer)
     }
 }
 

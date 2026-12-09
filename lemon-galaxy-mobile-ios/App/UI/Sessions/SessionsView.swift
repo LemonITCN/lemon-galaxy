@@ -155,7 +155,8 @@ private struct RemoteSessionsBox: Identifiable {
 struct PeerPathView: View {
     @ObservedObject var peer: PeerConnection
     var light = false
-    var body: some View { PathBadge(path: peer.path, light: light) }
+    /// 长按弹出具体怎么走（经主服务器 / 经哪台中转节点中转等）
+    var body: some View { PathBadge(path: peer.path, light: light).pathHintOnLongPress(peer) }
 }
 
 /// 被控端保留的终端会话：接续或结束。

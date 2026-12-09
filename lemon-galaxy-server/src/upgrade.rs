@@ -3,7 +3,7 @@
 //! - 发起：主控端 `POST /api/v1/devices/{id}/upgrade`，带自己设备密钥签名的升级请求与设备证书；服务器经被控端的信令连接转给它
 //!   （`WsMsg::UpgradeRequest`），等它回复要升级到的版本。一个 HTTPS 请求就完成，点完立刻走开、关掉程序都不影响。
 //!   服务器只转发，签名与权限由被控端按账号公钥核对，伪造不了；最坏是让被控端升到已签名发布的更新版本。
-//! - 进度：被控端经信令报升级进度（`WsMsg::UpdateStatus`，谁发起的都报），服务器按设备记最近状态（结束后保留 10 分钟），
+//! - 进度：被控端经信令报升级进度（`WsMsg::UpdateStatus`，谁发起的都报），服务器按设备记最近状态（完成的保留 1 分钟、失败的保留 10 分钟），
 //!   设备列表里返回、变化时推给这台设备所属账号的各端（`WsMsg::DeviceUpdate`）。
 
 use crate::audit::{self, Target};
@@ -22,14 +22,17 @@ use r2d2_sqlite::rusqlite::{params, OptionalExtension};
 use serde_json::json;
 use std::time::Duration;
 
-/// 结束的升级（完成 / 失败）在设备列表里留多久（毫秒）
+/// 失败的升级在设备列表里留多久（毫秒）
 pub const KEEP_FINISHED_MS: i64 = 600_000;
+/// 完成的升级在设备列表里留多久（毫秒）：标一分钟「已升级」就够了，各端也只显示一分钟
+pub const KEEP_DONE_MS: i64 = 60_000;
 /// 等被控端回复升级请求最多多久（它要先向服务器 / 官网查新版本）
 const REPLY_TIMEOUT: Duration = Duration::from_secs(25);
 
-/// 设备列表里显示的升级状态（结束超过 10 分钟的不再显示）
+/// 设备列表里显示的升级状态（完成超过 1 分钟、失败超过 10 分钟的不再显示）
 pub fn visible(s: &DeviceUpdateState, now: i64) -> bool {
-    s.running() || now - s.updated_at < KEEP_FINISHED_MS
+    let keep = if s.stage == DeviceUpdateStage::Done { KEEP_DONE_MS } else { KEEP_FINISHED_MS };
+    s.running() || now - s.updated_at < keep
 }
 
 pub fn current(st: &St, id: &DeviceId) -> Option<DeviceUpdateState> {
@@ -236,7 +239,7 @@ mod tests {
         // 重启后新版本报「没有进行中的升级」：已是目标版本 → 完成，开始时间不变
         let s4 = merge(Some(&s3), None, "2.0", 40).unwrap();
         assert_eq!((s4.stage, s4.started_at, s4.updated_at), (DeviceUpdateStage::Done, 10, 40));
-        assert!(!s4.running() && visible(&s4, 40 + KEEP_FINISHED_MS - 1) && !visible(&s4, 40 + KEEP_FINISHED_MS));
+        assert!(!s4.running() && visible(&s4, 40 + KEEP_DONE_MS - 1) && !visible(&s4, 40 + KEEP_DONE_MS));
         // 结束后保持到过期
         assert_eq!(merge(Some(&s4), None, "2.0", 50), Some(s4.clone()));
     }

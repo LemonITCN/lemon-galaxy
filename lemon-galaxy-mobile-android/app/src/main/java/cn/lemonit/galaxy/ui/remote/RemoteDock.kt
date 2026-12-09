@@ -79,6 +79,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -157,6 +158,33 @@ internal fun pathLabel(p: PathInfo): Pair<String, Color> = when (p.kind) {
     PathKind.RELAY_UDP -> stringResource(R.string.path_relay_udp) to Galaxy.colors.warning
     PathKind.RELAY_TCP -> stringResource(R.string.path_relay_tcp) to Galaxy.colors.warning
     PathKind.CONNECTING, PathKind.CLOSED -> "—" to Galaxy.colors.offline
+}
+
+/** 长按路径标记时的说明：具体怎么走的（中转经主服务器还是哪台中转节点、TCP 中转注明 TCP）。连接中 / 已断开没有说明。 */
+internal fun pathDetail(context: android.content.Context, p: PathInfo, relayNode: String?): String? = when (p.kind) {
+    PathKind.LAN -> context.getString(R.string.path_detail_lan)
+    PathKind.DIRECT -> context.getString(R.string.path_detail_direct)
+    PathKind.RELAY_UDP -> if (relayNode.isNullOrEmpty()) context.getString(R.string.path_detail_relay_server)
+        else context.getString(R.string.path_detail_relay_node, relayNode)
+    PathKind.RELAY_TCP -> if (relayNode.isNullOrEmpty()) context.getString(R.string.path_detail_relay_tcp_server)
+        else context.getString(R.string.path_detail_relay_tcp_node, relayNode)
+    PathKind.CONNECTING, PathKind.CLOSED -> null
+}
+
+/** 路径标记长按：弹提示说明具体路径。 */
+@Composable
+private fun Modifier.pathDetailOnLongPress(ui: RemoteUi, actions: RemoteActions): Modifier {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val current by rememberUpdatedState(ui)
+    return this.pointerInput(actions) {
+        detectTapGestures(onLongPress = {
+            val p = current.path ?: return@detectTapGestures
+            val text = pathDetail(context, p, current.relayNode) ?: return@detectTapGestures
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            actions.onToast(text)
+        })
+    }
 }
 
 /** 右侧菜单里调用方要处理的操作（缩放 / 旋转在界面层，其余转给 [RemoteActions]）。 */
@@ -466,7 +494,7 @@ private fun DockRail(
             Modifier.fillMaxWidth().height(24.dp).clickable(onClick = onCollapse),
             contentAlignment = Alignment.Center,
         ) { Icon(Glyphs.ChevronRight, stringResource(R.string.rd_menu_collapse), tint = DockColors.Dim, modifier = Modifier.size(20.dp)) }
-        RailStatus(ui)
+        RailStatus(ui, actions)
         if (multi) {
             val idx = ui.displays.indexOfFirst { it.id == ui.displayId }.coerceAtLeast(0)
             Box(Modifier.fillMaxWidth().height(17.dp).clickable { callbacks.onSwitchDisplay(-1) }, contentAlignment = Alignment.Center) {
@@ -521,10 +549,10 @@ private fun DockRail(
 
 /** 菜单顶部的连接状态：路径（局域网 / 直连 / 中转）+ 往返延迟。 */
 @Composable
-private fun RailStatus(ui: RemoteUi) {
+private fun RailStatus(ui: RemoteUi, actions: RemoteActions) {
     val p = ui.path ?: return Spacer(Modifier.height(30.dp))
     val (label, color) = pathLabel(p)
-    Column(Modifier.height(30.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(Modifier.fillMaxWidth().height(30.dp).pathDetailOnLongPress(ui, actions), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(color))
             Spacer(Modifier.width(4.dp))
@@ -723,7 +751,7 @@ private fun DisplayPanel(ui: RemoteUi, view: DockView, actions: RemoteActions, c
     }
     ui.path?.let { p ->
         val (label, color) = pathLabel(p)
-        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(top = 10.dp).pathDetailOnLongPress(ui, actions), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(color))
             Spacer(Modifier.width(6.dp))
             val rtt = if (p.kind == PathKind.CONNECTING || p.kind == PathKind.CLOSED) "" else " · " + stringResource(R.string.path_rtt, p.rttMs.toInt())

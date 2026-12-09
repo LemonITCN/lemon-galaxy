@@ -1591,7 +1591,7 @@ class ScreenshotTest {
         assertEquals(QrConfirmState.Idle, c.qr.state.value)
     }
 
-    /** 主界面顶栏的「扫一扫」进扫码页（模拟环境没有相机权限：显示说明和去设置开启） */
+    /** 主界面顶栏「+」菜单里的「扫码登录」进扫码页（模拟环境没有相机权限：显示说明和去设置开启） */
     @Test
     fun appScanEntryZhDark() {
         val c = appContainer(true)
@@ -1604,7 +1604,9 @@ class ScreenshotTest {
         }
         compose.mainClock.advanceTimeBy(500)
         compose.mainClock.autoAdvance = true
-        compose.onNodeWithContentDescription("扫一扫").performClick()
+        compose.onNodeWithContentDescription("新建").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("扫码登录").performClick()
         compose.waitForIdle()
         assertEquals(Route.QrScan, nav.top)
     }

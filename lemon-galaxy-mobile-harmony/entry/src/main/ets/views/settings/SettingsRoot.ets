@@ -146,8 +146,7 @@ export struct SettingsRoot {
           Column() {
             SettingsHome({
               selected: app.settingsPage.length > 0 && app.settingsPage !== 'licenses' ? app.settingsPage : (app.settingsPage === 'licenses' ? 'about' : 'account'),
-              onOpen: (p: string) => this.openFromHome(p),
-              onTurnOnTotp: () => this.host.totpAdd()
+              onOpen: (p: string) => this.openFromHome(p)
             })
           }
           .width(380)
@@ -164,8 +163,7 @@ export struct SettingsRoot {
       } else {
         SettingsHome({
           bottomInset: 90,
-          onOpen: (p: string) => this.openFromHome(p),
-          onTurnOnTotp: () => this.host.totpAdd()
+          onOpen: (p: string) => this.openFromHome(p)
         })
         if (app.settingsPage.length > 0) {
           Column() {

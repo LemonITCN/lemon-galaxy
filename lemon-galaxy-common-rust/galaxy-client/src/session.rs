@@ -71,6 +71,8 @@ pub struct PeerSession {
     _peer: Arc<Peer>,
     /// 建立这次连接时对端的连接标记（同一台设备重连时对端对象复用、标记换新）
     conn_tag: [u8; 8],
+    /// 中转时经哪台中转节点（服务器选的，见 docs/protocol.md 6.2）；没设 = 主服务器中转（或没经服务器的连接）
+    relay_node: std::sync::OnceLock<String>,
 }
 
 impl PeerSession {
@@ -101,6 +103,7 @@ impl PeerSession {
             conn_tag: ms.conn_tag(&peer),
             ms,
             _peer: peer,
+            relay_node: Default::default(),
         });
         // 画面数据报分发
         let weak = Arc::downgrade(&me);
@@ -180,6 +183,15 @@ impl PeerSession {
 
     pub fn path(&self) -> PathInfo {
         self.path.borrow().clone()
+    }
+
+    /// 中转经过的中转节点名称；None = 经主服务器中转（路径是中转时）
+    pub fn relay_node(&self) -> Option<&str> {
+        self.relay_node.get().map(|s| s.as_str())
+    }
+
+    pub(crate) fn set_relay_node(&self, name: String) {
+        let _ = self.relay_node.set(name);
     }
 
     pub fn path_watch(&self) -> watch::Receiver<PathInfo> {

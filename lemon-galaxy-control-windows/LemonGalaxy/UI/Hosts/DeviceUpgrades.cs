@@ -17,6 +17,8 @@ internal sealed class UpgradeProgress
     public bool AlreadyLatest;
     /// <summary>对方报的进度（「正在下载 3.2 / 8.0 MB（40%，85 KB/s）」「正在安装」）；对方断开后清掉</summary>
     public string? Detail;
+    /// <summary>结束（完成 / 已是最新）的时刻：完成只显示 <see cref="UpgradeHub.DoneVisibleFor"/>，之后不再显示</summary>
+    public DateTime FinishedAt;
 
     public bool Running => Phase is UpgradePhase.Requesting or UpgradePhase.Started or UpgradePhase.Offline;
 }
@@ -65,6 +67,12 @@ internal sealed class UpgradeHub
     public UpgradeHub(AppModel app) { this.app = app; }
 
     /// <summary>
+    /// 本机跟踪的完成（已升级 / 已是最新）只显示这么久，到时自动收起、刷新界面（失败不限时，等用户收起或重试）。
+    /// 和服务器一致：服务器只保留完成状态 1 分钟，内核也只给界面 60 秒。selftest 会临时改短。
+    /// </summary>
+    public static TimeSpan DoneVisibleFor = TimeSpan.FromSeconds(60);
+
+    /// <summary>
     /// 能远程升级的设备：被控端（worker），或 macOS 客户端（自带本机被控）；不含本机与手机。
     /// Windows 客户端不算：它的被控由同一台机器上的被控端系统服务负责，那个服务作为单独的被控端出现在列表里。
     /// </summary>
@@ -90,6 +98,8 @@ internal sealed class UpgradeHub
     public ShownUpgrade? Shown(DeviceInfo d)
     {
         var local = Of(d.Id);
+        // 本机的完成过了时限就不再显示（定时器到时会把它删掉并刷新，这里防定时器还没跑到）
+        if (local is { Phase: UpgradePhase.Done } && DateTime.UtcNow - local.FinishedAt >= DoneVisibleFor) local = null;
         if (d.UpdateState is { } s && !Dismissed(d.Id, s))
         {
             // 服务器还没查到目标版本（刚开始检查）时，本机这一轮知道要升到哪个版本
@@ -217,7 +227,10 @@ internal sealed class UpgradeHub
             p.AlreadyLatest = p.Phase == UpgradePhase.Requesting;
             p.Phase = UpgradePhase.Done;
             p.Version = string.IsNullOrEmpty(version) ? (p.AlreadyLatest ? p.FromVersion : p.Target) : version;
+            p.FinishedAt = DateTime.UtcNow;
             toast = p.AlreadyLatest ? L.T("upgrade.toast.latest", name) : L.T("upgrade.toast.done", name, p.Version!);
+            // 完成只显示一分钟：到时删掉这条并刷新列表与详情（期间又开始了新一轮、已收起的不动）
+            Ui.After((int)Math.Ceiling(DoneVisibleFor.TotalMilliseconds), () => Expire(id, p));
         }
         app.Data.Notify();
         // 正在看这台设备的详情时结果已经就地显示，不再弹提示
@@ -229,6 +242,13 @@ internal sealed class UpgradeHub
             try { await app.Client.RefreshDevices(); }
             catch (Exception e) { Log.Info("升级后刷新设备列表失败：" + Fmt.Error(e)); }
         });
+    }
+
+    private void Expire(string id, UpgradeProgress p)
+    {
+        if (!items.TryGetValue(id, out var cur) || !ReferenceEquals(cur, p) || p.Phase != UpgradePhase.Done) return;
+        items.Remove(id);
+        app.Data.Notify();
     }
 
     /// <summary>内核线程回调，回界面线程再改状态</summary>

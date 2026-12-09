@@ -133,6 +133,12 @@ impl Peer {
         path_js(self.inner.path())
     }
 
+    /// 路径是中转时经哪台中转节点（节点名称）；null = 经主服务器中转（或不是中转）
+    #[napi]
+    pub fn relay_node(&self) -> Option<String> {
+        self.inner.relay_node()
+    }
+
     #[napi]
     pub fn is_closed(&self) -> bool {
         self.inner.is_closed()

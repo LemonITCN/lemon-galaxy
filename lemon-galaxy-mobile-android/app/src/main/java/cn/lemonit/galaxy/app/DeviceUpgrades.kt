@@ -8,6 +8,7 @@ import cn.lemonit.galaxy.core.bridge.GalaxyClientInterface
 import cn.lemonit.galaxy.core.bridge.Platform
 import cn.lemonit.galaxy.core.bridge.UpgradeListener
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,6 +58,16 @@ data class UpgradeDetail(val text: String, val etaSecs: Long = 0)
 object RemoteUpgrade {
     /** 升级的几步：下载 → 安装 → 重启 → 以新版本上线（[step] 为 4 时全部做完）。 */
     const val STEPS = 4
+
+    /** 「已升级」只显示这么久（与内核对服务器报的完成状态一致：60 秒后不再给界面）。 */
+    const val DONE_SHOWN_MS = 60_000L
+
+    /**
+     * 本机跟踪的结果到期了没有：完成（[DeviceUpgrade.Done]）在 [finishedAtMs] 之后 [shownMs] 就不再显示；
+     * 失败与进行中不过期。
+     */
+    fun localExpired(s: DeviceUpgrade?, finishedAtMs: Long?, nowMs: Long, shownMs: Long = DONE_SHOWN_MS): Boolean =
+        s is DeviceUpgrade.Done && finishedAtMs != null && nowMs - finishedAtMs >= shownMs
 
     /** 服务器状态里还在下载、安装的几个阶段（不含重启：那时只显示「正在重启」）。 */
     private val DeviceUpdateInfo.active: Boolean
@@ -161,10 +172,13 @@ object RemoteUpgrade {
 /**
  * 远程升级被控端（ffi.md 5.0 upgradeDevice）。点了直接交给内核，不再确认；进度按设备记在这里，
  * 关掉详情再打开仍能看到。内核回调在内核线程，这里切回 [scope]（主线程）再改状态；结束后 [afterFinish] 刷新设备列表。
+ * 完成（[DeviceUpgrade.Done]）记下完成时刻，[doneShownMs] 后清掉（[states] 随之更新，界面不再标「已升级」）；失败一直留着。
  */
 class DeviceUpgradeController(
     private val client: GalaxyClientInterface,
     private val scope: CoroutineScope,
+    private val doneShownMs: Long = RemoteUpgrade.DONE_SHOWN_MS,
+    private val now: () -> Long = System::currentTimeMillis,
     private val afterFinish: () -> Unit,
 ) {
     private val _states = MutableStateFlow<Map<String, DeviceUpgrade>>(emptyMap())
@@ -173,6 +187,9 @@ class DeviceUpgradeController(
     /** 每台设备当前这一轮升级的编号：退出登录或重新开始后，上一轮迟到的回调不再改界面。 */
     private val rounds = HashMap<String, Long>()
     private var nextRound = 0L
+
+    /** 本机跟踪到完成的时刻（设备 id → 毫秒）。 */
+    private val doneAt = HashMap<String, Long>()
 
     fun state(deviceId: String): DeviceUpgrade? = _states.value[deviceId]
 
@@ -197,6 +214,7 @@ class DeviceUpgradeController(
                 val prev = state(id)
                 val started = prev is DeviceUpgrade.Installing || prev is DeviceUpgrade.Restarting
                 set(id, if (error != null) DeviceUpgrade.Failed(error) else DeviceUpgrade.Done(version ?: targetOf(prev).orEmpty(), alreadyLatest = !started))
+                if (error == null) expireDone(id, round)
                 afterFinish()
             }
         }
@@ -209,8 +227,26 @@ class DeviceUpgradeController(
 
     /** 退出登录：清掉所有进度，之后到达的回调忽略。 */
     fun clear() {
-        synchronized(rounds) { rounds.clear() }
+        synchronized(rounds) {
+            rounds.clear()
+            doneAt.clear()
+        }
         _states.value = emptyMap()
+    }
+
+    /** 记下完成时刻，到时清掉这台的「已升级」（期间又开始了新一轮就不管）。 */
+    private fun expireDone(id: String, round: Long) {
+        synchronized(rounds) { doneAt[id] = now() }
+        scope.launch {
+            delay(doneShownMs)
+            val expired = synchronized(rounds) {
+                rounds[id] == round && RemoteUpgrade.localExpired(state(id), doneAt[id], now(), doneShownMs)
+            }
+            if (expired) {
+                synchronized(rounds) { doneAt.remove(id) }
+                _states.update { it - id }
+            }
+        }
     }
 
     private fun targetOf(s: DeviceUpgrade?): String? = when (s) {

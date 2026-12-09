@@ -232,6 +232,7 @@ async fn run_ws(st: St, sock: WebSocket, ip: IpAddr, q: WsQuery) -> anyhow::Resu
                     update_aware: false,
                     connected_at: now,
                     node_rtts: Default::default(),
+                    node_rtts_at: 0,
                 };
                 let up = d.reachable();
                 devs.insert(device_id, d);
@@ -367,6 +368,7 @@ async fn handle_msg(st: &St, me: DeviceId, kind: DeviceKind, my_ip: IpAddr, msg:
         WsMsg::NodeRtts { items } => {
             if let Some(d) = st.hub.devices.write().get_mut(&me) {
                 d.node_rtts = items.into_iter().take(64).map(|r| (r.id, r.rtt_ms)).collect();
+                d.node_rtts_at = galaxy_proto::now_ms();
             }
         }
         WsMsg::Connect { req_id, target, mode, assist_code, exclude_nodes } => {

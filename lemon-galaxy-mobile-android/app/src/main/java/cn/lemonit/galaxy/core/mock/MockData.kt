@@ -59,6 +59,12 @@ object MockData {
         else -> PathKind.RELAY_TCP to 88
     }
 
+    /** 走中转时经哪台中转节点（null = 经主服务器中转）。 */
+    fun relayNodeFor(deviceId: String): String? = when (deviceId) {
+        DEV_OFFICE_PC -> "hk-relay-01"
+        else -> null
+    }
+
     fun displaysFor(platform: Platform): List<DisplayInfo> = when (platform) {
         Platform.MACOS -> listOf(
             DisplayInfo(1u, "Built-in Display", 1920u, 1080u, 2.0f, true, false),

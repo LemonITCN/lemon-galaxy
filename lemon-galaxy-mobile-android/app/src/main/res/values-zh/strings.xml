@@ -86,6 +86,7 @@
     <string name="add_rdp">RDP 主机</string>
     <string name="add_credential">凭据</string>
     <string name="add_snippet">片段</string>
+    <string name="add_scan_login">扫码登录</string>
     <string name="add_assist">用设备码连接</string>
     <string name="kind_device">设备</string>
     <string name="kind_ssh">SSH</string>
@@ -211,13 +212,18 @@
     <string name="path_relay_tcp">中转 TCP</string>
     <string name="path_ssh">SSH</string>
     <string name="path_rtt">%d 毫秒</string>
+    <string name="path_detail_lan">局域网：在同一网络内点对点连接，不经服务器</string>
+    <string name="path_detail_direct">直连：经公网点对点连接，不经服务器</string>
+    <string name="path_detail_relay_server">经主服务器中转</string>
+    <string name="path_detail_relay_node">经中转节点「%1$s」中转</string>
+    <string name="path_detail_relay_tcp_server">经主服务器中转（TCP）</string>
+    <string name="path_detail_relay_tcp_node">经中转节点「%1$s」中转（TCP）</string>
     <string name="path_info">局域网：同一网络内直接连接。\n直连：经公网点对点连接（IPv6 或打洞）。\n中转：经你们的服务器转发，内容仍端到端加密。\n连接期间持续探测，找到更好的路径会无缝切换，不会断开。</string>
 
     <!-- 文件 -->
     <string name="files_title">文件</string>
     <string name="files_open_on">浏览</string>
     <string name="files_transfers">传输</string>
-    <string name="settings_group_files">文件</string>
     <string name="settings_transfers">传输记录</string>
     <string name="files_sort">排序</string>
     <string name="sort_name">名称</string>
@@ -549,7 +555,6 @@
     <string name="lock_title">LemonGalaxy 已锁定</string>
     <string name="lock_unlock">解锁</string>
     <string name="lock_prompt">解锁 LemonGalaxy</string>
-    <string name="settings_about">关于</string>
     <string name="about_version">版本</string>
     <string name="about_core">内核</string>
     <string name="about_core_mock">模拟 %s</string>
@@ -774,16 +779,12 @@
     <string name="totp_err_last">这个账号要求开启两步验证，不能删除最后一个验证器</string>
     <!-- 设置首页（账号卡 + 分组行）与二级页 -->
     <string name="settings_account_security">账号与安全</string>
+    <string name="settings_group_privacy_files_about">隐私、文件与关于</string>
     <string name="settings_general">通用</string>
-    <string name="settings_remote_ai">远程与 AI</string>
     <string name="settings_remote_desktop">远程桌面</string>
     <string name="settings_ai_assistant">AI 助手</string>
-    <string name="settings_privacy">隐私</string>
     <string name="settings_privacy_permissions">隐私与权限</string>
     <string name="settings_about_app">关于 LemonGalaxy</string>
-    <string name="settings_tf_card_on">两步验证已开启</string>
-    <string name="settings_tf_card_off">两步验证未开启</string>
-    <string name="settings_tf_turn_on">开启</string>
     <plurals name="settings_tf_authenticators">
         <item quantity="other">%d 个验证器</item>
     </plurals>

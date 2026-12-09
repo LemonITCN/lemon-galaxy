@@ -565,6 +565,7 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
     RemoteDesktopScreen(
         ui = ui,
         actions = object : RemoteActions {
+            override fun onToast(text: String) = container.toast(text)
             override fun onInput(events: List<InputEvent>) = controller.sendAll(events)
             override fun onDisplay(id: UInt) = controller.switchDisplay(id)
             override fun onQuality(q: VideoQuality) = controller.setQuality(q)

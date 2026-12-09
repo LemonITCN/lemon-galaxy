@@ -87,7 +87,12 @@ pub(crate) struct Inner {
     qr_scan: Mutex<Option<galaxy_client::qr::QrScan>>,
     /// 各设备升级下载速度（按服务器推来的进度算）
     update_speed: Mutex<HashMap<DeviceId, (Speed, Option<f64>)>>,
+    /// 各设备「已升级」第一次被本机看到的时刻（按服务器状态的 updated_at 区分每一轮）：列表里只标 DONE_SHOWN 这么久
+    done_seen: Mutex<HashMap<DeviceId, (i64, std::time::Instant)>>,
 }
+
+/// 升级完成的状态给界面看多久（之后设备列表与详情都不再标「已升级」；失败照服务器保留）
+pub const DONE_SHOWN: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// 进行中的扫码登录（主控端与被控端共用）
 pub(crate) struct QrRunning {
@@ -202,6 +207,29 @@ impl Inner {
         }
         if let Some(d) = self.devices.lock().iter_mut().find(|d| d.id == id) {
             d.update_state = state;
+        }
+    }
+
+    /// 「已升级」还要不要显示：本机第一次看到这一轮的完成状态起 DONE_SHOWN 内显示，到时通知界面刷新一次列表。
+    /// 用本机时钟计时（服务器时间和本机可能不一致）；别的阶段一律显示
+    fn done_still_shown(self: &Arc<Self>, id: &DeviceId, s: &galaxy_proto::api::DeviceUpdateState) -> bool {
+        if s.stage != galaxy_proto::api::DeviceUpdateStage::Done {
+            return true;
+        }
+        let mut seen = self.done_seen.lock();
+        match seen.get(id) {
+            Some((at, t)) if *at == s.updated_at => t.elapsed() < DONE_SHOWN,
+            _ => {
+                seen.insert(*id, (s.updated_at, std::time::Instant::now()));
+                let me = Arc::downgrade(self);
+                rt().spawn(async move {
+                    tokio::time::sleep(DONE_SHOWN + std::time::Duration::from_millis(200)).await;
+                    if let Some(me) = me.upgrade() {
+                        me.listener.on_devices_changed();
+                    }
+                });
+                true
+            }
         }
     }
 
@@ -582,6 +610,7 @@ impl GalaxyClient {
                 online: Mutex::new(None),
                 devices: Mutex::new(vec![]),
                 update_speed: Mutex::new(HashMap::new()),
+                done_seen: Mutex::new(HashMap::new()),
                 vault: tokio::sync::Mutex::new(None),
                 vault_snapshot: Mutex::new(vec![]),
                 first_login: Mutex::new(None),
@@ -909,7 +938,7 @@ impl GalaxyClient {
                 last_seen_at: d.last_seen_at,
                 is_self: d.id == me,
                 update_version: d.update_version.clone(),
-                update_state: d.update_state.as_ref().map(|s| self.inner.update_info(&d.id, s)),
+                update_state: d.update_state.as_ref().filter(|s| self.inner.done_still_shown(&d.id, s)).map(|s| self.inner.update_info(&d.id, s)),
             })
             .collect()
     }

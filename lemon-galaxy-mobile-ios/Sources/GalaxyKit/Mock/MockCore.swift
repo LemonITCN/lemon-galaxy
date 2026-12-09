@@ -592,6 +592,10 @@ final class MockPeerSession: PeerSession, @unchecked Sendable {
 
     override func path() -> PathInfo { currentPath }
 
+    override func relayNode() -> String? {
+        currentPath.kind == .relayUdp || currentPath.kind == .relayTcp ? MockData.relayNode(for: device) : nil
+    }
+
     override func setListener(listener: PeerListener) {
         self.listener = listener
         // 中转起步的连接 4 秒后「升级」成直连，演示路径无缝切换

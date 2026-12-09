@@ -180,6 +180,9 @@ interface UpgradeListener {
 interface PeerSessionInterface {
     fun info(): PeerInfo
     fun path(): PathInfo
+
+    /** 路径是中转（RELAY_UDP / RELAY_TCP）时经哪台中转节点：节点名称；null = 经主服务器中转（非中转路径也是 null）。 */
+    fun relayNode(): String?
     fun setListener(listener: PeerListener)
     fun disconnect()
     fun isClosed(): Boolean

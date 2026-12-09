@@ -958,9 +958,39 @@ async fn decorate_devices(st: &AppState, rows: Vec<(Vec<u8>, Value)>) -> anyhow:
             v["online"] = json!(online.is_some());
             v["assist_mode"] = json!(online.map(|o| o.assist_code.is_some()).unwrap_or(false));
             v["accounts"] = json!(accts.get(&id).cloned().unwrap_or_default());
+            // 这台设备测到的到本服务器（0）与各中转节点的 UDP 往返；没报过时为 null（不在线、老版本、还没有节点）
+            v["node_rtts"] = match online {
+                Some(o) if o.node_rtts_at > 0 => json!({
+                    "at": o.node_rtts_at,
+                    "items": o.node_rtts.iter().map(|(id, ms)| json!({ "id": id, "rtt_ms": ms })).collect::<Vec<_>>(),
+                }),
+                _ => Value::Null,
+            };
             v
         })
         .collect())
+}
+
+/// 在线设备报的节点延迟汇总：(报过延迟的设备数, 节点编号 → 测到它的设备数与延迟中位数)。
+/// 报过延迟却都测不到某台节点 = 各端到它的 UDP 不通（端口没对外开放 UDP 之类），自动选择不会用它
+fn node_probe_stats(st: &AppState) -> (usize, HashMap<u32, (usize, u32)>) {
+    let hub = st.hub.devices.read();
+    let mut reporters = 0;
+    let mut all: HashMap<u32, Vec<u32>> = HashMap::new();
+    for d in hub.values().filter(|d| d.node_rtts_at > 0) {
+        reporters += 1;
+        for (id, ms) in &d.node_rtts {
+            all.entry(*id).or_default().push(*ms);
+        }
+    }
+    let stats = all
+        .into_iter()
+        .map(|(id, mut v)| {
+            v.sort_unstable();
+            (id, (v.len(), v[v.len() / 2]))
+        })
+        .collect();
+    (reporters, stats)
 }
 
 #[derive(Deserialize)]
@@ -1144,6 +1174,7 @@ async fn list_nodes(State(st): State<St>, Admin(_s): Admin) -> AppResult<Json<Va
             Ok(v)
         })
         .await?;
+    let (reporters, probes) = node_probe_stats(&st);
     let online = st.nodes.online.read();
     let active: HashMap<u32, usize> = {
         let mut m = HashMap::new();
@@ -1164,10 +1195,17 @@ async fn list_nodes(State(st): State<St>, Admin(_s): Admin) -> AppResult<Json<Va
                 v["version"] = json!(l.version);
             }
             v["connections"] = json!(active.get(&id).copied().unwrap_or(0));
+            let (n, median) = probes.get(&id).copied().unwrap_or((0, 0));
+            v["probe"] = json!({ "measured": n, "rtt_ms": median });
             v
         })
         .collect();
-    Ok(Json(json!({ "items": items, "primary": { "address": st.client_address(), "connections": active.get(&0).copied().unwrap_or(0) } })))
+    let (n0, m0) = probes.get(&0).copied().unwrap_or((0, 0));
+    Ok(Json(json!({
+        "items": items,
+        "primary": { "address": st.client_address(), "connections": active.get(&0).copied().unwrap_or(0), "probe": { "measured": n0, "rtt_ms": m0 } },
+        "probe_devices": reporters,
+    })))
 }
 
 #[derive(Deserialize)]

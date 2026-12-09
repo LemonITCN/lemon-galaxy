@@ -343,8 +343,12 @@ private struct DisplayPathLine: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(PathStyle.color(peer.path.kind, p)).frame(width: 7, height: 7)
-            Text(text).font(.caption.monospacedDigit()).foregroundStyle(DockColors.dim).lineLimit(1).minimumScaleFactor(0.8)
+            // 长按圆点与文字弹出具体怎么走（经主服务器 / 经哪台中转节点中转等）
+            HStack(spacing: 6) {
+                Circle().fill(PathStyle.color(peer.path.kind, p)).frame(width: 7, height: 7)
+                Text(text).font(.caption.monospacedDigit()).foregroundStyle(DockColors.dim).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .pathHintOnLongPress(peer)
             InfoButton(text: loc("path.info"))
         }
     }

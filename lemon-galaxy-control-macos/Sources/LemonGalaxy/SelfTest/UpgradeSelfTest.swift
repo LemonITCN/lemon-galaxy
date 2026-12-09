@@ -88,6 +88,15 @@ extension SelfTest {
         app.selection = "dev:dev-imac"
         shot("\(prefix)-19i-hosts-upgrade-uptodate", app, window: window, host: host)
 
+        // 本机跟踪的完成只显示一段时间（正式 60 秒，这里改短），到时自己收起，不用用户点
+        let visibleFor = UpgradeExpiry.visibleFor
+        UpgradeExpiry.visibleFor = 1
+        app.upgradeDevice("dev-imac")
+        wait("已是最新（限时）") { if case .upToDate = state("dev-imac") { return true }; return false }
+        wait("完成状态到时收起") { state("dev-imac") == nil }
+        if let d = dev("dev-imac"), app.shownUpgrade(d) != nil { problems.append("完成状态过了时限还在显示：\(String(describing: app.shownUpgrade(d)))") }
+        UpgradeExpiry.visibleFor = visibleFor
+
         // 被控端经服务器报的升级状态（谁发起的都有，本机没跟踪也显示）：下载中、正在重启、已完成、失败
         app.upgrades = [:]
         mock.mockUpdateDevice("dev-build") { $0.appVersion = "0.1.0"; $0.updateVersion = "0.2.0" }

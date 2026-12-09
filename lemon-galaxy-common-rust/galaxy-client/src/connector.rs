@@ -190,6 +190,7 @@ impl Connector {
         let peer = self.ms.add_peer(tdev, tag, Some(token));
         // 经中转节点中转（服务器按两端延迟选的）：UDP 中转与 TCP 中转都找它
         let node_id = relay_node.as_ref().map(|n| n.id);
+        let node_name = relay_node.as_ref().map(|n| n.name.clone());
         let relay_server = match &relay_node {
             Some(n) => {
                 let addrs = crate::nodes::resolve(&n.addr).await;
@@ -349,6 +350,9 @@ impl Connector {
             }
         };
         let session = PeerSession::new(conn, est.ack, tdev, Some(conn_id), (est.send, est.recv), self.ms.clone(), peer.clone(), stop_tx, Some(self.signal.clone()));
+        if let Some(n) = node_name {
+            session.set_relay_node(n);
+        }
         tracing::info!("已连接 {}，路径 {:?}", tdev.short(), session.path().kind);
         let _ = PathKind::Connecting;
         Ok(session)

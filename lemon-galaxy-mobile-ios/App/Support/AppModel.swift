@@ -168,6 +168,12 @@ final class AppModel: ObservableObject {
         if toast == nil { presentToast(t) } else { toastQueue.append(t) }
     }
 
+    /// 说明类轻提示（长按路径标记等）：信息图标；正显示的也是说明时直接换掉，连按不排长队
+    func showHint(_ text: String) {
+        let t = Toast(text: text, isError: false, isInfo: true)
+        if toast == nil || toast?.isInfo == true { presentToast(t) } else { toastQueue.append(t) }
+    }
+
     private func presentToast(_ t: Toast) {
         withAnimation(.spring(response: 0.3)) { toast = t }
         DispatchQueue.main.asyncAfter(deadline: .now() + (t.isError ? 4.5 : 2.6)) { [weak self] in

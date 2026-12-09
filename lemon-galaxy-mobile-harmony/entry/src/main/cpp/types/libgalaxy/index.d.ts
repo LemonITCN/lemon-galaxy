@@ -217,6 +217,8 @@ export interface SshInfoJs {
 export class Peer {
   info(): PeerInfoJs;
   path(): PathJs;
+  /** 路径是中转时经哪台中转节点（节点名称）；null = 经主服务器中转（或不是中转） */
+  relayNode(): string | null;
   isClosed(): boolean;
   /** {"type":"path",kind,rttMs,remoteAddr} / {"type":"closed",reason} */
   setListener(listener: (json: string) => void): void;

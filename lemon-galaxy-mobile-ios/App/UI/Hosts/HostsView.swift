@@ -71,8 +71,6 @@ struct HostsView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) { connectionState }
             ToolbarItemGroup(placement: .primaryAction) {
-                Button { app.startQrScan() } label: { Image(systemName: "qrcode.viewfinder") }
-                    .accessibilityLabel(loc("qr.scan"))
                 addMenu
                 moreMenu
             }
@@ -147,6 +145,8 @@ struct HostsView: View {
             Button { editor = .folder(nil, parent: nil) } label: { Label(loc("add.folder"), systemImage: "folder.badge.plus") }
             Divider()
             Button { app.assistShown = true } label: { Label(loc("add.assist"), systemImage: "person.badge.key") }
+            // 扫码登录别的设备（原来导航栏上单独的扫码按钮，与安卓一致并进加号菜单）
+            Button { app.startQrScan() } label: { Label(loc("add.scanLogin"), systemImage: "qrcode.viewfinder") }
         } label: { Image(systemName: "plus") }
         .accessibilityLabel(loc("hosts.add"))
     }
@@ -201,14 +201,15 @@ struct HostsView: View {
                             .contentShape(Rectangle())
                             .onTapGesture { activate(item) }
                             .contextMenu { itemMenu(item) }
-                            .swipeActions(edge: .leading) {
+                            // 只从右往左滑：右侧露出「收藏」「编辑」（与安卓一致）。吸附全开 / 收回、同一时间只开一行是系统行为；
+                            // 不要整行滑到底直接触发，免得误点
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                // 写在前面的在最右边：从左到右是「收藏」「编辑」
+                                Button { edit(item) } label: { Label(loc("common.edit"), systemImage: "pencil") }.tint(p.accent)
                                 Button { Task { do { try await account.toggleFavorite(item) } catch { app.showError(error) } } } label: {
                                     Label(loc(item.favorite ? "action.unfavorite" : "action.favorite"), systemImage: item.favorite ? "star.slash" : "star")
                                 }
                                 .tint(p.warning)
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button { edit(item) } label: { Label(loc("common.edit"), systemImage: "pencil") }.tint(p.accent)
                             }
                             .galaxyRow()
                     }

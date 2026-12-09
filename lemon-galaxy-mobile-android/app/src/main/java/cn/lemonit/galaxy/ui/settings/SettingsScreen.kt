@@ -53,14 +53,11 @@ import cn.lemonit.galaxy.data.AppLanguage
 import cn.lemonit.galaxy.data.Prefs
 import cn.lemonit.galaxy.ui.ai.modeLabel
 import cn.lemonit.galaxy.ui.components.BadgeDot
-import cn.lemonit.galaxy.ui.components.ButtonSize
-import cn.lemonit.galaxy.ui.components.ButtonStyle
 import cn.lemonit.galaxy.ui.components.Chevron
 import cn.lemonit.galaxy.ui.components.GroupedSection
 import cn.lemonit.galaxy.ui.components.IconRowInset
 import cn.lemonit.galaxy.ui.components.IconTile
 import cn.lemonit.galaxy.ui.components.InlinePage
-import cn.lemonit.galaxy.ui.components.IosButton
 import cn.lemonit.galaxy.ui.components.LargeTitlePage
 import cn.lemonit.galaxy.ui.components.ListRow
 import cn.lemonit.galaxy.ui.components.PageMargin
@@ -169,7 +166,8 @@ fun SettingsPage.titleRes(): Int = when (this) {
 private fun graphiteTile(): Color = if (Galaxy.colors.isDark) Galaxy.colors.gray2 else Palette.GRAPHITE.lightAccent
 
 /**
- * 设置首页：账号卡、两步验证状态卡，下面是分组行（彩色图标块 + 标题 + 当前值摘要 + 箭头），点进二级页。
+ * 设置首页：三个分区——账号（账号卡 + 账号与安全）、通用（外观 / 终端 / 语言 / 远程桌面 / AI 助手）、
+ * 隐私文件与关于（隐私与权限 / 传输记录 / 关于）；每行是彩色图标块 + 标题 + 当前值摘要 + 箭头，点进二级页。
  * [selected] 是平板右栏正在显示的二级页（那一行高亮）；手机上为空。
  */
 @Composable
@@ -178,24 +176,17 @@ fun SettingsHomeScreen(model: SettingsModel, actions: SettingsActions, selected:
     val prefs = model.prefs
     val twoFactorOn = model.twoFactorOn
     LargeTitlePage(stringResource(R.string.settings_title)) {
-        item("account_card") {
-            GroupedSection { AccountCard(model) { actions.onOpen(SettingsPage.ACCOUNT) } }
-        }
-        if (model.user != null && twoFactorOn != null) {
-            item("two_factor_card") {
-                GroupedSection {
-                    TwoFactorCard(twoFactorOn, model.authenticatorCount, onOpen = { actions.onOpen(SettingsPage.ACCOUNT) }, onTurnOn = actions::onTotpAdd)
-                }
-            }
-        }
+        // 账号卡 + 账号与安全（两步验证状态写在这一行，开启 / 管理从这里进）
         item("group_account") {
             GroupedSection(header = stringResource(R.string.settings_account)) {
+                AccountCard(model) { actions.onOpen(SettingsPage.ACCOUNT) }
                 PageRow(
                     SettingsPage.ACCOUNT, Lucide.KeyRound, c.blue, selected, actions,
                     value = twoFactorOn?.let { stringResource(if (it) R.string.settings_tf_value_on else R.string.settings_tf_value_off) },
                 )
             }
         }
+        // 通用偏好：外观、终端、语言、远程桌面、AI 助手
         item("group_general") {
             GroupedSection(header = stringResource(R.string.settings_general)) {
                 PageRow(SettingsPage.APPEARANCE, Lucide.Paintbrush, c.indigo, selected, actions) {
@@ -211,10 +202,6 @@ fun SettingsHomeScreen(model: SettingsModel, actions: SettingsActions, selected:
                     }
                 }
                 PageRow(SettingsPage.LANGUAGE, Lucide.Globe, c.teal, selected, actions, value = stringResource(model.language.label))
-            }
-        }
-        item("group_remote_ai") {
-            GroupedSection(header = stringResource(R.string.settings_remote_ai)) {
                 PageRow(
                     SettingsPage.REMOTE, Lucide.Monitor, c.orange, selected, actions,
                     value = stringResource(prefs.defaultQuality.label) + " · " + stringResource(if (prefs.remoteMouseMode) R.string.rd_mode_mouse else R.string.rd_mode_touch),
@@ -222,9 +209,10 @@ fun SettingsHomeScreen(model: SettingsModel, actions: SettingsActions, selected:
                 PageRow(SettingsPage.AI, Lucide.Sparkles, c.purple, selected, actions, value = stringResource(modeLabel(prefs.defaultAiMode)))
             }
         }
-        item("group_privacy") {
+        // 隐私与权限、传输记录、关于
+        item("group_more") {
             val missing = model.missingPermissions
-            GroupedSection(header = stringResource(R.string.settings_privacy)) {
+            GroupedSection(header = stringResource(R.string.settings_group_privacy_files_about)) {
                 PageRow(
                     SettingsPage.PRIVACY, Lucide.Lock, c.green, selected, actions,
                     value = when {
@@ -233,10 +221,6 @@ fun SettingsHomeScreen(model: SettingsModel, actions: SettingsActions, selected:
                         else -> null
                     },
                 )
-            }
-        }
-        item("group_files") {
-            GroupedSection(header = stringResource(R.string.settings_group_files)) {
                 LinkRow(
                     stringResource(R.string.settings_transfers),
                     icon = Lucide.ArrowDownUp,
@@ -244,10 +228,6 @@ fun SettingsHomeScreen(model: SettingsModel, actions: SettingsActions, selected:
                     onClick = actions::onOpenTransfers,
                     valueText = if (model.activeTransfers > 0) pluralStringResource(R.plurals.settings_transfers_active, model.activeTransfers, model.activeTransfers) else null,
                 )
-            }
-        }
-        item("group_about") {
-            GroupedSection(header = stringResource(R.string.settings_about)) {
                 PageRow(SettingsPage.ABOUT, Lucide.Info, c.gray, selected, actions) {
                     ValueText(model.about.appVersion)
                     if (model.updateBadge) {
@@ -454,32 +434,6 @@ private fun AccountCard(model: SettingsModel, onClick: () -> Unit) {
         }
         Spacer(Modifier.width(8.dp))
         Chevron()
-    }
-}
-
-/** 两步验证状态卡：已开启（绿，验证器个数，点按进「账号与安全」）/ 未开启（橙，「开启」直接打开添加面板）。 */
-@Composable
-private fun TwoFactorCard(on: Boolean, count: Int?, onOpen: () -> Unit, onTurnOn: () -> Unit) {
-    val c = Galaxy.colors
-    if (on) {
-        val countText = count?.let { pluralStringResource(R.plurals.settings_tf_authenticators, it, it) }
-        LinkRow(
-            stringResource(R.string.settings_tf_card_on),
-            icon = Lucide.ShieldCheck,
-            tile = c.green,
-            onClick = onOpen,
-            valueText = countText,
-            stackWhenTight = true,
-        )
-    } else {
-        ListRow(
-            stringResource(R.string.settings_tf_card_off),
-            icon = Lucide.Shield,
-            iconBackground = c.orange,
-            titleMaxLines = 2,
-            trailing = { IosButton(stringResource(R.string.settings_tf_turn_on), onTurnOn, style = ButtonStyle.Tinted, size = ButtonSize.Small, fullWidth = false) },
-            onClick = onTurnOn,
-        )
     }
 }
 

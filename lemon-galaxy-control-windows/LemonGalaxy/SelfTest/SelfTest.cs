@@ -1847,6 +1847,23 @@ internal static class SelfTest
         ClearToast(app);
         up.Dismiss("dev-imac");
 
+        // 5b. 本机跟踪的「已升级」只显示一段时间（正式 60 秒，这里改短），到时自己收起、列表跟着刷新，不用用户点
+        var visibleFor = UpgradeHub.DoneVisibleFor;
+        UpgradeHub.DoneVisibleFor = TimeSpan.FromMilliseconds(1500);
+        mock.UpdateDevice("dev-imac", x => x with { AppVersion = "0.1.0.68", UpdateVersion = v });
+        Wait("恢复可升级", () => UpgradeHub.HasUpdate(Dev("dev-imac")));
+        up.Start("dev-imac");
+        Wait("后台升级完成（限时）", () => up.Of("dev-imac") is { Phase: UpgradePhase.Done });
+        ClearToast(app);
+        Settle(root, WindowSize);
+        Expect(up.Shown(Dev("dev-imac")) is { Phase: ShownPhase.Done }, "刚升级完应显示「已升级」");
+        Expect(Shows(L.T("upgrade.badge.done")), "刚升级完列表上没有「已升级」");
+        Wait("「已升级」到时收起", () => up.Of("dev-imac") == null);
+        Settle(root, WindowSize);
+        Expect(up.Shown(Dev("dev-imac")) == null, "「已升级」过了时限还在显示");
+        Expect(!Shows(L.T("upgrade.badge.done")), "「已升级」过了时限列表上还有标记（没刷新）");
+        UpgradeHub.DoneVisibleFor = visibleFor;
+
         // 6. 被控端经服务器报的升级状态（谁发起的都有，本机没跟踪也显示）：下载中 40%、正在重启、已完成、失败，列表与详情各一张
         const string oldVersion = "0.1.0.68";
         var now = MockData.Now;

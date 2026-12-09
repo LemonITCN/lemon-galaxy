@@ -156,6 +156,9 @@ interface RemoteActions {
 
     /** 收起画面回到主界面（手机上；会话在后台照常运行，由外壳接管）。 */
     fun onMinimize() = Unit
+
+    /** 显示一条提示（如长按路径标记的路径说明）。 */
+    fun onToast(text: String) = Unit
 }
 
 private fun click(button: PointerButton, x: Int, y: Int) = listOf(

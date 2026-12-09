@@ -22,6 +22,9 @@ public final class PeerConnection: ObservableObject {
     }
 
     public var isAlive: Bool { closedReason == nil && !session.isClosed() }
+
+    /// 路径是中转时经哪台中转节点（节点名称）；空 = 经主服务器中转（非中转路径也是空）。用时现取，跟着路径切换走
+    public var relayNode: String? { session.relayNode() }
 }
 
 /// 设置页「两步验证」一节读到的验证器列表：读取中 / 读到了 / 读失败（显示错误与重试，不整页报错）。
@@ -60,6 +63,10 @@ public final class GalaxyAccount: ObservableObject {
     @Published public private(set) var upgrades: [String: DeviceUpgrade] = [:]
     /// 升级进行中对方报的进度（「正在下载 3.2 / 8.0 MB（40%，85 KB/s）」），按设备；对方断开或结束后清掉
     @Published public private(set) var upgradeDetail: [String: String] = [:]
+    /// 本机跟踪的「已升级」显示多久（秒）后清掉，与内核对服务器报的已完成状态的时限一致；测试里改短
+    var upgradeDoneShownSecs = DeviceUpgrade.doneShownSecs
+    /// 每台设备发起升级的轮次：到时清「已升级」前核对，期间又发起了新一轮就不动
+    private var upgradeRounds: [String: Int] = [:]
 
     /// 服务器吊销了本机会话（回登录页，界面提示一下）
     public var onSessionRevoked: (() -> Void)?
@@ -183,6 +190,7 @@ public final class GalaxyAccount: ObservableObject {
         vault = []
         upgrades = [:]
         upgradeDetail = [:]
+        upgradeRounds = [:]
         totpList = .loading
         clientState = client.state()
     }
@@ -278,6 +286,7 @@ public final class GalaxyAccount: ObservableObject {
         guard let d = device(id), canStartUpgrade(d) else { return }
         upgrades[id] = .requesting(d.updateVersion)
         upgradeDetail[id] = nil
+        upgradeRounds[id, default: 0] += 1
         let l = UpgradeListenerAdapter()
         l.started = { [weak self] v in onMain { self?.upgrades[id] = .installing(v) } }
         l.progress = { [weak self] t in
@@ -308,11 +317,24 @@ public final class GalaxyAccount: ObservableObject {
             result = .upToDate(version ?? "")
         }
         upgrades[id] = result
+        if case .done = result { expireUpgradeDone(id) }
         reloadDevices()
         onUpgradeFinished?(id, result)
         // 内核等对方上线时已刷新过；再要一次，列表里的「可升级」跟着服务器更新（结果经 on_devices_changed 回来）
         let c = client
         Task { try? await c.refreshDevices() }
+    }
+
+    /// 本机跟踪的「已升级」只显示 upgradeDoneShownSecs：到时清掉（@Published 变化，列表与详情跟着刷新），
+    /// 不然服务器状态为空时会一直退回显示本机的完成。失败、本来就最新不限时
+    private func expireUpgradeDone(_ id: String) {
+        let round = upgradeRounds[id]
+        let secs = upgradeDoneShownSecs
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, secs) * 1_000_000_000))
+            guard let self, self.upgradeRounds[id] == round, case .done? = self.upgrades[id] else { return }
+            self.upgrades[id] = nil
+        }
     }
 
     public func device(_ id: String) -> DeviceInfo? { devices.first { $0.id == id } }

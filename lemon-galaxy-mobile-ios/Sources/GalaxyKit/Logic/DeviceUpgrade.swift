@@ -78,6 +78,10 @@ extension DeviceUpgrade {
     /// 升级的几步：下载 → 安装 → 重启 → 以新版本上线（step 为 4 时全部做完）
     public static let steps = 4
 
+    /// 「已升级」只显示这么久（秒）：内核对服务器报的已完成状态只给界面 60 秒（之后 updateState 为空），
+    /// 本机自己跟踪的完成也一样（GalaxyAccount 到时清掉），不然服务器状态为空时会一直退回显示本机的完成。失败不限时
+    public static let doneShownSecs: TimeInterval = 60
+
     /// 给界面看的升级状态：被控端经服务器报的 updateState（谁发起的都有，关掉页面、重开程序都还在）优先，
     /// 没有时用本机发起后自己跟踪的 local（老服务器 / 老被控端没有服务器状态时就靠它）。
     /// 服务器报的是已完成 / 失败、本机这一轮还在进行中时照本机的（服务器那条是上一轮的结果）；

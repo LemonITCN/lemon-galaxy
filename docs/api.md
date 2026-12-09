@@ -304,7 +304,7 @@ action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.c
     "update_state": { "stage": "downloading", "version": "0.1.0.95", "done": 3145728, "total": 33554432, "error": "",
                       "started_at": 0, "updated_at": 0 } }
   ```
-  `update_state`：正在进行或结束不到 10 分钟的升级（被控端经信令报的，谁发起的都有），没有时不出现。
+  `update_state`：正在进行、完成不到 1 分钟或失败不到 10 分钟的升级（被控端经信令报的，谁发起的都有），没有时不出现。
   `stage`：`checking` / `downloading` / `installing` / `restarting` / `done`（以新版本重新上线）/ `failed`（`error` 是原因，旧版本照常运行）。
   变化时服务器向本账号各端推 `device_update`（docs/protocol.md 2.6）。
 - `POST /api/v1/devices/{id}/upgrade`（Bearer）`{ "cert": SignedBlob, "request": SignedBlob }` → `{ "version": "0.1.0.95" | null }`

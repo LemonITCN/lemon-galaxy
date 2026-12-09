@@ -46,7 +46,7 @@ internal interface ICoreClient
     Task TotpRemove(long id, string code);
 
     /// <summary>
-    /// 账号下的设备。UpdateState 是被控端经服务器报的升级状态（谁发起的都有，结束后服务器保留 10 分钟）；
+    /// 账号下的设备。UpdateState 是被控端经服务器报的升级状态（谁发起的都有；完成的内核只给 60 秒，失败的服务器保留 10 分钟）；
     /// 服务器推来变化时内核回调 ClientListener.OnDevicesChanged，重新取这里即可
     /// </summary>
     DeviceInfo[] Devices();

@@ -74,6 +74,16 @@ const nodeOptions = computed(() => [
   { value: 0, label: t('nodes.primaryOption') },
   ...nodes.value.map((n) => ({ value: n.id, label: n.name + (n.online && n.enabled ? '' : t('nodes.offlineSuffix')) })),
 ])
+// 测到的延迟：本服务器 + 各节点（测不到的标出来）
+const rttRows = computed(() => {
+  const r = dev.value?.node_rtts
+  if (!r) return []
+  const ms = new Map(r.items.map((x) => [x.id, x.rtt_ms]))
+  return [
+    { id: 0, name: t('nodes.primaryOption'), ms: ms.get(0) ?? null },
+    ...nodes.value.filter((n) => n.enabled && n.online).map((n) => ({ id: n.id, name: n.name, ms: ms.get(n.id) ?? null })),
+  ]
+})
 async function setRelayNode(v: number) {
   if (!dev.value) return
   busy.value = 'node'
@@ -152,6 +162,18 @@ function goUser(id: number) {
             @change="(v: unknown) => setRelayNode(Number(v))"
           />
         </dd>
+        <dt>
+          {{ t('nodes.deviceRtts') }}
+          <InfoTip :text="t('nodes.deviceRttsInfo')" />
+        </dt>
+        <dd>
+          <span v-if="!rttRows.length" class="muted">{{ t('nodes.deviceRttsNone') }}</span>
+          <div v-for="r in rttRows" v-else :key="r.id" class="rtt">
+            <span>{{ r.name }}</span>
+            <span v-if="r.ms !== null" class="mono">{{ r.ms }} ms</span>
+            <StatusBadge v-else tone="danger" :text="t('nodes.rttUnreachable')" />
+          </div>
+        </dd>
       </dl>
 
       <div class="section-head">
@@ -220,6 +242,13 @@ function goUser(id: number) {
 </template>
 
 <style scoped>
+.rtt {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 260px;
+}
 .hero {
   display: flex;
   align-items: center;

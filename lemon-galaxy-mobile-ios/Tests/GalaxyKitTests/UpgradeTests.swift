@@ -70,8 +70,53 @@ final class UpgradeTests: XCTestCase {
         XCTAssertFalse(a.hasUpgrade(d))
     }
 
+    /// 本机跟踪的「已升级」只显示 DeviceUpgrade.doneShownSecs（60 秒，与内核对服务器已完成状态的时限一致）：
+    /// 到时清掉，服务器状态为空时不再一直标「已升级」，列表与详情跟着刷新（$upgrades 发出变化）
+    func testLocalDoneExpires() async throws {
+        XCTAssertEqual(DeviceUpgrade.doneShownSecs, 60)
+        let a = try await loggedIn()
+        XCTAssertEqual(a.upgradeDoneShownSecs, 60)
+        a.upgradeDoneShownSecs = 0.3
+        var changes = 0
+        let sub = a.$upgrades.dropFirst().sink { _ in changes += 1 }
+        a.upgradeDevice("dev-build")
+        try await waitFor("升级完成") { a.upgrades["dev-build"] == .done("0.2.0") }
+        let d = try XCTUnwrap(a.device("dev-build"))
+        XCTAssertNil(d.updateState)
+        XCTAssertEqual(DeviceUpgrade.badge(d, shown: a.shownUpgrade(d)), .done)
+        let before = changes
+        try await waitFor("「已升级」到时清掉") { a.upgrades["dev-build"] == nil }
+        XCTAssertGreaterThan(changes, before, "清掉时要发出变化，界面才会刷新")
+        sub.cancel()
+        let after = try XCTUnwrap(a.device("dev-build"))
+        XCTAssertNil(a.shownUpgrade(after))
+        // 升级后没有新版本：什么标记都不显示（不再停在「已升级」）
+        XCTAssertNil(DeviceUpgrade.badge(after, shown: a.shownUpgrade(after)))
+    }
+
+    /// 到时清「已升级」前又发起了新一轮：不清新一轮的状态
+    func testLocalDoneExpiryKeepsNewerRound() async throws {
+        let a = try await loggedIn()
+        a.upgradeDoneShownSecs = 0.4
+        a.upgradeDevice("dev-build")
+        try await waitFor("升级完成") { a.upgrades["dev-build"] == .done("0.2.0") }
+        // 让构建服务器又有新版本，再升一轮
+        let mock = try XCTUnwrap(a.client as? MockGalaxyClient)
+        mock.mockUpdateDevice("dev-build") { $0.updateVersion = "0.3.0" }
+        try await waitFor("新版本到达") { a.device("dev-build")?.updateVersion == "0.3.0" }
+        // 新一轮的时限放长：上一轮的计时到了也不能清掉新一轮的「已升级」
+        a.upgradeDoneShownSecs = 30
+        a.upgradeDevice("dev-build")
+        XCTAssertEqual(a.upgrades["dev-build"]?.inProgress, true)
+        try await waitFor("第二轮完成") { a.upgrades["dev-build"] == .done("0.3.0") }
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(a.upgrades["dev-build"], .done("0.3.0"), "新一轮的状态不应被上一轮的到时清掉")
+    }
+
     func testUpgradeFailsWhenTooOld() async throws {
         let a = try await loggedIn()
+        // 失败不限时：时限设得很短也一直留着
+        a.upgradeDoneShownSecs = 0.1
         let mock = try XCTUnwrap(a.client as? MockGalaxyClient)
         mock.mockUpdateDevice("dev-reception") { $0.online = true }
         try await waitFor("前台电脑上线") { a.device("dev-reception")?.online == true }
@@ -80,6 +125,8 @@ final class UpgradeTests: XCTestCase {
         guard case .failed(let reason) = a.upgrades["dev-reception"] else { return XCTFail() }
         XCTAssertTrue(reason.contains("太旧"), reason)
         XCTAssertEqual(a.device("dev-reception")?.appVersion, "0.1.0")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(a.upgrades["dev-reception"], .failed(reason))
         // 失败后可以重试
         XCTAssertTrue(a.canStartUpgrade(try XCTUnwrap(a.device("dev-reception"))))
     }

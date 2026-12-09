@@ -85,6 +85,24 @@ class DeviceUpgradeTest {
     }
 
     @Test
+    fun localDoneIsClearedAfterShownTime() {
+        // 「已升级」只显示一段时间（界面是 60 秒，这里缩短）；到时 states 更新、这台不再有本机状态
+        val short = DeviceUpgradeController(client, CoroutineScope(Dispatchers.Unconfined), doneShownMs = 1_500) { refreshed.incrementAndGet() }
+        val web = device(MockData.DEV_WEB_01)
+        short.upgrade(web)
+        waitFor(15_000) { short.state(web.id) is DeviceUpgrade.Done }
+        assertTrue(short.states.value[web.id] is DeviceUpgrade.Done)
+        waitFor { short.state(web.id) == null }
+        assertEquals(null, short.states.value[web.id])
+        // 失败不清
+        val render = device(MockData.DEV_RENDER)
+        short.upgrade(render)
+        waitFor { short.state(render.id) is DeviceUpgrade.Failed }
+        Thread.sleep(2_000)
+        assertTrue(short.state(render.id) is DeviceUpgrade.Failed)
+    }
+
+    @Test
     fun clearDropsLateCallbacks() {
         val web = device(MockData.DEV_WEB_01)
         upgrades.upgrade(web)

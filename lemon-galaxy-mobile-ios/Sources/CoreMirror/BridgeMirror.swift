@@ -2728,9 +2728,17 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
     func downloadUpdate(info: UpdateInfo, dest: String, listener: TransferListener) 
     
     /**
+     * 把语音模型下到 `dir`：先自己的服务器、取不到再官网，逐个文件核对 SHA-256，可断点续传。
+     * 进度经 listener 的 on_progress（整个模型），完成或失败经 on_finished。
+     */
+    func downloadVoiceModel(dir: String, listener: TransferListener) 
+    
+    /**
      * control 客户端的本机被控服务；登录完成并上线后才有。
      */
     func host()  -> HostService?
+    
+    func kickSignal() 
     
     func listConversations()  -> [ConversationSummary]
     
@@ -2787,6 +2795,9 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
      */
     func qrScan(text: String) async throws  -> QrScanInfo
     
+    /**
+     * 刷新设备列表（各端回到前台、下拉刷新时调用）。顺便叫醒信令：断着时不等退避马上重连，连着时确认还活着
+     */
     func refreshDevices() async throws 
     
     func removeDevice(deviceId: String) async throws 
@@ -2851,6 +2862,21 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
      * 保存加密库条目（id 为空则新建），返回保存后的条目。
      */
     func vaultSave(entry: VaultEntry) async throws  -> VaultEntry
+    
+    /**
+     * 手机端语音输入用的模型 ID（模型文件放在 `<数据目录>/<模型 ID>/` 下，文件名见 galaxy-proto 的 voice 模块）。
+     */
+    func voiceModelId()  -> String
+    
+    /**
+     * `dir` 里的模型是否已下好（只看标记与文件大小，很快）。
+     */
+    func voiceModelReady(dir: String)  -> Bool
+    
+    /**
+     * 整个模型的字节数（第一次下载前提示用）。
+     */
+    func voiceModelSize()  -> UInt64
     
     /**
      * 远程开机：由本机（与目标同一网络时）或同一网络里在线的设备代发唤醒包。
@@ -3153,6 +3179,11 @@ public protocol PeerSessionProtocol: AnyObject, Sendable {
     func openTerminal(options: TerminalOptions, sink: TerminalSink) async throws  -> TerminalChannel
     
     func path()  -> PathInfo
+    
+    /**
+     * 路径是中转（RelayUdp / RelayTcp）时经哪台中转节点：节点名称；None = 经主服务器中转
+     */
+    func relayNode()  -> String?
     
     /**
      * 删掉本会话加的虚拟屏。
@@ -3567,7 +3598,9 @@ open class GalaxyClient: GalaxyClientProtocol, @unchecked Sendable {
     open func deviceId()  -> String { bridgeUnimplemented() }
     open func devices()  -> [DeviceInfo] { bridgeUnimplemented() }
     open func downloadUpdate(info: UpdateInfo, dest: String, listener: TransferListener) { bridgeUnimplemented() }
+    open func downloadVoiceModel(dir: String, listener: TransferListener) { bridgeUnimplemented() }
     open func host()  -> HostService? { bridgeUnimplemented() }
+    open func kickSignal() { bridgeUnimplemented() }
     open func listConversations()  -> [ConversationSummary] { bridgeUnimplemented() }
     open func login(server: String, username: String, password: String, totp: String?) async throws  -> LoginResult { bridgeUnimplemented() }
     open func logout() async throws { bridgeUnimplemented() }
@@ -3597,6 +3630,9 @@ open class GalaxyClient: GalaxyClientProtocol, @unchecked Sendable {
     open func vault()  -> [VaultEntry] { bridgeUnimplemented() }
     open func vaultDelete(id: String) async throws { bridgeUnimplemented() }
     open func vaultSave(entry: VaultEntry) async throws  -> VaultEntry { bridgeUnimplemented() }
+    open func voiceModelId()  -> String { bridgeUnimplemented() }
+    open func voiceModelReady(dir: String)  -> Bool { bridgeUnimplemented() }
+    open func voiceModelSize()  -> UInt64 { bridgeUnimplemented() }
     open func wakeDevice(deviceId: String) async throws  -> [String] { bridgeUnimplemented() }
     open func mcpDecide(clientKey: String, callId: String, decision: ApprovalDecision) { bridgeUnimplemented() }
     open func mcpHistory(clientKey: String)  -> [AgentMessage] { bridgeUnimplemented() }
@@ -3656,6 +3692,7 @@ open class PeerSession: PeerSessionProtocol, @unchecked Sendable {
     open func openDisplay(options: DisplayOptions, sink: VideoSink) async throws  -> DisplayChannel { bridgeUnimplemented() }
     open func openTerminal(options: TerminalOptions, sink: TerminalSink) async throws  -> TerminalChannel { bridgeUnimplemented() }
     open func path()  -> PathInfo { bridgeUnimplemented() }
+    open func relayNode()  -> String? { bridgeUnimplemented() }
     open func removeVirtualDisplay(displayId: UInt32) async throws { bridgeUnimplemented() }
     open func screenshot(displayId: UInt32, maxWidth: UInt32) async throws  -> ImageData { bridgeUnimplemented() }
     open func setListener(listener: PeerListener) { bridgeUnimplemented() }

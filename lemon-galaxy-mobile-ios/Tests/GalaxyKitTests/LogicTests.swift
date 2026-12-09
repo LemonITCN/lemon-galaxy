@@ -284,9 +284,9 @@ final class LocalizationTests: XCTestCase {
             XCTAssertNotNil(en.strings[k], "英文缺键 \(k)（\(file)）")
             XCTAssertNotNil(zh.strings[k], "中文缺键 \(k)（\(file)）")
         }
-        // 主机页「更多」的三个页面、文件页的「传输」按钮与角标、设置首页的「文件」分组
+        // 主机页「更多」的三个页面、文件页的「传输」按钮与角标、设置首页的「远程与文件」分组
         for k in ["hosts.more", "hosts.page.credentials", "hosts.page.snippets", "hosts.page.knownHosts",
-                  "files.transfers", "transfers.active", "settings.files"] {
+                  "files.transfers", "transfers.active", "settings.remoteFiles"] {
             XCTAssertNotNil(keys[k], "界面没用到 \(k)")
         }
         // 「传输记录」行的标题经 SettingsPage.titleKey 取

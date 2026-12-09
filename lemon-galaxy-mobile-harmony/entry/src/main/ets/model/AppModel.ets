@@ -14,7 +14,7 @@ import { i18nState, t } from '../core/I18n';
 import { prefs } from './Prefs';
 import { theme } from '../theme/Theme';
 import { Connector, Sessions } from './Sessions';
-import { LocalUpgrade, UpStage, UpgradeEvent } from './Upgrade';
+import { LocalUpgrade, UpStage, UpgradeEvent, UPGRADE_DONE_SHOWN_MS } from './Upgrade';
 
 const TAG = 'LemonGalaxy';
 
@@ -360,7 +360,17 @@ export class AppModel implements Connector {
           } else {
             // 没开始就结束：本来就是最新版本
             const latest = cur === undefined || cur.stage === UpStage.REQUESTING;
-            this.setUpgrade(deviceId, new LocalUpgrade(UpStage.DONE, version, '', '', latest));
+            const done = new LocalUpgrade(UpStage.DONE, version, '', '', latest);
+            this.setUpgrade(deviceId, done);
+            // 完成只显示一分钟（和服务器、内核一致），到时收起、列表与详情跟着刷新；期间又开始新一轮的不动
+            setTimeout(() => {
+              const now = this.upgrades.get(deviceId);
+              if (now !== undefined && now.stage === UpStage.DONE && now.at === done.at) {
+                const m: Map<string, LocalUpgrade> = new Map(this.upgrades);
+                m.delete(deviceId);
+                this.upgrades = m;
+              }
+            }, UPGRADE_DONE_SHOWN_MS);
             this.showToast(name + '：' + (latest ? t('upgrade_latest') : t('upgrade_done', version)));
           }
           this.refreshDevices();

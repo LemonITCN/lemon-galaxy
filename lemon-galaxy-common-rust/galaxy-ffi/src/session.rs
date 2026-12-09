@@ -44,6 +44,11 @@ impl PeerSession {
         self.inner.path().into()
     }
 
+    /// 路径是中转（RelayUdp / RelayTcp）时经哪台中转节点：节点名称；None = 经主服务器中转
+    pub fn relay_node(&self) -> Option<String> {
+        self.inner.relay_node().map(|s| s.to_string())
+    }
+
     pub fn is_closed(&self) -> bool {
         self.inner.is_closed()
     }

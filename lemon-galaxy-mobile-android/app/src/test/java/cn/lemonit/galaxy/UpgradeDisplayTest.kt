@@ -134,6 +134,26 @@ class UpgradeDisplayTest {
     }
 
     @Test
+    fun localDoneExpiresAfterSixtySeconds() {
+        val done = DeviceUpgrade.Done(v, alreadyLatest = false)
+        val t = 1_000_000L
+        assertEquals(60_000L, RemoteUpgrade.DONE_SHOWN_MS)
+        assertFalse(RemoteUpgrade.localExpired(done, t, t))
+        assertFalse(RemoteUpgrade.localExpired(done, t, t + 59_999))
+        assertTrue(RemoteUpgrade.localExpired(done, t, t + 60_000))
+        assertTrue(RemoteUpgrade.localExpired(DeviceUpgrade.Done("0.1.0", alreadyLatest = true), t, t + 120_000))
+        // 没记完成时刻的不算到期
+        assertFalse(RemoteUpgrade.localExpired(done, null, t + 120_000))
+        // 失败、进行中不过期
+        assertFalse(RemoteUpgrade.localExpired(DeviceUpgrade.Failed("x"), t, t + 3_600_000))
+        assertFalse(RemoteUpgrade.localExpired(DeviceUpgrade.Restarting(v), t, t + 3_600_000))
+        assertFalse(RemoteUpgrade.localExpired(null, t, t + 3_600_000))
+        // 本机的「已升级」清掉后，服务器状态也为空（内核 60 秒后不再给完成状态）：退回「可升级」/ 无标记
+        assertEquals(UpgradeBadgeKind.Available, RemoteUpgrade.badge(web, RemoteUpgrade.shown(web, null)))
+        assertNull(RemoteUpgrade.badge(web.copy(updateVersion = ""), RemoteUpgrade.shown(web.copy(updateVersion = ""), null)))
+    }
+
+    @Test
     fun etaUnits() {
         assertEquals(9L to false, RemoteUpgrade.eta(9))
         assertEquals(59L to false, RemoteUpgrade.eta(59))

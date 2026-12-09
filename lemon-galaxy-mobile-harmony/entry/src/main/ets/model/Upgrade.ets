@@ -12,6 +12,9 @@ export enum UpStage {
   FAILED = 4
 }
 
+/** 本机跟踪的完成（已升级 / 已是最新）显示多久：和服务器、内核一致，一分钟后收起；失败不限时 */
+export const UPGRADE_DONE_SHOWN_MS: number = 60000;
+
 /** 本机跟踪的一轮升级（内核 upgradeDevice 回调）。 */
 export class LocalUpgrade {
   stage: UpStage;
@@ -19,6 +22,8 @@ export class LocalUpgrade {
   detail: string;
   error: string;
   alreadyLatest: boolean;
+  /** 这条状态生成的时刻（毫秒），用来认出是不是同一条 */
+  at: number = Date.now();
 
   constructor(stage: UpStage, version: string = '', detail: string = '', error: string = '', alreadyLatest: boolean = false) {
     this.stage = stage;
