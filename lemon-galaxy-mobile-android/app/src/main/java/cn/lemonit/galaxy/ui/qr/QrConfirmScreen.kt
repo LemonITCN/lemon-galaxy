@@ -47,6 +47,7 @@ import cn.lemonit.galaxy.ui.components.IosButton
 import cn.lemonit.galaxy.ui.components.PageMargin
 import cn.lemonit.galaxy.ui.components.separatorInset
 import cn.lemonit.galaxy.ui.icons.Glyphs
+import cn.lemonit.galaxy.ui.components.InfoButton
 import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.app.QrConfirmState
 import cn.lemonit.galaxy.app.QrProblem
@@ -257,7 +258,10 @@ private fun Notice(grantsControl: Boolean) {
             stringResource(if (grantsControl) R.string.qr_grants_control else R.string.qr_grants_login),
             style = Galaxy.type.subheadline,
             color = c.label,
+            modifier = Modifier.weight(1f),
         )
+        Spacer(Modifier.width(8.dp))
+        InfoButton(stringResource(R.string.qr_confirm_info))
     }
 }
 

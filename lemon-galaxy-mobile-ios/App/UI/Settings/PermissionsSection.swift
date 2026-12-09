@@ -49,17 +49,7 @@ struct PermissionsSection: View {
             InfoButton(text: loc(perm.useKey) + (perm == .localNetwork ? "\n" + loc("perm.info") : ""), size: 15)
             Spacer(minLength: 8)
             if let action {
-                Button(loc(action == .request ? "perm.allow" : "perm.openSettings")) {
-                    switch action {
-                    case .request:
-                        Task {
-                            await perm.request()
-                            refresh()
-                        }
-                    case .openSettings:
-                        SystemPermission.openSettings()
-                    }
-                }
+                Button(loc(action == .request ? "perm.allow" : "perm.openSettings")) { perform(action, perm) }
                 .buttonStyle(action == .request ? AnyButtonStyle(CompactProminentButtonStyle()) : AnyButtonStyle(SecondaryButtonStyle(compact: true)))
             } else if status == .authorized || status == .available || status == .limited {
                 HStack(spacing: 6) {
@@ -72,6 +62,21 @@ struct PermissionsSection: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
+        }
+        // 没授权时整行可点（与安卓一致）
+        .contentShape(Rectangle())
+        .onTapGesture { if let action { perform(action, perm) } }
+    }
+
+    private func perform(_ action: SystemPermission.Action, _ perm: SystemPermission) {
+        switch action {
+        case .request:
+            Task {
+                await perm.request()
+                refresh()
+            }
+        case .openSettings:
+            SystemPermission.openSettings()
         }
     }
 

@@ -2,7 +2,7 @@ import SwiftUI
 import GalaxyKit
 
 /// 点设备弹出的详情面板（与安卓 HostActionsContent 一致）：头部信息、主机名 / 架构 / 版本标签、
-/// 远程桌面 / 终端 / 文件 / AI 动作方块、离线时的远程开机、升级卡片，最后是编辑 / 收藏 / 移动 / 移除。
+/// 远程桌面 / 终端 / 文件动作方块、离线时的远程开机、升级卡片，最后是编辑 / 收藏 / 移动 / 移除。
 struct DeviceDetailSheet: View {
     let deviceId: String
     var onEdit: () -> Void
@@ -67,7 +67,6 @@ struct DeviceDetailSheet: View {
                     }
                     tile("terminal", loc("action.terminal"), enabled: reachable) { go { app.openTerminal(.device(d.id)) } }
                     tile("folder", loc("action.files"), enabled: reachable) { go { app.openFiles(.device(d.id)) } }
-                    tile("sparkles", loc("action.ai"), enabled: reachable) { go { app.openAI([AgentTarget(kind: .device, id: d.id)]) } }
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
@@ -87,6 +86,8 @@ struct DeviceDetailSheet: View {
                 Button { dismiss(); onEdit() } label: { Label(loc("common.edit"), systemImage: "pencil") }
                 Button {
                     guard let item else { return }
+                    // 与安卓一致：除升级外，点了任何操作都关掉面板
+                    dismiss()
                     Task { do { try await account.toggleFavorite(item) } catch { app.showError(error) } }
                 } label: { Label(loc(favorite ? "action.unfavorite" : "action.favorite"), systemImage: favorite ? "star.fill" : "star") }
                 Button { dismiss(); onMove() } label: { Label(loc("action.move"), systemImage: "folder") }

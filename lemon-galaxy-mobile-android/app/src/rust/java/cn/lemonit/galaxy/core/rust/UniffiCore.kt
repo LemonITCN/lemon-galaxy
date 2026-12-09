@@ -2,20 +2,10 @@ package cn.lemonit.galaxy.core.rust
 
 import android.content.Context
 import cn.lemonit.galaxy.core.bridge.ActivityItem
-import cn.lemonit.galaxy.core.bridge.AgentConversationInterface
-import cn.lemonit.galaxy.core.bridge.ContextRef
-import cn.lemonit.galaxy.core.bridge.ConversationModel
-import cn.lemonit.galaxy.core.bridge.AgentListener
-import cn.lemonit.galaxy.core.bridge.AgentMessage
-import cn.lemonit.galaxy.core.bridge.AiMode
-import cn.lemonit.galaxy.core.bridge.AiModels
 import cn.lemonit.galaxy.core.bridge.AudioPlaybackInterface
-import cn.lemonit.galaxy.core.bridge.ApprovalDecision
 import cn.lemonit.galaxy.core.bridge.ClientListener
 import cn.lemonit.galaxy.core.bridge.ClientState
 import cn.lemonit.galaxy.core.bridge.ClipboardData
-import cn.lemonit.galaxy.core.bridge.ConversationConfig
-import cn.lemonit.galaxy.core.bridge.ConversationSummary
 import cn.lemonit.galaxy.core.bridge.CoreConfig
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
 import cn.lemonit.galaxy.core.bridge.DisplayChannelInterface
@@ -56,9 +46,6 @@ import cn.lemonit.galaxy.core.bridge.UpgradeListener
 import cn.lemonit.galaxy.core.bridge.UserInfo
 import cn.lemonit.galaxy.core.bridge.VaultEntry
 import cn.lemonit.galaxy.core.bridge.VideoSink
-import uniffi.galaxy_ffi.AgentConversation as FAgentConversation
-import uniffi.galaxy_ffi.AgentEvent as FAgentEvent
-import uniffi.galaxy_ffi.AgentListener as FAgentListener
 import uniffi.galaxy_ffi.AudioPlayback as FAudioPlayback
 import uniffi.galaxy_ffi.ClientListener as FClientListener
 import uniffi.galaxy_ffi.ClientState as FClientState
@@ -209,23 +196,7 @@ internal class UniffiClient(private val c: FGalaxyClient) : GalaxyClientInterfac
             },
         )
 
-    override suspend fun aiModels(): AiModels = ffi { c.aiModels().toBridge() }
-
-    override suspend fun newConversation(config: ConversationConfig, listener: AgentListener): AgentConversationInterface =
-        ffi { UniffiConversation(c.newConversation(config.toFfi(), agentListener(listener))) }
-
     override suspend fun accountActivity(limit: UInt): List<ActivityItem> = ffi { c.accountActivity(limit).map { it.toBridge() } }
-
-    override fun listConversations(): List<ConversationSummary> = c.listConversations().map { it.toBridge() }
-
-    override suspend fun openConversation(id: String, config: ConversationConfig?, listener: AgentListener): AgentConversationInterface =
-        ffi { UniffiConversation(c.openConversation(id, config?.toFfi(), agentListener(listener))) }
-
-    override fun deleteConversation(id: String) = c.deleteConversation(id)
-
-    private fun agentListener(l: AgentListener) = object : FAgentListener {
-        override fun onEvent(event: FAgentEvent) = l.onEvent(event.toBridge())
-    }
 }
 
 internal class UniffiPeer(private val p: FPeerSession) : PeerSessionInterface {
@@ -394,20 +365,4 @@ internal class UniffiDisplay(private val d: FDisplayChannel) : DisplayChannelInt
 internal class UniffiPortForward(private val p: FPortForward) : PortForwardInterface {
     override fun localPort(): UShort = p.localPort()
     override fun stop() = p.stop()
-}
-
-internal class UniffiConversation(private val a: FAgentConversation) : AgentConversationInterface {
-    override fun id(): String = a.id()
-    override fun title(): String = a.title()
-    override fun send(text: String) = a.send(text)
-    override fun sendWithRefs(text: String, refs: List<ContextRef>) = a.sendWithRefs(text, refs.map { it.toFfi() })
-    override fun setModel(providerId: ULong, modelId: String) = ffi { a.setModel(providerId, modelId) }
-    override fun model(): ConversationModel = a.model().toBridge()
-    override fun decide(callId: String, decision: ApprovalDecision) = a.decide(callId, decision.toFfi())
-    override fun answer(questionId: String, answer: String) = a.answer(questionId, answer)
-    override fun provideSecret(requestId: String, secret: String) = a.provideSecret(requestId, secret)
-    override fun setMode(mode: AiMode, trustMinutes: UInt?) = a.setMode(mode.toFfi(), trustMinutes)
-    override fun stop() = a.stop()
-    override fun setForeground(foreground: Boolean) = a.setForeground(foreground)
-    override fun messages(): List<AgentMessage> = a.messages().map { it.toBridge() }
 }

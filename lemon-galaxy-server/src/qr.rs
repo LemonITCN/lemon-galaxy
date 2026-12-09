@@ -233,7 +233,8 @@ async fn approve(State(st): State<St>, User(s): User, Path(ticket): Path<String>
                 id: user.id as u64,
                 username: user.username.clone(),
                 display_name: user.display_name.clone(),
-                ai_enabled: user.ai_enabled,
+                // 自带 AI 已移除，固定 false 兼容老客户端（见 client.rs 登录）
+                ai_enabled: false,
                 totp_enabled: user.totp_enabled,
             },
             account: AccountMaterial { epoch: user.epoch as u32, pubkey: Some(pubkey), wrapped_secrets: None, nonce: None },

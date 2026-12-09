@@ -88,7 +88,8 @@ struct VoicePad: View {
     }
 
     private var mic: some View {
-        let listening = voice.phase == .listening
+        // 手指一按下就高亮（与安卓一致），不等识别器开始听
+        let listening = voice.phase == .listening || (pressing && voice.phase != .finishing)
         return ZStack {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(cancelArmed ? DockColors.danger : (listening ? DockColors.accent : Color.clear))

@@ -6,7 +6,7 @@
 - [security.md](security.md)：安全设计（账号密钥、设备证书、端到端认证、威胁模型）
 - [protocol.md](protocol.md)：连接建立（局域网/P2P/中转）与端到端会话协议
 - [api.md](api.md)：服务器 HTTP / WebSocket 接口
-- [ai-agent.md](ai-agent.md)：AI 智能体、大模型网关、权限档位
+- [ai-agent.md](ai-agent.md)：外部智能体（MCP）的工具执行、权限档位与安全规则
 - [ffi.md](ffi.md)：Rust 内核给各端原生界面的接口
 
 产品名在所有语言下都写作 **LemonGalaxy**（无空格）。包名、Bundle ID 前缀 `cn.lemonit.galaxy`。
@@ -14,14 +14,14 @@
 ## 1. 产品定位
 
 像 UU 远程一样的远程控制系统，但服务器自己部署、账号由管理员开、数据全部在自己手里；
-同时具备 Termius 式的主机管理（SSH / RDP 直连、SFTP、分组、主题），以及能直接对话控制远程设备的 AI 智能体。
+同时具备 Termius 式的主机管理（SSH / RDP 直连、SFTP、分组、主题），以及经本机 MCP 服务让外部 AI 智能体（Claude Code、Codex 等）操作远程设备。
 
 ## 2. 组成
 
 | 子工程 | 作用 | 技术 |
 |---|---|---|
-| `lemon-galaxy-server` | 服务器：账号、设备、在线状态、信令、打洞协助、中转、端到端加密库同步、大模型网关、自动更新分发、Web 管理后台 | Rust（axum + rustls + quinn）、SQLite 单文件、Vue 3 + antdv-next 后台打进同一个可执行文件 |
-| `lemon-galaxy-common-rust` | 公共内核：协议、加密、连接层、会话、终端/文件/命令执行、AI 智能体、SSH 客户端、FFI | Rust workspace |
+| `lemon-galaxy-server` | 服务器：账号、设备、在线状态、信令、打洞协助、中转、端到端加密库同步、自动更新分发、Web 管理后台 | Rust（axum + rustls + quinn）、SQLite 单文件、Vue 3 + antdv-next 后台打进同一个可执行文件 |
+| `lemon-galaxy-common-rust` | 公共内核：协议、加密、连接层、会话、终端/文件/命令执行、MCP 工具执行引擎、SSH 客户端、FFI | Rust workspace |
 | `lemon-galaxy-worker-linux` | Linux 纯被控端：CLI（单文件内核：命令行 + 系统服务 + 桌面会话画面代理 + 虚拟桌面）；桌面端（.deb / .rpm）另带图形界面（窗口 + 托盘），见 [linux-desktop.md](linux-desktop.md) | Rust；内核只依赖 glibc 2.17（另有 musl 静态精简版），界面 GTK 3；x86_64 / ARM64 |
 | `lemon-galaxy-worker-macos` | macOS 纯被控端（桌面端）：菜单栏图标 + 设置窗口，有人值守 / 无人值守两种运行方式（3.0.1） | SwiftUI + AppKit + Rust 内核 |
 | `lemon-galaxy-worker-windows` | Windows 纯被控端：CLI（单文件被控服务：系统服务 + 会话画面代理）；`gui/` 是桌面端的界面（窗口 + 托盘 + 自带安装与卸载），经本机控制接口遥控服务（3.0.2） | Rust + Win32；界面 WPF（.NET Framework 4.8，老系统兼容版 4.0，纯代码界面） |
@@ -180,14 +180,13 @@ UAC 授权（相当于 polkit 的 `auth_admin_keep`）：服务对要授权的�
 - 界面风格参照 Termius：界面主题（深色 / 浅色 / 跟随系统 + 若干配色）可换；终端配色主题（Dracula、Nord、Solarized、Gruvbox、Monokai、One Dark、Tomorrow 等）、字体、字号可换。
 - 多语言：本期中文、英文；多语言底座按「语言包文件」组织，新增语言只加文件。
 
-### 3.5 AI 智能体
+### 3.5 AI（经 MCP 的外部智能体）
 
-见 [ai-agent.md](ai-agent.md)。要点：
+见 [mcp.md](mcp.md)、[ai-agent.md](ai-agent.md)。要点：
 
-- 服务器可配置多家大模型供应商（首期 OpenCode Go），按用户开通供应商与模型，可对某些用户整体关闭 AI。
-- control 与 mobile 都有智能体界面，直接对话控制远程设备：Linux 像直连 SSH 一样执行命令；Windows / macOS 图形界面由模型自己截图识屏、点击、输入（远程版 computer use）。
-- 权限档位：只读 / 每步确认 / 危险操作确认（默认）/ 完全信任（可限时）+ 自定义规则 + 绝对禁止清单；实际权限取界面档位、管理员上限、被控端机主上限三者最严。
-- AI 决策循环只在主控端运行，服务器只当大模型网关。服务器只存用量，不存对话。
+- 不再内置 AI 对话（2026-12 移除）。桌面主控端（Mac、Windows）开本机 MCP 服务，Claude Code、Codex、Cursor 等外部智能体经它操作账号里的设备：Linux 像直连 SSH 一样执行命令；Windows / macOS 图形界面截图识屏、点击、输入，或后台操作应用（computer use）。手机端没有 MCP 服务。
+- 权限档位：只读 / 每步确认 / 危险操作确认（默认）/ 完全信任（可限时）+ 自定义规则 + 绝对禁止清单；实际权限取 MCP 页档位、被控端机主上限两者最严。
+- 服务器不参与 AI：不再有大模型网关，不存供应商、授权、用量，也不存对话（2026-12 移除，升级时删掉相关表和列）。
 
 ### 3.6 临时协助
 
@@ -196,8 +195,8 @@ UAC 授权（相当于 polkit 的 `auth_admin_keep`）：服务对要授权的�
 
 ### 3.7 服务器管理后台
 
-用户管理（创建 / 禁用 / 重置密码 / 强制两步验证 / AI 开关与额度 / 开通模型）、设备管理与吊销、在线状态与当前连接、
-会话审计日志、中转流量统计与限速、大模型供应商管理、AI 用量统计、自动更新包管理、系统设置、管理员管理。
+用户管理（创建 / 禁用 / 重置密码 / 强制两步验证）、设备管理与吊销、在线状态与当前连接、
+会话审计日志、中转流量统计与限速、自动更新包管理、系统设置、管理员管理。
 
 ## 4. 连接方式总览
 
@@ -249,10 +248,10 @@ UAC 授权（相当于 polkit 的 `auth_admin_keep`）：服务对要授权的�
 
 ## 7. 分期
 
-1. **第一期**：服务器 + Web 后台；公共内核（账号、设备、端到端加密库、连接层含局域网 / P2P / 中转、终端、文件、命令执行、AI 智能体）；Linux worker；Mac 主控 + 被控（含远程桌面画面和键鼠）；安卓主控（含 AI、远程桌面查看、终端、文件）。
+1. **第一期**：服务器 + Web 后台；公共内核（账号、设备、端到端加密库、连接层含局域网 / P2P / 中转、终端、文件、命令执行、AI 智能体）；Linux worker；Mac 主控 + 被控（含远程桌面画面和键鼠）；安卓主控（远程桌面查看、终端、文件）。
 2. Windows worker 与 Windows 主控（WPF），SSH / RDP 直连完善，虚拟屏、隐私屏、声音。
 3. iOS、鸿蒙；macOS 纯被控小包；无人值守登录界面控制（macOS LaunchDaemon / Windows 安全桌面）；自动更新。
-4. 会话录像、远程开机、端口映射图形界面、更多大模型供应商等。
+4. 会话录像、远程开机、端口映射图形界面等。
 
 ## 8. 目录结构
 
@@ -267,7 +266,7 @@ lemon-galaxy/
     galaxy-peer/                   QUIC 端点、端到端认证握手、会话流
     galaxy-client/                 服务器接口客户端：登录、设备、加密库、信令、连接编排
     galaxy-host/                   被控端会话服务：终端、文件、命令执行、显示与输入（平台钩子）
-    galaxy-agent/                  AI 智能体：决策循环、工具、权限引擎、命令风险判定、敏感信息遮蔽
+    galaxy-agent/                  工具执行引擎（供 MCP）：目标确认、权限档位、命令风险判定、敏感信息遮蔽
     galaxy-ffi/                    uniffi 导出给 Swift / Kotlin / C#
     galaxy-dev/                    开发与集成测试用命令行主控端
   lemon-galaxy-server/             服务器（Rust）+ web/（管理后台源码）

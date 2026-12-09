@@ -293,9 +293,6 @@ struct DeviceDetail: View {
                         ActionTile(icon: "display", title: loc("connect.desktop"), enabled: connectable && gui) { app.openRemoteDesktop(deviceId: id) }
                         ActionTile(icon: "terminal", title: loc("connect.terminal"), enabled: connectable) { app.openTerminalAsking(deviceId: id) }
                         ActionTile(icon: "folder", title: loc("connect.files"), enabled: connectable) { app.openSFTP(deviceId: id) }
-                        ActionTile(icon: "wand.and.stars", title: loc("connect.ai"), enabled: connectable && (app.user?.aiEnabled ?? false)) {
-                            app.openAI(targets: [AgentTarget(kind: .device, id: id)])
-                        }
                     }
                 }
                 if UpgradeCard.shown(device, app: app) {
@@ -368,9 +365,6 @@ struct SshDetail: View {
                 HStack(spacing: 12) {
                     ActionTile(icon: "terminal", title: loc("connect.terminal"), enabled: true) { app.openTerminal(sshHostId: entry.id) }
                     ActionTile(icon: "folder", title: loc("connect.sftp"), enabled: true) { app.openSFTP(sshHostId: entry.id) }
-                    ActionTile(icon: "wand.and.stars", title: loc("connect.ai"), enabled: app.user?.aiEnabled ?? false) {
-                        app.openAI(targets: [AgentTarget(kind: .sshHost, id: entry.id)])
-                    }
                 }
                 InfoGrid(rows: [
                     (loc("ssh.address"), "\(host):\(port)"),

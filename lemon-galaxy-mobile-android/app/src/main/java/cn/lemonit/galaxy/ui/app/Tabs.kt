@@ -25,7 +25,6 @@ import cn.lemonit.galaxy.app.userMessage
 import cn.lemonit.galaxy.core.bridge.VaultData
 import cn.lemonit.galaxy.core.bridge.VaultEntry
 import cn.lemonit.galaxy.core.platform.HoldMulticastLock
-import cn.lemonit.galaxy.ui.ai.ConversationListScreen
 import cn.lemonit.galaxy.ui.components.ConfirmDialog
 import cn.lemonit.galaxy.ui.components.IosSheet
 import cn.lemonit.galaxy.ui.files.TransfersScreen
@@ -54,12 +53,11 @@ import java.io.File
 fun TabContent(tab: Tab, container: AppContainer, nav: Navigator, openUrl: (String) -> Unit) {
     when (tab) {
         Tab.HOSTS -> HostsTab(container, nav)
-        Tab.AI -> AiTab(container, nav)
         Tab.SETTINGS -> SettingsTab(nav)
     }
 }
 
-/** 打开某个条目的某项功能（设备与主机页、文件页、AI 页共用）。 */
+/** 打开某个条目的某项功能（设备与主机页、文件页共用）。 */
 fun openHostAction(container: AppContainer, nav: Navigator, item: HostItem, action: HostAction) {
     val target = when (item) {
         is HostItem.Device -> TargetRef.Device(item.device.id)
@@ -76,7 +74,6 @@ fun openHostAction(container: AppContainer, nav: Navigator, item: HostItem, acti
         // 设备终端：按设置先问是否接续那台设备上保留的会话（与 iOS 端一致）
         HostAction.TERMINAL -> target?.let { openTerminal(container, nav, it) }
         HostAction.FILES -> target?.let { nav.push(Route.Files(it)) }
-        HostAction.AI -> nav.push(Route.NewConversation(target))
         HostAction.EDIT -> when (item) {
             is HostItem.Device -> nav.push(Route.EditEntry(EntryKind.DEVICE, item.device.id, item.folderId))
             is HostItem.Ssh -> nav.push(Route.EditEntry(EntryKind.SSH, item.entry.id, item.folderId))
@@ -90,14 +87,40 @@ fun openHostAction(container: AppContainer, nav: Navigator, item: HostItem, acti
     }
 }
 
-/** 远程开机，结果用提示条告知（成功时说明经哪台设备代发）。[res] 用界面的（跟随应用内语言）。 */
+/** 正在远程开机的设备（详情面板里按钮转圈）与最近一次的结果（成功与否、文字，就地显示在按钮下方）。 */
+class WakeTracker {
+    val busy = androidx.compose.runtime.mutableStateListOf<String>()
+    val results = androidx.compose.runtime.mutableStateMapOf<String, Pair<Boolean, String>>()
+}
+
+private val wakeTrackers = java.util.WeakHashMap<AppContainer, WakeTracker>()
+
+/** 每个 AppContainer 一个远程开机状态。 */
+val AppContainer.wakes: WakeTracker get() = synchronized(wakeTrackers) { wakeTrackers.getOrPut(this) { WakeTracker() } }
+
+/**
+ * 远程开机，结果用提示条告知（成功时说明经哪台设备代发），同时记在 [AppContainer.wakes] 里供详情面板就地显示。
+ * 同一台正在发送时不重复发。[res] 用界面的（跟随应用内语言）。
+ */
 fun wakeDevice(container: AppContainer, deviceId: String, res: android.content.res.Resources) {
+    val w = container.wakes
+    if (deviceId in w.busy) return
+    w.busy.add(deviceId)
+    w.results.remove(deviceId)
     container.scope.launch {
         try {
-            container.toast(wakeSentMessage(res, container.hosts.wake(deviceId)))
+            val m = wakeSentMessage(res, container.hosts.wake(deviceId))
+            w.results[deviceId] = true to m
+            container.toast(m)
         } catch (e: Exception) {
             val msg = e.userMessage()
-            if (msg.isNotEmpty()) container.toastError(res.getString(R.string.wake_failed, msg))
+            if (msg.isNotEmpty()) {
+                val m = res.getString(R.string.wake_failed, msg)
+                w.results[deviceId] = false to m
+                container.toastError(m)
+            }
+        } finally {
+            w.busy.remove(deviceId)
         }
     }
 }
@@ -120,6 +143,7 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
     var deleteEntry by remember { mutableStateOf<VaultEntry?>(null) }
     var folderDialog by remember { mutableStateOf<Pair<VaultEntry?, String?>?>(null) } // (重命名的文件夹, 新建时的父文件夹)
     var assist by remember { mutableStateOf<AssistState?>(null) }
+    var assistJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val copied = stringResource(R.string.copied)
     val selectedKey = when (val t = nav.top) {
@@ -211,6 +235,7 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
             }
 
             override fun onRdpStop(id: String) = container.rdp.close(id)
+            override fun onRdpReopen(id: String) = container.rdp.relaunch(id)
             override fun onRdpStopAll() = container.rdp.closeAll()
         },
     )
@@ -220,14 +245,22 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
         // 设备按最新列表显示（远程升级时在线状态与版本号会变）
         val item = (picked as? HostItem.Device)?.let { d -> data.device(d.device.id)?.let { HostItem.Device(it, data.metaFor(it.id)) } } ?: picked
         val via = (item as? HostItem.Ssh)?.let { sshViaText(data, it.host, liveVia[it.entry.id]) }
+        val deviceId = (item as? HostItem.Device)?.device?.id
+        // 远程开机的结果只在这次打开的面板里显示
+        androidx.compose.runtime.DisposableEffect(deviceId) { onDispose { deviceId?.let { container.wakes.results.remove(it) } } }
         IosSheet(onDismissRequest = { sheetItem = null }) {
             val canWake = item is HostItem.Device && data.canWake(item.device.id)
             val upgrade = (item as? HostItem.Device)?.let { upgrades[it.device.id] }
-            HostActionsContent(item, sshVia = via, sshConnected = item is HostItem.Ssh && item.entry.id in liveVia, canWake = canWake, upgrade = upgrade, onAction = { a ->
-                // 升级就地显示进度，面板不关
-                if (a != HostAction.UPGRADE) sheetItem = null
+            HostActionsContent(
+                item, sshVia = via, sshConnected = item is HostItem.Ssh && item.entry.id in liveVia, canWake = canWake, upgrade = upgrade,
+                waking = deviceId != null && deviceId in container.wakes.busy,
+                wakeResult = deviceId?.let { container.wakes.results[it] },
+                onAction = { a ->
+                // 升级、远程开机就地显示进度与结果，面板不关（与 iOS 端一致）
+                if (a != HostAction.UPGRADE && a != HostAction.WAKE) sheetItem = null
                 onItemAction(item, a)
-            })
+            },
+            )
         }
     }
     moveItem?.let { item ->
@@ -308,16 +341,20 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
             state = state,
             onConnect = { code, verify ->
                 assist = AssistState.Waiting
-                scope.launch {
-                    assist = try {
+                assistJob = scope.launch {
+                    val next = try {
                         val session = container.client.connectAssist(code, verify)
                         val id = container.connections.registerAssist(session)
                         val d = data.device(id)
                         AssistState.Connected(id, d?.hostname ?: id, d?.let { HostItem.Device(it, null).hasDisplay() } ?: true)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         val msg = e.userMessage()
                         if (msg.isEmpty()) AssistState.Idle else AssistState.Failed(msg)
                     }
+                    // 面板已经关了（连接被取消）就不再弹回来
+                    if (assist != null) assist = next
                 }
             },
             onOpen = { a ->
@@ -334,52 +371,14 @@ fun HostsTab(container: AppContainer, nav: Navigator) {
                     else -> Unit
                 }
             },
-            onDismiss = { assist = null },
+            // 关闭面板时取消正在进行的连接（与 iOS 端一致）
+            onDismiss = {
+                assistJob?.cancel()
+                assistJob = null
+                assist = null
+            },
         )
     }
-}
-
-@Composable
-fun AiTab(container: AppContainer, nav: Navigator) {
-    val items by container.agents.items.collectAsState()
-    val modelsState by container.agents.state.collectAsState()
-    val user by container.account.user.collectAsState()
-    val selected = (nav.top as? Route.Conversation)?.id
-    val wide = isWideLayout()
-    val aiScope = androidx.compose.runtime.rememberCoroutineScope()
-    var refreshing by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        container.agents.loadModels()
-        container.agents.refreshList()
-    }
-    ConversationListScreen(
-        items = items,
-        onOpen = { id ->
-            if (nav.top is Route.Conversation || nav.top is Route.NewConversation) nav.replace(Route.Conversation(id)) else nav.push(Route.Conversation(id))
-        },
-        // 平板双栏：右侧没有打开的对话时就是新对话
-        onNew = { if (wide) nav.selectTab(Tab.AI) else nav.push(Route.NewConversation(null)) },
-        onDelete = { id ->
-            container.agents.delete(id)
-            if (selected == id) nav.pop()
-        },
-        selectedId = selected,
-        // AI 不可用（没开通 / 没模型 / 加载失败）时在列表上方说明，可重试
-        availability = cn.lemonit.galaxy.app.aiAvailability(modelsState, user?.aiEnabled),
-        loadError = (modelsState as? cn.lemonit.galaxy.app.AiModelsState.Failed)?.message,
-        onRetry = { container.agents.loadModels() },
-        // 下拉刷新：重新取模型与对话列表
-        refreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            container.agents.loadModels()
-            container.agents.refreshList()
-            aiScope.launch {
-                kotlinx.coroutines.delay(700)
-                refreshing = false
-            }
-        },
-    )
 }
 
 /** 传输页（文件页右上角「传输」、设置里「传输记录」进） */
@@ -388,6 +387,23 @@ fun TransfersRoute(container: AppContainer, nav: Navigator, showBack: Boolean) {
     val context = LocalContext.current
     val transfers by container.transfers.items.collectAsState()
     val shareTitle = stringResource(R.string.files_share)
+    val saved = stringResource(R.string.transfer_saved)
+    // 「另存为」：系统文件选择器选位置，再把应用里下载好的文件复制过去
+    var saveAsId by remember { mutableStateOf<Long?>(null) }
+    val saveAs = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val id = saveAsId
+        saveAsId = null
+        if (uri != null && id != null) {
+            container.scope.launch {
+                try {
+                    container.transfers.export(id, uri)
+                    container.toast(saved)
+                } catch (e: Exception) {
+                    container.toastError(e.userMessage())
+                }
+            }
+        }
+    }
     TransfersScreen(
         transfers = transfers,
         onBack = if (showBack) ({ nav.pop() }) else null,
@@ -403,6 +419,15 @@ fun TransfersRoute(container: AppContainer, nav: Navigator, showBack: Boolean) {
                 runCatching { cn.lemonit.galaxy.ui.files.shareUri(context, android.net.Uri.parse(uri), t.name, shareTitle) }
                     .onFailure { container.toastError(it.userMessage()) }
             }
+
+            override fun onSaveAs(id: Long) {
+                val t = container.transfers.items.value.firstOrNull { it.id == id } ?: return
+                saveAsId = id
+                runCatching { saveAs.launch(t.name) }.onFailure {
+                    saveAsId = null
+                    container.toastError(it.userMessage())
+                }
+            }
         },
     )
 }
@@ -414,9 +439,11 @@ fun VaultRoute(kind: VaultKind, container: AppContainer, nav: Navigator, showBac
     val data by container.hosts.data.collectAsState()
     val copied = stringResource(R.string.copied)
     var deleteEntry by remember { mutableStateOf<VaultEntry?>(null) }
+    val refreshing by container.hosts.refreshing.collectAsState()
     VaultScreen(
         kind = kind,
         data = data,
+        refreshing = refreshing,
         onBack = if (showBack) ({ nav.pop() }) else null,
         actions = object : HostsActions {
             override fun onFilter(f: HostsFilter) = Unit

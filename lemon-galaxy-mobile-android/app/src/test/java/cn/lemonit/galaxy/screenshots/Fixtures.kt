@@ -1,28 +1,18 @@
 package cn.lemonit.galaxy.screenshots
 
 import android.content.Context
-import cn.lemonit.galaxy.app.ChatItem
-import cn.lemonit.galaxy.app.ConversationUi
 import cn.lemonit.galaxy.app.HostsData
 import cn.lemonit.galaxy.app.LoginStep
 import cn.lemonit.galaxy.app.LoginUiState
 import cn.lemonit.galaxy.app.TabStatus
-import cn.lemonit.galaxy.app.ToolPhase
 import cn.lemonit.galaxy.app.TransferDirection
 import cn.lemonit.galaxy.app.TransferItem
 import cn.lemonit.galaxy.app.TransferState
-import cn.lemonit.galaxy.core.bridge.AiMode
-import cn.lemonit.galaxy.core.bridge.AiModels
-import cn.lemonit.galaxy.core.bridge.ApprovalDecision
-import cn.lemonit.galaxy.app.ConversationListItem
 import cn.lemonit.galaxy.core.bridge.ImageData
 import cn.lemonit.galaxy.core.bridge.PathInfo
 import cn.lemonit.galaxy.core.bridge.PathKind
 import cn.lemonit.galaxy.core.bridge.Platform
-import cn.lemonit.galaxy.core.bridge.RiskLevel
 import cn.lemonit.galaxy.core.bridge.ServerInfo
-import cn.lemonit.galaxy.core.bridge.ToolCallView
-import cn.lemonit.galaxy.core.bridge.ToolResultView
 import cn.lemonit.galaxy.core.bridge.UserInfo
 import cn.lemonit.galaxy.core.mock.MockData
 import cn.lemonit.galaxy.core.mock.MockFs
@@ -58,7 +48,7 @@ object Fixtures {
     fun transfers(zh: Boolean) = listOf(
         TransferItem(1, TransferDirection.DOWNLOAD, "backup-2026-11.tar.gz", "/home/demo/Downloads/backup-2026-11.tar.gz", "web-01 (nginx)", TransferState.Running, 312_000_000, 734_003_200, 8_400_000),
         TransferItem(2, TransferDirection.UPLOAD, "IMG_20261121_2130.jpg", "/Users/demo/IMG_20261121_2130.jpg", "Build Mac", TransferState.Paused, 1_100_000, 3_482_112),
-        TransferItem(3, TransferDirection.DOWNLOAD, "nginx.conf", "/etc/nginx/nginx.conf", "web-01 (nginx)", TransferState.Done, 1_024, 1_024),
+        TransferItem(3, TransferDirection.DOWNLOAD, "nginx.conf", "/etc/nginx/nginx.conf", "web-01 (nginx)", TransferState.Done, 1_024, 1_024, localUri = "content://demo/nginx.conf", localPath = "/data/Download/nginx.conf"),
         TransferItem(4, TransferDirection.UPLOAD, "deploy.sh", "/home/demo/deploy.sh", "gitlab", TransferState.Failed(if (zh) "权限不足" else "Permission denied"), 0, 812),
     )
 
@@ -86,89 +76,7 @@ object Fixtures {
         fps = 58,
     )
 
-    val models = AiModels(true, AiMode.FULL_TRUST, MockData.models())
-
-    fun summaries(zh: Boolean) = listOf(
-        ConversationListItem("c1", if (zh) "web-01 磁盘快满了，帮我清理一下" else "web-01 is almost out of disk, please clean up", MockData.NOW - 2 * 60_000, running = true, waiting = true),
-        ConversationListItem("c5", if (zh) "看看最近有没有陌生 IP 登录" else "Any sign-ins from unfamiliar IPs lately?", MockData.NOW - 20 * 60_000, running = true),
-        ConversationListItem("c2", if (zh) "nginx 改了配置，帮我检查并重新加载" else "I changed the nginx config, please check it and reload", MockData.NOW - 3 * 3_600_000),
-        ConversationListItem("c3", if (zh) "看看 Xcode 为什么卡住了" else "Why is Xcode stuck?", MockData.NOW - 26 * 3_600_000),
-        ConversationListItem("c4", if (zh) "批量重启 3 台 worker 上的 docker" else "Restart docker on three workers", MockData.NOW - 4 * 86_400_000),
-        ConversationListItem("c6", if (zh) "备份脚本为什么没跑" else "Why did the backup script not run?", MockData.NOW - 12 * 86_400_000),
-    )
-
-    fun conversation(zh: Boolean, image: ImageData?): ConversationUi {
-        fun t(a: String, b: String) = if (zh) a else b
-        val read = ToolCallView(
-            "k1", "run_command", MockData.DEV_WEB_01, "web-01 (nginx)", "du -sh /var/log/* | sort -rh | head -5", "{\"command\":\"du -sh /var/log/* | sort -rh | head -5\"}",
-            RiskLevel.READ, listOf(t("只读命令：du、sort、head", "Read-only commands: du, sort, head")), t("找出占用最大的日志目录", "Find the largest log directories"), null,
-        )
-        val danger = ToolCallView(
-            "k2", "run_command", MockData.DEV_WEB_01, "web-01 (nginx)", "sudo journalctl --vacuum-time=7d", "{\"command\":\"sudo journalctl --vacuum-time=7d\",\"timeout_s\":120}",
-            RiskLevel.DANGEROUS,
-            listOf(t("sudo 提权执行", "Runs with sudo"), t("journalctl --vacuum-time 会删除日志文件", "journalctl --vacuum-time deletes log files")),
-            t("清理 7 天前的系统日志，预计释放约 2.8G", "Remove journal entries older than 7 days, freeing about 2.8G"), null,
-        )
-        val shot = ToolCallView(
-            "k0", "screenshot", MockData.DEV_BUILD_MAC, "Build Mac", t("截取屏幕 1", "Capture display 1"), "{\"display\":1}",
-            RiskLevel.READ, emptyList(), t("了解当前屏幕内容", "See what is on screen"), null,
-        )
-        return ConversationUi(
-            id = "c1",
-            title = t("web-01 磁盘快满了，帮我清理一下", "web-01 is almost out of disk, please clean up"),
-            providerId = 1u,
-            modelId = "glm-5.2",
-            mode = AiMode.CONFIRM_DANGEROUS,
-            running = true,
-            step = 3,
-            promptTokens = 18_234,
-            completionTokens = 1_320,
-            items = listOf(
-                ChatItem.User(
-                    "u1", t("磁盘快满了，帮我清理一下", "It is almost out of disk, please clean up"),
-                    listOf(
-                        cn.lemonit.galaxy.core.bridge.ContextRef(cn.lemonit.galaxy.core.bridge.ContextRefKind.DEVICE, "", MockData.DEV_WEB_01, "web-01 (nginx)"),
-                        cn.lemonit.galaxy.core.bridge.ContextRef(cn.lemonit.galaxy.core.bridge.ContextRefKind.FOLDER, MockData.DEV_WEB_01, "/var/log", "log"),
-                    ),
-                ),
-                ChatItem.Assistant(
-                    "a1", t("好的，我先看一下 **web-01** 的磁盘使用情况。根分区已用 `87%`。", "Sure. The root filesystem on **web-01** is `87%` full."),
-                    t("用户想释放磁盘空间。先用只读命令看分区使用率。", "The user wants to free disk space."), false,
-                ),
-                ChatItem.Tool(
-                    "k1", read, false, ToolPhase.DONE,
-                    "3.2G\t/var/log/journal\n412M\t/var/log/nginx\n96M\t/var/log/syslog.1\n18M\t/var/log/apt\n4.0M\t/var/log/auth.log\n",
-                    ToolResultView(true, t("完成，退出码 0", "Done, exit code 0"), "", null, false), null,
-                ),
-                ChatItem.Tool("k0", shot, false, ToolPhase.DONE, "", ToolResultView(true, t("完成", "Done"), "", image, false), null),
-                ChatItem.Assistant(
-                    "a2",
-                    t(
-                        "systemd 日志占了 **3.2G**。建议只保留最近 7 天：\n\n- 释放约 2.8G\n- 不影响正在运行的服务",
-                        "The systemd journal uses **3.2G**. I suggest keeping only the last 7 days:\n\n- Frees about 2.8G\n- Running services are not affected",
-                    ).replace("\n\n- ", "\n\n| ${t("目录", "Folder")} | ${t("大小", "Size")} |\n|---|---|\n| /var/log/journal | 3.2G |\n| /var/log/nginx | 412M |\n\n```bash\nsudo journalctl --vacuum-time=7d\n```\n\n- ").let { it },
-                    null, false,
-                ),
-                ChatItem.Tool("k2", danger, true, ToolPhase.AWAITING, "", null, null),
-            ),
-        )
-    }
-
-    fun conversationLater(zh: Boolean): ConversationUi {
-        fun t(a: String, b: String) = if (zh) a else b
-        val base = conversation(zh, null)
-        val danger = (base.items.last() as ChatItem.Tool)
-        return base.copy(
-            items = base.items.dropLast(1) + listOf(
-                danger.copy(phase = ToolPhase.RUNNING, decision = ApprovalDecision.AllowOnce, needsApproval = true),
-                ChatItem.Secret("s1", t("web-01 上 sudo 需要密码", "sudo on web-01 needs a password"), MockData.DEV_WEB_01, false),
-                ChatItem.Ask("q1", t("要不要顺便清理 Docker 不再使用的镜像？", "Also remove unused Docker images?"), listOf(t("清理", "Remove them"), t("不用了", "No thanks")), null),
-                ChatItem.Error("e1", t("模型网关超时，正在重试", "Model gateway timed out, retrying")),
-            ),
-        )
-    }
-
-    val user = UserInfo(3u, "alice", "Alice Chen", true, true)
+    val user = UserInfo(3u, "alice", "Alice Chen", true)
     val server = ServerInfo("galaxy.example.com:7443#sha256-q3Vb1oX9mH2c7uY0kN4tLwR8zPaF5sDgE6jK1lQ2xYc", "LemonGalaxy", "0.1.0")
 
     val path = PathInfo(PathKind.LAN, 3u, "192.168.1.31:51820")

@@ -51,13 +51,6 @@ internal sealed class RealClient : ICoreClient
     public Task<UpdateInfo?> CheckUpdate(string component, string platform, string arch, string current) => c.CheckUpdate(component, platform, arch, current);
     public void DownloadUpdate(UpdateInfo info, string dest, TransferListener listener) => c.DownloadUpdate(info, dest, listener);
 
-    public Task<AiModels> AiModels() => c.AiModels();
-    public async Task<ICoreConversation> NewConversation(ConversationConfig config, AgentListener listener) => new RealConversation(await c.NewConversation(config, listener));
-    public Task<ActivityItem[]> AccountActivity(uint limit) => c.AccountActivity(limit);
-    public ConversationSummary[] ListConversations() => c.ListConversations();
-    public async Task<ICoreConversation> OpenConversation(string id, ConversationConfig? config, AgentListener listener) => new RealConversation(await c.OpenConversation(id, config, listener));
-    public void DeleteConversation(string id) => c.DeleteConversation(id);
-
     public ushort McpDefaultPort() => GalaxyFfiMethods.McpDefaultPort();
     public Task<McpStatus> McpStart(McpConfig config, McpListener listener) => c.McpStart(config, listener);
     public void McpStop() => c.McpStop();
@@ -249,25 +242,6 @@ internal sealed class RealForward : ICorePortForward
     public RealForward(PortForward forward) { p = forward; }
     public ushort LocalPort() => p.LocalPort();
     public void Stop() => p.Stop();
-}
-
-internal sealed class RealConversation : ICoreConversation
-{
-    private readonly AgentConversation c;
-    public RealConversation(AgentConversation conversation) { c = conversation; }
-    public string Id() => c.Id();
-    public string Title() => c.Title();
-    public void Send(string text) => c.Send(text);
-    public void SendWithRefs(string text, ContextRef[] refs) => c.SendWithRefs(text, refs);
-    public void SetModel(ulong providerId, string modelId) => c.SetModel(providerId, modelId);
-    public ConversationModel Model() => c.Model();
-    public void Decide(string callId, ApprovalDecision decision) => c.Decide(callId, decision);
-    public void Answer(string questionId, string answer) => c.Answer(questionId, answer);
-    public void ProvideSecret(string requestId, string secret) => c.ProvideSecret(requestId, secret);
-    public void SetMode(AiMode mode, uint? trustMinutes) => c.SetMode(mode, trustMinutes);
-    public void Stop() => c.Stop();
-    public void SetForeground(bool foreground) => c.SetForeground(foreground);
-    public AgentMessage[] Messages() => c.Messages();
 }
 
 internal sealed class RealScreen : ITermScreen

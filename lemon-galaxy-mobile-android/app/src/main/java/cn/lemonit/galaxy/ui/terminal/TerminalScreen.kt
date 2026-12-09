@@ -7,6 +7,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -78,6 +83,10 @@ import cn.lemonit.galaxy.ui.components.IosSheet
 import cn.lemonit.galaxy.ui.components.IosTextField
 import cn.lemonit.galaxy.ui.components.ListRow
 import cn.lemonit.galaxy.ui.components.PageMargin
+import cn.lemonit.galaxy.ui.components.relativeTime
+import cn.lemonit.galaxy.ui.components.separatorInset
+import cn.lemonit.galaxy.ui.components.SwipeActionsRow
+import cn.lemonit.galaxy.ui.components.SwipeAction
 import cn.lemonit.galaxy.ui.components.StatusDot
 import cn.lemonit.galaxy.ui.components.glass
 import cn.lemonit.galaxy.ui.icons.Glyphs
@@ -124,9 +133,8 @@ interface TerminalActions {
     /** 只把片段放进命令行、不回车（改完再执行）。 */
     fun onSnippetInsert(snippet: VaultData.Snippet) = Unit
 
-    /** 跳到这台设备 / 主机的文件、AI。 */
+    /** 跳到这台设备 / 主机的文件。 */
     fun onOpenFiles() = Unit
-    fun onOpenAi() = Unit
 }
 
 /**
@@ -147,6 +155,7 @@ fun TerminalScreen(
     mods: ModifierKeys = remember { ModifierKeys() },
     viewRef: TerminalViewRef = remember { TerminalViewRef() },
     showBack: Boolean = true,
+    sessionChoices: List<SessionChoice> = emptyList(),
 ) {
     val active = tabs.firstOrNull { it.id == activeId } ?: tabs.firstOrNull()
     val base = Galaxy.colors
@@ -155,6 +164,20 @@ fun TerminalScreen(
     val chrome = remember(base.accent, darkTerminal) { galaxyColors(Palette.GALAXY, dark = darkTerminal, dynamicAccent = base.accent) }
     var snippetsOpen by remember { mutableStateOf(false) }
     var killing by remember { mutableStateOf<TerminalTabUi?>(null) }
+    // 打开或连上时自动弹键盘（三端统一）：当前标签变了、或它刚连上时
+    val activeConnected = active?.status == TabStatus.Connected
+    LaunchedEffect(active?.id, activeConnected) {
+        if (!activeConnected) return@LaunchedEffect
+        // 等终端控件挂上窗口再要焦点，否则软键盘不弹
+        repeat(20) {
+            val v = viewRef.view
+            if (v != null && v.isAttachedToWindow && v.currentSession === active?.session) {
+                v.post { viewRef.showKeyboard() }
+                return@LaunchedEffect
+            }
+            kotlinx.coroutines.delay(50)
+        }
+    }
     CompositionLocalProvider(LocalGalaxyColors provides chrome) {
         val c = Galaxy.colors
         Column(Modifier.fillMaxSize().background(theme.backgroundColor).imePadding()) {
@@ -166,6 +189,7 @@ fun TerminalScreen(
                 actions = actions,
                 onSnippets = { snippetsOpen = true },
                 onKill = { killing = it },
+                sessionChoices = sessionChoices,
             )
             if (tabs.size > 1) TabStrip(tabs, active?.id, actions)
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -216,6 +240,9 @@ fun TerminalScreen(
     }
 }
 
+/** 终端顶栏标题菜单里的一项会话（终端或远程桌面）。 */
+class SessionChoice(val title: String, val icon: ImageVector, val current: Boolean, val onSelect: () -> Unit)
+
 /** 顶栏：玻璃返回按钮、标题 + 连接路径、会话与 ⋯ 按钮组。 */
 @Composable
 private fun TerminalTopBar(
@@ -226,9 +253,11 @@ private fun TerminalTopBar(
     actions: TerminalActions,
     onSnippets: () -> Unit,
     onKill: (TerminalTabUi) -> Unit,
+    sessionChoices: List<SessionChoice> = emptyList(),
 ) {
     val c = Galaxy.colors
     var menu by remember { mutableStateOf(false) }
+    var titleMenu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -238,13 +267,34 @@ private fun TerminalTopBar(
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                active?.title ?: stringResource(R.string.terminal_title),
-                style = Galaxy.type.headline,
-                color = c.label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // 打开了多个会话（终端 + 远程桌面）时标题可点，弹菜单切换（与 iOS 端一致）
+            val switchable = sessionChoices.size > 1
+            Box {
+                Row(
+                    if (switchable) Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { titleMenu = true } else Modifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        active?.title ?: stringResource(R.string.terminal_title),
+                        style = Galaxy.type.headline,
+                        color = c.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (switchable) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Glyphs.ChevronDown, null, tint = c.secondaryLabel, modifier = Modifier.size(10.dp))
+                    }
+                }
+                if (switchable) {
+                    IosMenu(expanded = titleMenu, onDismissRequest = { titleMenu = false }) {
+                        sessionChoices.forEach { ch ->
+                            IosMenuItem(ch.title, icon = ch.icon, checked = ch.current, onClick = { titleMenu = false; ch.onSelect() })
+                        }
+                    }
+                }
+            }
             PathLine(path, active)
         }
         Spacer(Modifier.width(10.dp))
@@ -261,7 +311,6 @@ private fun TerminalTopBar(
                     IosMenuItem(stringResource(R.string.terminal_input_box), checked = inputBox, onClick = { close(); actions.onToggleInputBox() })
                     IosMenuDivider()
                     IosMenuItem(stringResource(R.string.action_files), icon = Lucide.Folder, onClick = { close(); actions.onOpenFiles() })
-                    IosMenuItem(stringResource(R.string.action_ai), icon = Lucide.Sparkles, onClick = { close(); actions.onOpenAi() })
                     IosMenuDivider()
                     IosMenuItem(stringResource(R.string.terminal_new_session), icon = Glyphs.Plus, onClick = { close(); actions.onNewSession() })
                     if (active != null) {
@@ -464,7 +513,8 @@ private val EXTRA_KEYS: List<XKey> = buildList {
     fKeys.forEachIndexed { i, code -> add(XKey.Code("F${i + 1}", code)) }
 }
 
-/** 底部特殊键条：常驻、横向滚动；Ctrl / Alt 是一次性修饰键（按下高亮）。最左是弹出键盘。 */
+/** 底部特殊键条：常驻、横向滚动；Ctrl / Alt 是一次性修饰键（按下高亮）。最左是弹出 / 收起键盘。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExtraKeysBar(mods: ModifierKeys, ref: TerminalViewRef, onSnippets: () -> Unit = {}, onPaste: () -> Unit = {}) {
     val c = Galaxy.colors
@@ -473,7 +523,13 @@ fun ExtraKeysBar(mods: ModifierKeys, ref: TerminalViewRef, onSnippets: () -> Uni
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.padding(start = 6.dp)) {
-            CircleIconButton(Lucide.Keyboard, stringResource(R.string.terminal_keyboard), ref::showKeyboard, size = 38.dp, iconSize = 20.dp, tint = c.label, background = Color.Transparent)
+            // 键盘弹着时这颗键变成「收起键盘」（与 iOS 端一致）
+            val imeShown = WindowInsets.isImeVisible
+            if (imeShown) {
+                CircleIconButton(Glyphs.ChevronDown, stringResource(R.string.terminal_keyboard_hide), ref::hideKeyboard, size = 38.dp, iconSize = 18.dp, tint = c.label, background = Color.Transparent)
+            } else {
+                CircleIconButton(Lucide.Keyboard, stringResource(R.string.terminal_keyboard), ref::showKeyboard, size = 38.dp, iconSize = 20.dp, tint = c.label, background = Color.Transparent)
+            }
         }
         Row(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 2.dp, end = 10.dp),
@@ -623,20 +679,27 @@ fun SessionsPanel(
                     remote == null -> Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) { ActivityIndicator(size = 20.dp) }
                     remote.none { it.id !in openRemoteIds } -> ListRow(stringResource(R.string.terminal_no_remote_sessions), titleColor = c.secondaryLabel)
                     else -> remote.filter { it.id !in openRemoteIds }.forEach { r ->
-                        ListRow(
-                            r.title,
-                            subtitle = "${r.id}  ·  " + stringResource(if (r.attached) R.string.terminal_attached_elsewhere else R.string.terminal_detached_state),
-                            subtitleStyle = Galaxy.type.footnote.copy(fontFamily = FontFamily.Monospace),
-                            leading = { SessionDot(if (r.attached) c.warning else c.offline) },
-                            leadingWidth = 30.dp,
-                            onClick = { onAttach(r.id) },
-                            trailing = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    CircleIconButton(Glyphs.XMark, stringResource(R.string.terminal_kill), { killing = r }, size = 28.dp, iconSize = 11.dp, tint = c.red)
-                                    IosButton(stringResource(R.string.terminal_attach), { onAttach(r.id) }, style = ButtonStyle.Gray, size = ButtonSize.Mini, fullWidth = false)
-                                }
-                            },
-                        )
+                        // 左滑也能结束（与 iOS 端一致）；副标题带创建时间
+                        SwipeActionsRow(
+                            modifier = Modifier.separatorInset(PageMargin + 30.dp + 14.dp),
+                            trailing = listOf(SwipeAction(stringResource(R.string.terminal_kill), Lucide.CircleX, c.red) { killing = r }),
+                        ) {
+                            ListRow(
+                                r.title,
+                                subtitle = "${r.id}  ·  " + stringResource(if (r.attached) R.string.terminal_attached_elsewhere else R.string.terminal_detached_state) +
+                                    "  ·  " + relativeTime(r.createdAt),
+                                subtitleStyle = Galaxy.type.footnote.copy(fontFamily = FontFamily.Monospace),
+                                leading = { SessionDot(if (r.attached) c.warning else c.offline) },
+                                leadingWidth = 30.dp,
+                                onClick = { onAttach(r.id) },
+                                trailing = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        CircleIconButton(Glyphs.XMark, stringResource(R.string.terminal_kill), { killing = r }, size = 28.dp, iconSize = 11.dp, tint = c.red)
+                                        IosButton(stringResource(R.string.terminal_attach), { onAttach(r.id) }, style = ButtonStyle.Gray, size = ButtonSize.Mini, fullWidth = false)
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }

@@ -3,6 +3,7 @@ import { display, window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { app } from '../model/AppModel';
 import { prefs } from '../model/Prefs';
+import { transfers } from '../model/Transfers';
 import { theme, Density } from '../theme/Theme';
 import { i18nState } from '../core/I18n';
 
@@ -19,6 +20,8 @@ export default class EntryAbility extends UIAbility {
     }
     theme.dark = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     app.init(this.context);
+    // 传输列表不持久化：上次下到应用里、还没导出的文件已经没有入口，启动时清掉
+    transfers.purgeStale();
     this.applyLaunchOptions(want);
   }
 
@@ -69,8 +72,8 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
-    // 应用锁：从后台回来要先解锁（离开不到 2 秒的不算，比如系统弹框）
-    if (prefs.appLock && this.backgroundAt > 0 && Date.now() - this.backgroundAt > 2000) {
+    // 应用锁：从后台回来要先解锁（离开不到 2 秒的不算，比如系统弹框）；只在已登录时上锁
+    if (prefs.appLock && app.signedIn && this.backgroundAt > 0 && Date.now() - this.backgroundAt > 2000) {
       app.locked = true;
     }
     this.backgroundAt = 0;

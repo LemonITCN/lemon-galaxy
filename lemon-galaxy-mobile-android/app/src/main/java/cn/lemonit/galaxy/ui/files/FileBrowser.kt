@@ -55,14 +55,48 @@ data class FileBrowserState(
     val visible: List<FileEntry>
         get() {
             val list = entries.filter { showHidden || !it.name.startsWith(".") }
+            // 名称按自然顺序（file2 在 file10 前），大小或时间相同时再按名称排（与 iOS 端一致）
+            val byName = Comparator<FileEntry> { a, b -> naturalCompare(a.name, b.name) }
             val cmp: Comparator<FileEntry> = when (sort) {
-                SortKey.NAME -> compareBy { it.name.lowercase() }
-                SortKey.SIZE -> compareBy { it.size }
-                SortKey.MODIFIED -> compareBy { it.modifiedAt }
+                SortKey.NAME -> byName
+                SortKey.SIZE -> compareBy<FileEntry> { it.size }.then(byName)
+                SortKey.MODIFIED -> compareBy<FileEntry> { it.modifiedAt }.then(byName)
             }
             val ordered = if (descending) cmp.reversed() else cmp
             return list.sortedWith(compareBy<FileEntry> { if (it.kind == FileKind.DIR) 0 else 1 }.then(ordered))
         }
+}
+
+/**
+ * 自然顺序比较（近似 iOS localizedStandardCompare）：忽略大小写，连续数字按数值比较。
+ */
+fun naturalCompare(a: String, b: String): Int {
+    var i = 0
+    var j = 0
+    while (i < a.length && j < b.length) {
+        val ca = a[i]
+        val cb = b[j]
+        if (ca.isDigit() && cb.isDigit()) {
+            var ie = i
+            while (ie < a.length && a[ie].isDigit()) ie++
+            var je = j
+            while (je < b.length && b[je].isDigit()) je++
+            val na = a.substring(i, ie).trimStart('0')
+            val nb = b.substring(j, je).trimStart('0')
+            if (na.length != nb.length) return na.length - nb.length
+            val c = na.compareTo(nb)
+            if (c != 0) return c
+            i = ie
+            j = je
+        } else {
+            val c = ca.lowercaseChar().compareTo(cb.lowercaseChar())
+            if (c != 0) return c
+            i++
+            j++
+        }
+    }
+    val rest = (a.length - i) - (b.length - j)
+    return if (rest != 0) rest else a.compareTo(b)
 }
 
 /** 一个远端文件浏览器（设备走 PeerSession.files()，SSH 主机走 SFTP）。 */

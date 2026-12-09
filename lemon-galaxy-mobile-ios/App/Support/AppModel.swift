@@ -4,70 +4,79 @@ import UIKit
 import GalaxyKit
 
 enum MainTab: String, CaseIterable, Identifiable {
-    case hosts, ai, settings
+    case hosts, settings
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .hosts: return "server.rack"
-        case .ai: return "sparkles"
         case .settings: return "gearshape"
         }
     }
     var titleKey: String { "nav." + rawValue }
 }
 
-/// 主机页导航栈上压的页面：主机页「更多」里的凭据 / 片段 / 已知主机，以及 iPhone 上从主机进入的文件浏览
-enum HostsRoute: Hashable {
+/// 压栈打开的整页（与安卓 Route 对应）：凭据 / 片段 / 已知主机、文件浏览、传输、条目编辑器。
+/// 压在哪一摞由 AppModel.push 按当前所在决定：会话里（终端 / 远程桌面）压在会话上面，返回回到会话；
+/// iPad 不在会话里时进右栏；iPhone 压进主机页。
+enum AppRoute: Hashable {
     case credentials, snippets, knownHosts
     case files(RemoteTarget)
+    case transfers
+    case editor(EditorTarget)
 
     var filesTarget: RemoteTarget? {
         if case .files(let t) = self { return t }
         return nil
     }
+
+    var isVault: Bool {
+        switch self {
+        case .credentials, .snippets, .knownHosts: return true
+        default: return false
+        }
+    }
 }
 
-/// 应用的根状态：账号（内核）、AI、传输、打开中的会话、导航与提示。
+typealias HostsRoute = AppRoute
+
+/// 应用的根状态：账号（内核）、传输、打开中的会话、导航与提示。
 @MainActor
 final class AppModel: ObservableObject {
     let settings: AppSettings
     let account: GalaxyAccount
-    let ai: AgentHub
     let transfers: TransferCenter
     let sessions: SessionStore
 
     @Published var tab: MainTab = .hosts
-    /// iPhone：会话全屏层是否展开（收起后会话照常运行）
-    @Published var sessionsShown = false
+    /// 会话（终端 / 远程桌面）是否显示：iPhone 是全屏层（收起后会话照常运行），iPad 是右栏。
+    /// 每次重新显示时清掉上次压在会话上面的页面
+    @Published var sessionsShown = false {
+        didSet { if sessionsShown && !oldValue { sessionPath = [] } }
+    }
     @Published var toast: Toast?
     /// SSH 认证要用户回答的问题（排队，一次弹一个）
     @Published private(set) var secretQueue: [SecretRequest] = []
-    /// 新建 AI 对话（预先放进输入框的引用，如从主机页点「AI」）
-    @Published var newChatRefs: [ContextRef]?
-    /// AI 页要打开的对话
-    @Published var openConversationId: String?
-    /// iPad 三栏：右侧显示的对话（nil 时是新对话）
-    @Published var aiSelection: AIRoute?
-    /// 主机页的导航栈（iPhone 是主机标签；iPad 是三栏的中栏）
-    @Published var hostsPath: [HostsRoute] = [] {
-        didSet { releaseClosedFiles(Set(oldValue.compactMap(\.filesTarget)).union(filesTarget.map { [$0] } ?? [])) }
+    /// iPhone 主机页的导航栈（iPad 的主机页只有列表，点开的进右栏 detailPath）
+    @Published var hostsPath: [AppRoute] = [] {
+        didSet { releaseClosedFiles(oldValue) }
     }
-    /// iPad 三栏：右侧打开着的文件浏览（iPhone 上文件浏览压在主机页的导航栈里）
-    @Published var filesTarget: RemoteTarget? {
-        didSet { releaseClosedFiles(Set(hostsPath.compactMap(\.filesTarget)).union(oldValue.map { [$0] } ?? [])) }
+    /// iPad 三栏：右栏（不在会话里时）压的页面；空时显示「选择左侧的一项」
+    @Published var detailPath: [AppRoute] = [] {
+        didSet { releaseClosedFiles(oldValue) }
     }
-    /// 当前是不是 iPad 三栏布局（MainView 按尺寸类别设置）：决定文件浏览放在哪里，切换时把打开着的文件浏览搬过去
+    /// 压在会话上面的页面（从终端 / 远程桌面进文件等）：返回回到会话
+    @Published var sessionPath: [AppRoute] = [] {
+        didSet { releaseClosedFiles(oldValue) }
+    }
+    /// 当前是不是 iPad 三栏布局（MainView 按尺寸类别设置）：切换时把主机页压着的页面在 iPhone 栈与右栏之间搬过去
     var splitLayout = false {
         didSet {
             guard splitLayout != oldValue else { return }
             if splitLayout {
-                if let t = hostsPath.compactMap(\.filesTarget).last {
-                    filesTarget = t
-                    hostsPath.removeAll { $0.filesTarget != nil }
-                }
-            } else if let t = filesTarget {
-                hostsPath = [.files(t)]
-                filesTarget = nil
+                if !hostsPath.isEmpty { detailPath = hostsPath; hostsPath = [] }
+            } else if !detailPath.isEmpty {
+                hostsPath = detailPath
+                detailPath = []
             }
         }
     }
@@ -96,6 +105,9 @@ final class AppModel: ObservableObject {
         let settings = AppSettings()
         self.settings = settings
         Localization.shared.apply(setting: settings.language)
+        // 旧版 AI 对话记录与 AI 偏好：AI 对话已移除，启动时清掉
+        CoreEnvironment.removeLegacyConversations()
+        settings.removeLegacyAiPrefs()
         let forceMock = CoreProvider.wantsMock()
         // 模拟内核不碰钥匙串
         let store: SecureStore = forceMock ? MemorySecureStore() : KeychainStore()
@@ -103,25 +115,19 @@ final class AppModel: ObservableObject {
                                             hostname: AppInfo.deviceName, locale: Localization.shared.strings.pack.coreLocale)
         let account = GalaxyAccount(config: config, store: store, forceMock: forceMock)
         self.account = account
-        ai = AgentHub(client: { account.client }, hosts: { account.hosts })
         transfers = TransferCenter()
         sessions = SessionStore()
-        ai.defaultMode = { settings.defaultAiMode }
         sessions.app = self
         account.secretPresenter = { [weak self] req in self?.secretQueue.append(req) }
-        account.onLoggedIn = { [weak self] in
-            guard let self else { return }
-            Task { await self.ai.loadModels() }
-        }
         account.onLoggedOut = { [weak self] in
             guard let self else { return }
             self.sessions.closeAll()
-            self.ai.reset()
             self.transfers.cancelAll()
             self.sessionsShown = false
             self.tab = .hosts
             self.hostsPath = []
-            self.filesTarget = nil
+            self.detailPath = []
+            self.sessionPath = []
             self.qrLogin = nil
             self.pendingQrLogin = nil
         }
@@ -249,25 +255,68 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 打开终端：设备上有保留的会话时先问要不要接续
+    /// 打开终端（与安卓 openTerminal 一致）：
+    /// - ask 为真（默认，主机页 / 文件页 / 设备详情进来）：本机已有这个目标的标签就直接切过去；
+    ///   设备终端在本机没有标签、且设置里开着「询问接续」时，先查设备上保留的会话（最多等 4 秒），
+    ///   有就弹接续面板，没有、查询失败或超时都直接新开。
+    /// - ask 为假（「新建会话」）：不问接续，也不切到已有标签，总是新开一个。
+    /// - attach 不为空：接续那个远端会话；本机已有标签接着它时直接切过去。
     func openTerminal(_ t: RemoteTarget, attach: TerminalSessionInfo? = nil, ask: Bool = true) {
-        if attach == nil, ask, settings.askResumeTerminal, case .device(let id) = t {
-            Task {
-                do {
-                    let p = try await account.peer(id)
-                    let kept = try await p.session.listTerminals().filter { !$0.attached && !sessions.isOpen(remoteSessionId: $0.id) }
-                    if kept.isEmpty {
-                        presentTerminal(t, attach: nil)
-                    } else {
-                        resumeChoice = ResumeChoice(target: t, sessions: kept)
-                    }
-                } catch {
-                    showError(error)
-                }
+        if let attach {
+            if let existing = terminal(remoteSessionId: attach.id) {
+                showSession(existing.id)
+            } else {
+                presentTerminal(t, attach: attach)
             }
             return
         }
-        presentTerminal(t, attach: attach)
+        guard ask else {
+            presentTerminal(t, attach: nil)
+            return
+        }
+        if let existing = sessions.items.first(where: { if case .terminal(let s) = $0 { return s.target == t }; return false }) {
+            showSession(existing.id)
+            return
+        }
+        guard settings.askResumeTerminal, case .device(let id) = t else {
+            presentTerminal(t, attach: nil)
+            return
+        }
+        Task {
+            var settled = false
+            let timeout = Task {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard !settled, !Task.isCancelled else { return }
+                settled = true
+                presentTerminal(t, attach: nil)
+            }
+            let kept: [TerminalSessionInfo]
+            do {
+                let p = try await account.peer(id)
+                kept = try await p.session.listTerminals()
+            } catch {
+                kept = []
+            }
+            guard !settled else { return }
+            settled = true
+            timeout.cancel()
+            if kept.isEmpty {
+                presentTerminal(t, attach: nil)
+            } else {
+                resumeChoice = ResumeChoice(target: t, sessions: kept)
+            }
+        }
+    }
+
+    private func terminal(remoteSessionId: String) -> SessionItem? {
+        sessions.items.first { if case .terminal(let s) = $0 { return s.remoteSessionId == remoteSessionId }; return false }
+    }
+
+    /// 切到某个打开中的会话并显示（清掉压在会话上面的页面）
+    func showSession(_ id: String) {
+        sessions.activeId = id
+        sessionPath = []
+        sessionsShown = true
     }
 
     struct ResumeChoice: Identifiable {
@@ -280,6 +329,7 @@ final class AppModel: ObservableObject {
     private func presentTerminal(_ t: RemoteTarget, attach: TerminalSessionInfo?) {
         let s = TerminalSession(app: self, target: t, title: targetName(t))
         sessions.add(.terminal(s))
+        sessionPath = []
         sessionsShown = true
         s.start(attach: attach?.id)
     }
@@ -290,38 +340,77 @@ final class AppModel: ObservableObject {
         DockColors.accent = a.accent
         DockColors.onAccent = a.text
         if let existing = sessions.remote(for: deviceId) {
-            sessions.activeId = existing.id
-            sessionsShown = true
+            showSession(existing.id)
             return
         }
         let platform = account.device(deviceId)?.platform ?? account.assistPlatform(deviceId) ?? .windows
         let s = RemoteSession(app: self, deviceId: deviceId, title: account.deviceName(deviceId), platform: platform)
         sessions.add(.remote(s))
+        sessionPath = []
         sessionsShown = true
         s.start()
     }
 
-    /// 打开某台设备 / 主机的文件：切到主机页，iPhone 压进主机页的导航栈，iPad 放到右栏
-    func openFiles(_ t: RemoteTarget) {
-        tab = .hosts
-        sessionsShown = false
-        if splitLayout {
-            filesTarget = t
-        } else {
-            hostsPath = [.files(t)]
+    // MARK: 压栈（就地打开整页，返回回到原处）
+
+    /// 当前所在的那一摞：会话显示着 → 会话上面；iPad → 右栏；iPhone → 主机页
+    private enum Stack { case session, detail, hosts }
+
+    private var currentStack: Stack {
+        if sessionsShown && !sessions.items.isEmpty { return .session }
+        return splitLayout ? .detail : .hosts
+    }
+
+    /// 就地压一页（与安卓 Navigator.push 一致：和栈顶相同就不重复压）。
+    /// 在会话里调用时压在会话上面，返回回到终端 / 远程桌面；iPad 不在会话里时进右栏（顺带切到主机标签）；iPhone 压进主机页。
+    func push(_ route: AppRoute) {
+        switch currentStack {
+        case .session:
+            if sessionPath.last != route { sessionPath.append(route) }
+        case .detail:
+            tab = .hosts
+            if detailPath.last != route { detailPath.append(route) }
+        case .hosts:
+            tab = .hosts
+            if hostsPath.last != route { hostsPath.append(route) }
         }
     }
 
-    func openAI(_ targets: [AgentTarget]) {
-        let wasCovered = sessionsShown
-        tab = .ai
-        sessionsShown = false
-        // 全屏层收起的动画结束后再弹新建对话，否则弹不出来
-        DispatchQueue.main.asyncAfter(deadline: .now() + (wasCovered ? 0.6 : 0.05)) { [weak self] in
-            guard let self else { return }
-            self.newChatRefs = targets.map { ContextRef.agentTarget($0, label: self.account.hosts.targetName($0)) }
+    /// 换掉栈顶（栈空时等于 push）。保管库页之间互相切换用（栈顶已经是保管库页时替换，与安卓一致）
+    func replaceTop(_ route: AppRoute) {
+        switch currentStack {
+        case .session: if !sessionPath.isEmpty { sessionPath.removeLast() }
+        case .detail: if !detailPath.isEmpty { detailPath.removeLast() }
+        case .hosts: if !hostsPath.isEmpty { hostsPath.removeLast() }
         }
+        push(route)
     }
+
+    /// 打开保管库页（凭据 / 片段 / 已知主机）：栈顶已经是保管库页时替换
+    func openVault(_ route: AppRoute) {
+        let top: AppRoute?
+        switch currentStack {
+        case .session: top = sessionPath.last
+        case .detail: top = detailPath.last
+        case .hosts: top = hostsPath.last
+        }
+        if top?.isVault == true { replaceTop(route) } else { push(route) }
+    }
+
+    /// iPad 主机列表里要高亮的目标（与安卓 selectedKey 一致）：右栏当前显示的终端 / 文件 / 远程桌面对应的设备或 SSH 主机
+    var selectedTarget: RemoteTarget? {
+        if sessionsShown, let item = sessions.active {
+            if let top = sessionPath.last { return top.filesTarget }
+            return item.target
+        }
+        return detailPath.last?.filesTarget
+    }
+
+    /// 打开某台设备 / 主机的文件：就地压栈（从终端 / 远程桌面进来时压在会话上面，返回回到会话）
+    func openFiles(_ t: RemoteTarget) { push(.files(t)) }
+
+    /// 打开条目编辑器（整页；iPad 在右栏）
+    func openEditor(_ e: EditorTarget) { push(.editor(e)) }
 
     /// RDP 主机：交给微软 Windows App（rdp:// 链接，不带密码）。经设备转发时先弹提示与「停止转发」
     func openRdp(_ hostId: String) {
@@ -365,16 +454,14 @@ final class AppModel: ObservableObject {
         account.release(t)
     }
 
-    /// 打开着的文件浏览的目标
+    /// 打开着的文件浏览的目标（三摞里的都算）
     private var openFileTargets: Set<RemoteTarget> {
-        var s = Set(hostsPath.compactMap(\.filesTarget))
-        if let filesTarget { s.insert(filesTarget) }
-        return s
+        Set((hostsPath + detailPath + sessionPath).compactMap(\.filesTarget))
     }
 
-    /// 文件浏览关掉了（返回、换目标、切布局）：没别的界面在用就断开
-    private func releaseClosedFiles(_ before: Set<RemoteTarget>) {
-        for t in before.subtracting(openFileTargets) { releaseIfUnused(t) }
+    /// 某一摞变了（返回、换目标、切布局）：原来在里面、现在哪摞都没有的文件浏览，没别的界面在用就断开
+    private func releaseClosedFiles(_ before: [AppRoute]) {
+        for t in Set(before.compactMap(\.filesTarget)).subtracting(openFileTargets) { releaseIfUnused(t) }
     }
 
     // MARK: 扫码确认登录
@@ -420,8 +507,7 @@ final class AppModel: ObservableObject {
     func scenePhaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
-            // 切后台：AI 任务暂停（ai-agent.md 第 1 节）；远程画面停解码
-            ai.setForeground(false)
+            // 切后台：远程画面停解码
             sessions.setForeground(false)
             account.setLanDiscovery(false)
             if settings.appLock, account.phase == .main {
@@ -430,7 +516,6 @@ final class AppModel: ObservableObject {
                 qrLogin = nil
             }
         case .active:
-            ai.setForeground(true)
             sessions.setForeground(true)
             if tab == .hosts, account.phase == .main { account.setLanDiscovery(true) }
         default:
@@ -474,6 +559,17 @@ final class SessionStore: ObservableObject {
 
     var active: SessionItem? { items.first { $0.id == activeId } ?? items.last }
 
+    /// 列表里的顺序（侧栏、会话面板，与安卓一致）：先远程桌面后终端，各自按打开顺序
+    var ordered: [SessionItem] {
+        items.filter { if case .remote = $0 { return true }; return false }
+            + items.filter { if case .terminal = $0 { return true }; return false }
+    }
+
+    /// 关闭某个会话（会话面板、侧栏长按）：终端只断开（设备保留会话），SSH 直接结束；远程桌面断开（与安卓 closeSession 一致）
+    func closeFromList(_ item: SessionItem) {
+        if case .terminal(let t) = item { close(item.id, kill: t.isSsh) } else { close(item.id) }
+    }
+
     func add(_ item: SessionItem) {
         items.append(item)
         activeId = item.id
@@ -506,7 +602,10 @@ final class SessionStore: ObservableObject {
         case .remote(let r): r.stop()
         }
         if activeId == id { activeId = items.isEmpty ? nil : items[min(i, items.count - 1)].id }
-        if items.isEmpty { app?.sessionsShown = false }
+        if items.isEmpty {
+            app?.sessionsShown = false
+            app?.sessionPath = []
+        }
         app?.releaseIfUnused(item.target)
     }
 

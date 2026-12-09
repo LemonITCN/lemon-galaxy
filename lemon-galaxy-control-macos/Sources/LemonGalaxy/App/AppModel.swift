@@ -6,13 +6,12 @@ import SystemConfiguration
 /// 侧栏分区。文件管理不单独占一个分区：在设备、SSH 主机的「文件」里打开文件标签。
 /// 顺序就是主菜单「显示」里 ⌘1… 的顺序（AppDelegate 按下标编号）。
 enum NavSection: String, CaseIterable, Identifiable {
-    case hosts, forwards, ai, mcp, snippets, local, settings
+    case hosts, forwards, mcp, snippets, local, settings
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .hosts: return "server.rack"
         case .forwards: return "arrow.left.arrow.right"
-        case .ai: return "wand.and.stars"
         case .mcp: return "point.3.connected.trianglepath.dotted"
         case .snippets: return "chevron.left.forwardslash.chevron.right"
         case .local: return "desktopcomputer"
@@ -23,7 +22,7 @@ enum NavSection: String, CaseIterable, Identifiable {
 }
 
 enum HostsListTab: String, CaseIterable { case hosts, credentials, knownHosts }
-enum SettingsPage: String, CaseIterable { case account, general, permissions, appearance, terminal, connection, ai, about }
+enum SettingsPage: String, CaseIterable { case account, general, permissions, appearance, terminal, connection, about }
 enum LocalHostPage: String, CaseIterable { case overview, accounts, assist, events }
 
 /// 界面内的模态卡片（画在主窗口里，不用系统 sheet，这样 selftest 也能离屏渲染出来）
@@ -139,7 +138,6 @@ final class AppModel: ObservableObject {
     @Published var toast: Toast?
 
     let host: LocalHostModel
-    let ai: AIHubModel
     /// 本机 MCP 服务（docs/mcp.md）
     let mcp: MCPModel
     let transfers = TransferQueue()
@@ -178,6 +176,7 @@ final class AppModel: ObservableObject {
         // 模拟内核只存内存；真内核存本机安全存储（临时签名的包存文件不碰钥匙串，见 LocalSecureStore）
         let store: SecureStore = (selfTest || wantsMock) ? MemorySecureStore() : LocalSecureStore(dir: AppModel.dataDir.appendingPathComponent("secrets", isDirectory: true))
         for d in [AppModel.dataDir, AppModel.cacheDir] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        if !selfTest { AppModel.removeLegacyConversations() }
         let config = CoreConfig(dataDir: AppModel.dataDir.path, cacheDir: AppModel.cacheDir.path, logLevel: "info", platform: .macos,
                                 deviceKind: .control, appVersion: AppInfo.version, osVersion: AppInfo.osVersion,
                                 hostname: AppInfo.computerName, locale: Localization.shared.strings.pack.coreLocale)
@@ -186,7 +185,6 @@ final class AppModel: ObservableObject {
         // 被控一侧的远程升级回调：内核初始化后、本机被控服务启动前登记（App/RemoteUpdateHandler.swift）
         RemoteUpdateRequestHandler.register(isMock: ctx.isMock, selfTest: selfTest)
         host = LocalHostModel(selfTest: selfTest)
-        ai = AIHubModel()
         mcp = MCPModel()
         listenerAdapter = adapter
         adapter.model = self
@@ -194,7 +192,6 @@ final class AppModel: ObservableObject {
         if !selfTest {
             SystemPermissions.onMissing = { [weak self] k in MainActor.assumeIsolated { self?.permissionMissing(k) } }
         }
-        ai.app = self
         mcp.app = self
         update.app = self
         if client.restore() { didLogin() }
@@ -204,6 +201,12 @@ final class AppModel: ObservableObject {
     nonisolated static var dataDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("LemonGalaxy", isDirectory: true)
+    }
+
+    /// 旧版内置 AI 保存的对话（数据目录下 conversations/，内核加密存的 *.bin）。
+    /// 内置 AI 已移除，启动时整个删掉；失败（不存在、没权限）忽略
+    nonisolated static func removeLegacyConversations() {
+        try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("conversations", isDirectory: true))
     }
 
     static var cacheDir: URL {
@@ -220,7 +223,6 @@ final class AppModel: ObservableObject {
         reloadVault()
         phase = .main
         attachHostIfReady()
-        ai.reloadSummaries()
         mcp.didLogin()
         Task { try? await client.refreshDevices() }
         if clientState == .online {
@@ -468,7 +470,6 @@ final class AppModel: ObservableObject {
     }
 
     func closeAllTabs() {
-        ai.closeAll()
         for t in tabs { t.close() }
         tabs.removeAll()
         activeTabId = nil
@@ -551,13 +552,6 @@ final class AppModel: ObservableObject {
         let tab = RemoteDesktopModel(app: self, deviceId: deviceId, title: deviceName(deviceId))
         addTab(tab)
         tab.start()
-    }
-
-    /// 从主机页的「AI」入口进来：新对话，输入框里先带上这台设备的引用
-    func openAI(targets: [AgentTarget]) {
-        section = .ai
-        activeTabId = nil
-        ai.newChat(refs: targets.map { ai.ref(for: $0) })
     }
 
     /// RDP 主机：内核准备好地址（设了经由设备时在本机开端口转发），再交给系统里的远程桌面应用（微软 Windows App）。

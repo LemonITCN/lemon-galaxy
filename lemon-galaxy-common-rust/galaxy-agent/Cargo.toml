@@ -1,6 +1,6 @@
 [package]
 name = "galaxy-agent"
-description = "LemonGalaxy AI 智能体：决策循环、工具、权限引擎、命令风险判定、敏感信息遮蔽"
+description = "LemonGalaxy 工具执行引擎（供 MCP）：目标确认、权限档位、命令风险判定、敏感信息遮蔽"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,4 +18,3 @@ tracing.workspace = true
 parking_lot.workspace = true
 uuid.workspace = true
 regex = "1"
-bytes.workspace = true

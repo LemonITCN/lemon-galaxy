@@ -120,6 +120,8 @@ struct DockChip: View {
     var icon: String?
     var selected = false
     var enabled = true
+    /// 文字放不下时换成两行（快捷键的完整文案；与安卓一致），同一行的格子跟着一样高
+    var multiline = false
     let action: () -> Void
 
     private var fg: Color {
@@ -137,13 +139,19 @@ struct DockChip: View {
     private var face: some View {
         HStack(spacing: 4) {
             if let icon { Image(systemName: icon).font(.system(size: 12, weight: .medium)) }
-            Text(label).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.75)
+            if multiline {
+                Text(label).font(.system(size: 12)).lineLimit(2).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(label).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.75)
+            }
         }
         .foregroundStyle(fg)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, multiline ? 8 : 4)
+        .padding(.vertical, multiline ? 6 : 0)
         .frame(maxWidth: .infinity)
-        .frame(height: 36)
-        .background(Capsule().fill(selected && enabled ? DockColors.accent : DockColors.chip))
+        .frame(minHeight: 36, maxHeight: multiline ? .infinity : 36)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(selected && enabled ? DockColors.accent : DockColors.chip))
         .contentShape(Rectangle())
     }
 }
@@ -162,6 +170,8 @@ struct DockGrid<Item, Cell: View>: View {
                         slot(r * columns + c)
                     }
                 }
+                // 同一行等高（有格子换成两行时，其他格子跟着一样高）
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -196,7 +206,7 @@ struct DisplayPanel: View {
             PanelSectionTitle(text: loc("remote.view"))
             viewRow
             if let peer = session.peer {
-                DisplayPathLine(peer: peer, display: session.display, fps: session.fps)
+                DisplayPathLine(peer: peer, display: session.display, fps: session.status == .streaming ? session.fps : nil)
                     .padding(.top, 10)
             }
         }
@@ -204,23 +214,44 @@ struct DisplayPanel: View {
 
     private var displays: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(session.displays.enumerated()), id: \.element.id) { i, d in
-                        let mine = session.myVirtual.contains(d.id)
-                        DisplayCard(index: i, display: d, selected: d.id == session.displayId, mine: mine,
-                                    removing: session.virtualRemoving.contains(d.id),
-                                    onRemove: mine ? { session.removeVirtualDisplay(d.id) } : nil) { actions.pickDisplay(d.id) }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(session.displays.enumerated()), id: \.element.id) { i, d in
+                            let mine = session.myVirtual.contains(d.id)
+                            DisplayCard(index: i, display: d, selected: d.id == session.displayId, mine: mine,
+                                        removing: session.virtualRemoving.contains(d.id),
+                                        onRemove: mine ? { session.removeVirtualDisplay(d.id) } : nil) { actions.pickDisplay(d.id) }
+                                .id(d.id)
+                        }
+                        let quota = session.virtualQuota
+                        if quota.available {
+                            AddVirtualDisplayCard(quota: quota, enabled: !quota.full && !session.virtualAdding, action: onAddVirtual)
+                                .id(Self.addCardId)
+                        }
                     }
-                    let quota = session.virtualQuota
-                    if quota.available {
-                        AddVirtualDisplayCard(quota: quota, enabled: !quota.full && !session.virtualAdding, action: onAddVirtual)
-                    }
+                    .padding(.top, 4)
                 }
-                .padding(.top, 4)
+                // 当前屏幕的卡片滚进可见范围（如刚加好的虚拟屏在横排最右边）；看的是最后一块时连「加虚拟屏」卡片一起露出来（与安卓一致）
+                .onAppear { revealCurrent(proxy) }
+                .onChange(of: session.displayId) { _ in revealCurrent(proxy) }
+                .onChange(of: session.displays.count) { _ in revealCurrent(proxy) }
             }
             if session.displays.count > 1 {
                 Text(loc("remote.swipeHint")).font(.system(size: 11)).foregroundStyle(DockColors.dim)
+            }
+        }
+    }
+
+    private static let addCardId = "add-virtual-display"
+
+    private func revealCurrent(_ proxy: ScrollViewProxy) {
+        guard let current = session.displayId else { return }
+        let revealAdd = session.virtualQuota.available && session.displays.last?.id == current
+        // 等这一帧排好版再滚
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.2)) {
+                if revealAdd { proxy.scrollTo(Self.addCardId) } else { proxy.scrollTo(current) }
             }
         }
     }
@@ -328,7 +359,8 @@ private struct DisplayCard: View {
 private struct DisplayPathLine: View {
     @ObservedObject var peer: PeerConnection
     let display: DisplayInfo?
-    let fps: Int
+    /// 只在出画面时显示帧率（与安卓一致）
+    let fps: Int?
     @Environment(\.loc) private var loc
     @Environment(\.palette) private var p
 
@@ -337,7 +369,7 @@ private struct DisplayPathLine: View {
         var s = PathStyle.label(path.kind, loc)
         if path.kind != .connecting && path.kind != .closed { s += " · " + loc("path.rtt", path.rttMs) }
         if let d = display { s += " · \(d.width)×\(d.height)" }
-        s += " · \(fps) fps"
+        if let fps { s += " · \(fps) fps" }
         return s
     }
 
@@ -373,15 +405,9 @@ struct ShortcutsPanel: View {
 
     private func grid(_ items: [RemoteShortcut]) -> some View {
         DockGrid(items: items, columns: 3) { s in
-            DockChip(label: shortLabel(s)) { session.send(s.events) }
+            // 完整文案，放不下时换两行（与安卓一致）
+            DockChip(label: loc("combo." + s.id), multiline: true) { session.send(s.events) }
         }
-    }
-
-    /// 面板格子窄：去掉文字里括号中的组合键说明（如「强制退出（Cmd+Opt+Esc）」只留「强制退出」）
-    private func shortLabel(_ s: RemoteShortcut) -> String {
-        let full = loc("combo." + s.id)
-        guard let cut = full.firstIndex(where: { $0 == "（" || $0 == "(" }), cut != full.startIndex else { return full }
-        return full[..<cut].trimmingCharacters(in: .whitespaces)
     }
 }
 
@@ -394,6 +420,8 @@ private struct ToolItem: Identifiable {
     var active = false
     var enabled = true
     var recordingSince: Date?
+    /// 文字换成从这个时刻起的计时（底色照常，用于 Mac「更多」里录像中的「工具」格子；与安卓一致）
+    var clockSince: Date?
     var a11y: String?
     /// 断开这类：红字，底色照常
     var destructive = false
@@ -420,7 +448,9 @@ struct MorePanel: View {
             ToolItem(id: "mode", icon: mouse ? "cursorarrow" : "hand.tap", label: loc(mouse ? "remote.modeMouse" : "remote.modeTouch"),
                      active: mouse, action: actions.mouseMode),
             ToolItem(id: "shortcuts", icon: "command", label: loc("remote.shortcuts")) { onPanel(.shortcuts) },
-            ToolItem(id: "tools", icon: "square.grid.2x2", label: loc("remote.tools"), badge: session.isRecording ? DockColors.record : nil) { onPanel(.tools) },
+            ToolItem(id: "tools", icon: "square.grid.2x2", label: loc("remote.tools"),
+                     clockSince: session.isRecording ? session.recordingStartedAt : nil,
+                     a11y: loc("remote.tools"), badge: session.isRecording ? DockColors.record : nil) { onPanel(.tools) },
             ToolItem(id: "disconnect", icon: "xmark.circle", label: loc("remote.disconnect"), destructive: true, action: actions.disconnect),
         ]
     }
@@ -443,7 +473,8 @@ struct ToolsPanel: View {
         if session.supportsPrivacy { list.append(privacy) }
         list.append(record)
         list.append(mouseKeys)
-        if !session.viewOnly { list.append(voicePad) }
+        // 只能查看时也显示（与安卓一致）
+        list.append(voicePad)
         list.append(ToolItem(id: "send", icon: "arrow.up.doc.on.clipboard", label: loc("remote.sendClipboard")) { session.sendClipboard() })
         list.append(ToolItem(id: "get", icon: "arrow.down.doc", label: loc("remote.getClipboard")) { session.fetchClipboard() })
         list.append(ToolItem(id: "files", icon: "folder", label: loc("remote.files"), action: actions.files))
@@ -537,7 +568,7 @@ private struct ToolTile: View {
     }
 
     @ViewBuilder private var label: some View {
-        if let start = tool.recordingSince {
+        if let start = tool.recordingSince ?? tool.clockSince {
             TimelineView(.periodic(from: start, by: 1)) { ctx in
                 Text(RecordingClock.text(since: start, now: ctx.date)).font(.system(size: 11).monospacedDigit())
             }

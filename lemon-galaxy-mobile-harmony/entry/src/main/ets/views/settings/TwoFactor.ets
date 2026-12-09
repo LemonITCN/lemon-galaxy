@@ -1,18 +1,51 @@
 import { pasteboard } from '@kit.BasicServicesKit';
+import { i18n } from '@kit.LocalizationKit';
 import { TotpAuthenticatorJs, TotpSetupJs } from 'libgalaxy.so';
 import { app } from '../../model/AppModel';
-import { theme, Type } from '../../theme/Theme';
+import { theme, Type, Metrics, withAlpha } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
 import { t } from '../../core/I18n';
 import { coreError } from '../../core/Core';
 import { Icon } from '../../components/Icon';
-import { Card, Row1 } from '../../components/Lists';
-import { Field, CapsuleButton, ButtonKind } from '../../components/Controls';
+import { Card, Row1, FieldRow, FormError } from '../../components/Lists';
+import { IosSheet } from '../../components/Dialogs';
+import { ActivityIndicator, CircleIconButton, IosButton, ButtonStyle, ButtonSize } from '../../components/Controls';
+import { relativeTime } from '../../components/Common';
+import { SwipeAction, SwipeActionsRow } from '../../components/Gestures';
 
-function day(ms: number): string {
-  const d = new Date(ms);
-  const p = (n: number): string => (n < 10 ? '0' : '') + n;
-  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+/*
+ * 设置页「两步验证」一节与相关面板（安卓 ui/settings/TwoFactorViews.kt、SettingsDialogs.kt）：
+ * 一个账号可以有多个验证器（每台手机上的验证器 App 各扫一个二维码，登录时任一个的验证码都认）。
+ * 密码、验证码一律在半屏面板里输。
+ */
+
+/** 中等长度的日期（安卓 DateFormat.MEDIUM：2026年12月9日 / Dec 9, 2026）。 */
+function mediumDate(ms: number): string {
+  try {
+    const lang = i18n.System.getAppPreferredLanguage();
+    return new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(new Date(ms));
+  } catch (e) {
+    const d = new Date(ms);
+    return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  }
+}
+
+function authName(a: TotpAuthenticatorJs): string {
+  return a.name.trim().length > 0 ? a.name : t('totp_auth_default_name');
+}
+
+/** 「添加于 日期 · 最近使用 相对时间」或「… · 还没用来登录过」；旧版服务器（没有添加时间）只显示后半句。 */
+function authDetail(a: TotpAuthenticatorJs): string {
+  const used = a.lastUsedAtMs > 0 ? t('totp_auth_last_used', relativeTime(a.lastUsedAtMs)) : t('totp_auth_never_used');
+  if (a.createdAtMs <= 0) {
+    return used;
+  }
+  return t('totp_auth_added', mediumDate(a.createdAtMs)) + ' · ' + used;
+}
+
+/** 只留数字、最多 6 位。 */
+function digits6(v: string): string {
+  return v.replace(new RegExp('[^0-9]', 'g'), '').substring(0, 6);
 }
 
 /** 内核错误码 → 当前语言的文字（其余显示内核给的文字）。 */
@@ -27,7 +60,7 @@ export function totpErrorText(e: Object): string {
 }
 
 /**
- * 两步验证一节（与安卓 / iOS 一致）：状态行 → 每个验证器一行（名字、添加于 · 最近使用、红色删除）→
+ * 两步验证一节：状态行 → 每个验证器一行（名字、添加于 · 最近使用、红色删除）→
  * 添加验证器 → 关闭两步验证（红字）；未开启时只有「开启两步验证」。读失败时一行错误 + 重试。
  */
 @ComponentV2
@@ -38,9 +71,35 @@ export struct TwoFactorSection {
 
   @Builder
   trash(a: TotpAuthenticatorJs) {
-    Icon({ d: Lucide.trash2, iconSize: 19, color: theme.c.red })
-      .padding(6)
-      .onClick(() => this.onRemove(a))
+    CircleIconButton({
+      icon: Lucide.trash2, buttonSize: 32, glyphSize: 16, tint: theme.c.red, bgColor: withAlpha(theme.c.red, 0.12),
+      onTap: () => this.onRemove(a)
+    })
+      .accessibilityText(t('delete'))
+  }
+
+  @Builder
+  authRow(a: TotpAuthenticatorJs) {
+    Row1({
+      title: authName(a),
+      subtitle: authDetail(a),
+      subtitleLines: 2,
+      icon: Lucide.smartphone,
+      iconColor: theme.c.blue,
+      minHeight: 58,
+      hasTrailing: true,
+      trailing: () => {
+        this.trash(a)
+      }
+    })
+  }
+
+  @Builder
+  retry() {
+    IosButton({
+      text: t('retry'), buttonStyle: ButtonStyle.TINTED, buttonSize: ButtonSize.SMALL,
+      onTap: () => app.refreshTotp(true)
+    })
   }
 
   build() {
@@ -52,52 +111,60 @@ export struct TwoFactorSection {
         value: !app.totpOn() ? t('tf_off') : (app.totp.loaded ? t('totp_status_on', app.totp.items.length) : t('tf_on')),
         first: true
       })
-      if (app.totp.loading && !app.totp.loaded && app.totpOn()) {
-        Row() {
-          LoadingProgress().width(22).height(22).color(theme.c.secondaryLabel)
+      if (app.totp.error.length > 0) {
+        Row1({
+          title: app.totp.error,
+          titleColor: theme.c.secondaryLabel,
+          titleLines: 3,
+          icon: Lucide.triangleAlert,
+          plainIcon: true,
+          iconTint: theme.c.orange,
+          hasTrailing: true,
+          trailing: () => { this.retry(); }
+        })
+      } else if (!app.totp.loaded) {
+        if (app.totpOn()) {
+          Row() {
+            ActivityIndicator()
+          }
+          .justifyContent(FlexAlign.Center)
+          .width('100%')
+          .padding({ top: 14, bottom: 14 })
         }
-        .justifyContent(FlexAlign.Center)
-        .width('100%')
-        .padding(12)
-      } else if (app.totp.error.length > 0) {
-        Row({ space: 10 }) {
-          Icon({ d: Lucide.triangleAlert, iconSize: 18, color: theme.c.orange })
-          Text(app.totp.error).fontSize(Type.subheadline).fontColor(theme.c.secondaryLabel).maxLines(3).layoutWeight(1)
-          CapsuleButton({ label: t('retry'), kind: ButtonKind.TINTED, small: true, full: false, onTap: () => app.refreshTotp(true) })
-        }
-        .padding({ left: 16, right: 14, top: 10, bottom: 10 })
-        .width('100%')
       } else {
         ForEach(app.totp.items, (a: TotpAuthenticatorJs) => {
-          Row1({
-            title: a.name.length > 0 ? a.name : t('totp_auth_default_name'),
-            subtitle: t('totp_auth_added', day(a.createdAtMs)) + ' · ' + (a.lastUsedAtMs > 0 ? t('totp_auth_last_used', day(a.lastUsedAtMs)) : t('totp_auth_never_used')),
-            icon: Lucide.smartphone,
-            iconColor: theme.c.blue,
-            hasTrailing: true,
-            trailing: () => {
-              this.trash(a)
-            }
+          // 左滑也能删（iOS TwoFactorViews swipeActions）
+          SwipeActionsRow({
+            trailing: [new SwipeAction(t('delete'), Lucide.trash2, theme.c.red, () => this.onRemove(a))],
+            content: () => { this.authRow(a); }
           })
-        }, (a: TotpAuthenticatorJs) => String(a.id))
+        }, (a: TotpAuthenticatorJs) => String(a.id) + '|' + a.lastUsedAtMs)
       }
       if (app.totpOn()) {
-        Row1({ title: t('totp_add'), titleColor: theme.c.accent, onTap: () => this.onAdd() })
+        Row1({
+          title: t('totp_add'), titleColor: theme.c.accent, icon: Lucide.plus, plainIcon: true, iconTint: theme.c.accent,
+          onTap: () => this.onAdd()
+        })
         Row1({ title: t('totp_disable_title'), titleColor: theme.c.red, onTap: () => this.onDisable() })
       } else {
-        Row1({ title: t('totp_setup_title'), titleColor: theme.c.accent, onTap: () => this.onAdd() })
+        Row1({
+          title: t('totp_setup_title'), titleColor: theme.c.accent, icon: Lucide.plus, plainIcon: true, iconTint: theme.c.accent,
+          onTap: () => this.onAdd()
+        })
       }
     }
   }
 }
 
-/** 添加验证器（未开启时即开启）：二维码 + 密钥（4 位一组、复制、在验证器中打开）+ 名字 + 新验证码 + 已开启时已有验证码。 */
+/**
+ * 添加验证器（第一次开启也用它）：二维码 + 密钥（可复制、可在本机验证器中打开）+ 名字 + 新验证器的验证码，
+ * 已开启时再填一个已有验证器的验证码。验证码不对时只清空对应那一栏。
+ */
 @ComponentV2
 export struct TotpAddSheet {
   @Param wasOn: boolean = false;
   @Event onDone: () => void = () => {};
   @Local setup: TotpSetupJs | null = null;
-  @Local loadError: string = '';
   @Local name: string = '';
   @Local code: string = '';
   @Local current: string = '';
@@ -109,7 +176,7 @@ export struct TotpAddSheet {
     if (c === null) {
       return;
     }
-    c.totpSetup().then((s: TotpSetupJs) => { this.setup = s; }).catch((e: Object) => { this.loadError = totpErrorText(e); });
+    c.totpSetup().then((s: TotpSetupJs) => { this.setup = s; }).catch((e: Object) => { this.error = totpErrorText(e); });
   }
 
   private grouped(secret: string): string {
@@ -120,9 +187,13 @@ export struct TotpAddSheet {
     return out.join(' ');
   }
 
+  private canConfirm(): boolean {
+    return this.setup !== null && this.code.length === 6 && (!this.wasOn || this.current.length === 6);
+  }
+
   private async submit(): Promise<void> {
     const c = app.client;
-    if (c === null || this.busy) {
+    if (c === null || this.busy || !this.canConfirm()) {
       return;
     }
     this.busy = true;
@@ -131,7 +202,9 @@ export struct TotpAddSheet {
       await c.totpAdd(this.code, this.name.trim().length > 0 ? this.name.trim() : null, this.wasOn ? this.current : null);
       app.showToast(this.wasOn ? t('totp_added_toast') : t('totp_enabled_toast'));
       app.refreshTotp(true);
+      this.busy = false;
       this.onDone();
+      return;
     } catch (e) {
       const ce = coreError(e);
       this.error = totpErrorText(e);
@@ -144,84 +217,120 @@ export struct TotpAddSheet {
     this.busy = false;
   }
 
-  build() {
+  @Builder
+  form() {
     Scroll() {
-      Column({ space: 14 }) {
-        Text(this.wasOn ? t('totp_add') : t('totp_setup_title'))
-          .fontSize(Type.headline).fontWeight(FontWeight.Medium).fontColor(theme.c.label)
+      Column() {
         if (this.setup === null) {
-          if (this.loadError.length > 0) {
-            Text(this.loadError).fontSize(Type.subheadline).fontColor(theme.c.red)
-          } else {
-            LoadingProgress().width(32).height(32).color(theme.c.secondaryLabel).margin(30)
+          if (this.error.length === 0) {
+            Row() {
+              ActivityIndicator()
+            }
+            .justifyContent(FlexAlign.Center)
+            .width('100%')
+            .padding(32)
           }
         } else {
-          Text(t('totp_setup_info')).fontSize(Type.footnote).fontColor(theme.c.secondaryLabel).width('100%')
-          Stack() {
-            QRCode(this.setup.otpauthUri).color(Color.Black).backgroundColor(Color.White).width(180).height(180)
+          Row() {
+            Stack() {
+              QRCode(this.setup.otpauthUri).color(Color.Black).backgroundColor(Color.White).width(160).height(160)
+            }
+            .width(184)
+            .height(184)
+            .borderRadius(14)
+            .backgroundColor(Color.White)
+            .accessibilityText(t('totp_qr_desc'))
           }
-          .padding(14)
-          .borderRadius(16)
-          .backgroundColor(Color.White)
-          Row({ space: 8 }) {
-            Text(this.grouped(this.setup.secret))
-              .fontSize(Type.subheadline).fontFamily('monospace').fontColor(theme.c.label)
-              .layoutWeight(1).copyOption(CopyOptions.LocalDevice)
-            Icon({ d: Lucide.copy, iconSize: 19, color: theme.c.accent })
-              .padding(6)
-              .onClick(() => {
+          .justifyContent(FlexAlign.Center)
+          .width('100%')
+          .padding({ top: 8 })
+          Card({ header: t('totp_secret'), headerInfo: t('totp_setup_info'), cardBackground: theme.c.sheetCell }) {
+            Row() {
+              Text(this.grouped(this.setup.secret))
+                .fontSize(Type.headline)
+                .fontWeight(FontWeight.Medium)
+                .fontFamily('monospace')
+                .fontColor(theme.c.label)
+                .copyOption(CopyOptions.LocalDevice)
+            }
+            .width('100%')
+            .padding({ left: Metrics.margin, right: Metrics.margin, top: 14, bottom: 14 })
+            Row1({
+              title: t('copy'), titleColor: theme.c.accent, icon: Lucide.copy, plainIcon: true, iconTint: theme.c.accent,
+              onTap: () => {
                 const s = this.setup;
                 if (s !== null) {
                   pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, s.secret));
                   app.showToast(t('copied'));
                 }
-              })
-          }
-          .padding({ left: 14, right: 8 })
-          .height(48)
-          .width('100%')
-          .borderRadius(14)
-          .backgroundColor(theme.c.tertiaryFill)
-          CapsuleButton({
-            label: t('totp_open_authenticator'), kind: ButtonKind.TINTED, small: true, full: false, icon: Lucide.externalLink,
-            onTap: () => {
-              const s = this.setup;
-              if (s !== null) {
-                app.context?.openLink(s.otpauthUri).catch(() => app.showToast(t('totp_open_failed'), true));
               }
-            }
-          })
-          Field({ text: this.name, placeholder: t('totp_name_placeholder'), icon: Lucide.smartphone, maxLength: 40, onChange: (v: string) => { this.name = v; } })
-          Field({
-            text: this.code, placeholder: t('totp_new_code'), icon: Lucide.shieldCheck, numeric: true, mono: true, maxLength: 6,
-            onChange: (v: string) => { this.code = v; }
-          })
-          if (this.wasOn) {
-            Field({
-              text: this.current, placeholder: t('totp_current_code'), icon: Lucide.keyRound, numeric: true, mono: true, maxLength: 6,
-              onChange: (v: string) => { this.current = v; }
+            })
+            Row1({
+              title: t('totp_open_authenticator'), titleColor: theme.c.accent, icon: Lucide.externalLink, plainIcon: true,
+              iconTint: theme.c.accent,
+              onTap: () => {
+                const s = this.setup;
+                if (s !== null) {
+                  app.context?.openLink(s.otpauthUri).catch(() => app.showToast(t('totp_open_failed'), true));
+                }
+              }
             })
           }
-          if (this.error.length > 0) {
-            Text(this.error).fontSize(Type.footnote).fontColor(theme.c.red).width('100%')
+          Card({ header: t('totp_name'), cardBackground: theme.c.sheetCell }) {
+            FieldRow({
+              value: this.name, placeholder: t('totp_name_placeholder'), maxLength: 40, first: true,
+              onChange: (v: string) => { this.name = v; }
+            })
           }
-          CapsuleButton({
-            label: this.wasOn ? t('totp_add_done') : t('totp_enable'),
-            kind: ButtonKind.FILLED,
-            loading: this.busy,
-            active: this.code.length === 6 && (!this.wasOn || this.current.length === 6),
-            onTap: () => { this.submit(); }
-          })
+          Card({ header: t('totp_new_code'), cardBackground: theme.c.sheetCell }) {
+            FieldRow({
+              value: this.code, placeholder: t('totp_six_digits'), inputType: InputType.Number, maxLength: 6, first: true,
+              onChange: (v: string) => { this.code = digits6(v); },
+              onSubmit: () => { this.submit(); }
+            })
+          }
+          if (this.wasOn) {
+            Card({ header: t('totp_current_code'), cardBackground: theme.c.sheetCell }) {
+              FieldRow({
+                value: this.current, placeholder: t('totp_six_digits'), inputType: InputType.Number, maxLength: 6, first: true,
+                onChange: (v: string) => { this.current = digits6(v); },
+                onSubmit: () => { this.submit(); }
+              })
+            }
+          }
         }
+        if (this.error.length > 0) {
+          Column() {
+            FormError({ text: this.error })
+          }
+          .width('100%')
+          .padding({ top: 12 })
+        }
+        Blank().height(16)
       }
-      .padding({ left: 20, right: 20, top: 8, bottom: 30 })
       .width('100%')
     }
     .scrollBar(BarState.Off)
+    .constraintSize({ maxHeight: app.windowHeight * 0.82 })
+  }
+
+  build() {
+    IosSheet({
+      sheetTitle: this.wasOn ? t('totp_add') : t('totp_setup_title'),
+      hasConfirm: true,
+      confirmEnabled: this.canConfirm(),
+      confirmBusy: this.busy,
+      onClose: () => { if (!this.busy) { this.onDone(); } },
+      onConfirm: () => { this.submit(); },
+      content: () => { this.form(); }
+    })
   }
 }
 
-/** 删除一个验证器 / 关闭两步验证：输任一个验证器的验证码。 */
+/**
+ * 输入一个验证码再执行：删除一个验证器（auth 不为空），或关闭两步验证（删掉全部）。
+ * 验证码不对时清空重填，面板不关。
+ */
 @ComponentV2
 export struct TotpCodeSheet {
   @Param auth: TotpAuthenticatorJs | null = null;
@@ -233,7 +342,7 @@ export struct TotpCodeSheet {
 
   private async submit(): Promise<void> {
     const c = app.client;
-    if (c === null || this.busy) {
+    if (c === null || this.busy || this.code.length !== 6) {
       return;
     }
     this.busy = true;
@@ -248,7 +357,9 @@ export struct TotpCodeSheet {
         app.showToast(t('totp_disabled_toast'));
       }
       app.refreshTotp(true);
+      this.busy = false;
       this.onDone();
+      return;
     } catch (e) {
       this.error = totpErrorText(e);
       this.code = '';
@@ -256,33 +367,53 @@ export struct TotpCodeSheet {
     this.busy = false;
   }
 
-  build() {
-    Column({ space: 14 }) {
-      Text(this.auth !== null ? t('totp_remove_title', this.auth.name.length > 0 ? this.auth.name : t('totp_auth_default_name')) : t('totp_disable_title'))
-        .fontSize(Type.headline).fontWeight(FontWeight.Medium).fontColor(theme.c.label).width('100%')
+  @Builder
+  form() {
+    Column() {
       Text(this.auth !== null ? (this.isLast ? t('totp_remove_last_message') : t('totp_remove_message')) : t('totp_disable_message'))
-        .fontSize(Type.subheadline).fontColor(theme.c.secondaryLabel).width('100%')
-      Field({
-        text: this.code, placeholder: t('totp_any_code'), icon: Lucide.shieldCheck, numeric: true, mono: true, maxLength: 6,
-        onChange: (v: string) => { this.code = v; }
-      })
-      if (this.error.length > 0) {
-        Text(this.error).fontSize(Type.footnote).fontColor(theme.c.red).width('100%')
+        .fontSize(Type.subheadline)
+        .fontColor(theme.c.secondaryLabel)
+        .width('100%')
+        .padding({ left: Metrics.margin + 4, right: Metrics.margin + 4, top: 4 })
+      Card({ header: '', cardBackground: theme.c.sheetCell }) {
+        FieldRow({
+          value: this.code, placeholder: t('totp_any_code'), inputType: InputType.Number, maxLength: 6, first: true,
+          onChange: (v: string) => { this.code = digits6(v); },
+          onSubmit: () => { this.submit(); }
+        })
       }
-      CapsuleButton({
-        label: this.auth !== null ? t('delete') : t('totp_disable'),
-        kind: ButtonKind.DESTRUCTIVE,
-        loading: this.busy,
-        active: this.code.length === 6,
-        onTap: () => { this.submit(); }
-      })
+      if (this.error.length > 0) {
+        Column() {
+          FormError({ text: this.error })
+        }
+        .width('100%')
+        .padding({ top: 8 })
+      }
+      Column() {
+        IosButton({
+          text: this.auth !== null ? t('delete') : t('totp_disable'),
+          buttonStyle: ButtonStyle.DESTRUCTIVE,
+          loading: this.busy,
+          active: this.code.length === 6,
+          onTap: () => { this.submit(); }
+        })
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 20, bottom: 20 })
     }
-    .padding({ left: 20, right: 20, top: 8, bottom: 30 })
     .width('100%')
+  }
+
+  build() {
+    IosSheet({
+      sheetTitle: this.auth !== null ? t('totp_remove_title', authName(this.auth)) : t('totp_disable_title'),
+      onClose: () => { if (!this.busy) { this.onDone(); } },
+      content: () => { this.form(); }
+    })
   }
 }
 
-/** 修改密码（开启两步验证时要验证码）。 */
+/** 修改密码（表单面板）：当前密码、新密码、确认，开了两步验证时再填验证码。 */
 @ComponentV2
 export struct ChangePasswordSheet {
   @Event onDone: () => void = () => {};
@@ -293,7 +424,11 @@ export struct ChangePasswordSheet {
   @Local error: string = '';
   @Local busy: boolean = false;
 
-  private validation(): string {
+  private requireTotp(): boolean {
+    return app.user?.totpEnabled ?? false;
+  }
+
+  private hint(): string {
     if (this.next.length > 0 && this.next.length < 8) {
       return t('password_too_short');
     }
@@ -303,44 +438,70 @@ export struct ChangePasswordSheet {
     return '';
   }
 
+  private ok(): boolean {
+    return this.current.length > 0 && this.next.length >= 8 && this.next === this.confirm &&
+      (!this.requireTotp() || this.totp.length === 6);
+  }
+
   private async submit(): Promise<void> {
     const c = app.client;
-    if (c === null || this.busy) {
+    if (c === null || this.busy || !this.ok()) {
       return;
     }
     this.busy = true;
     this.error = '';
     try {
-      await c.changePassword(this.current, this.next, this.totp.length > 0 ? this.totp : null);
+      await c.changePassword(this.current, this.next, this.requireTotp() ? this.totp : null);
       app.showToast(t('cp_done'));
+      this.busy = false;
       this.onDone();
+      return;
     } catch (e) {
       this.error = coreError(e).message;
     }
     this.busy = false;
   }
 
-  build() {
-    Column({ space: 12 }) {
-      Text(t('settings_change_password')).fontSize(Type.headline).fontWeight(FontWeight.Medium).fontColor(theme.c.label)
-      Field({ text: this.current, placeholder: t('cp_current'), icon: Lucide.lock, secure: true, onChange: (v: string) => { this.current = v; } })
-      Field({ text: this.next, placeholder: t('cp_new'), icon: Lucide.keyRound, secure: true, onChange: (v: string) => { this.next = v; } })
-      Field({ text: this.confirm, placeholder: t('cp_confirm'), icon: Lucide.keyRound, secure: true, onChange: (v: string) => { this.confirm = v; } })
-      if (app.user?.totpEnabled ?? false) {
-        Field({ text: this.totp, placeholder: t('login_totp_code'), icon: Lucide.shieldCheck, numeric: true, mono: true, maxLength: 6, onChange: (v: string) => { this.totp = v; } })
+  @Builder
+  form() {
+    Column() {
+      Card({ header: '', cardBackground: theme.c.sheetCell }) {
+        FieldRow({ value: this.current, placeholder: t('cp_current'), secure: true, first: true, onChange: (v: string) => { this.current = v; } })
       }
-      if (this.validation().length > 0 || this.error.length > 0) {
-        Text(this.error.length > 0 ? this.error : this.validation()).fontSize(Type.footnote).fontColor(theme.c.red).width('100%')
+      Card({ header: '', footer: this.hint(), cardBackground: theme.c.sheetCell }) {
+        FieldRow({ value: this.next, placeholder: t('cp_new'), secure: true, first: true, onChange: (v: string) => { this.next = v; } })
+        FieldRow({ value: this.confirm, placeholder: t('cp_confirm'), secure: true, onChange: (v: string) => { this.confirm = v; } })
       }
-      CapsuleButton({
-        label: t('save'),
-        kind: ButtonKind.FILLED,
-        loading: this.busy,
-        active: this.current.length > 0 && this.next.length >= 8 && this.next === this.confirm,
-        onTap: () => { this.submit(); }
-      })
+      if (this.requireTotp()) {
+        Card({ header: '', cardBackground: theme.c.sheetCell }) {
+          FieldRow({
+            value: this.totp, placeholder: t('login_totp_code'), inputType: InputType.Number, maxLength: 6, mono: true, first: true,
+            onChange: (v: string) => { this.totp = digits6(v); },
+            onSubmit: () => { this.submit(); }
+          })
+        }
+      }
+      if (this.error.length > 0) {
+        Column() {
+          FormError({ text: this.error })
+        }
+        .width('100%')
+        .padding({ top: 12 })
+      }
+      Blank().height(20)
     }
-    .padding({ left: 20, right: 20, top: 8, bottom: 30 })
     .width('100%')
+  }
+
+  build() {
+    IosSheet({
+      sheetTitle: t('settings_change_password'),
+      hasConfirm: true,
+      confirmEnabled: this.ok(),
+      confirmBusy: this.busy,
+      onClose: () => { if (!this.busy) { this.onDone(); } },
+      onConfirm: () => { this.submit(); },
+      content: () => { this.form(); }
+    })
   }
 }

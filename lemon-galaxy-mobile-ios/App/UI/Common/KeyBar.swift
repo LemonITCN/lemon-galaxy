@@ -17,20 +17,33 @@ final class KeyBarView: UIInputView {
     private let scroll = UIScrollView()
     var tint: UIColor = .systemBlue { didSet { refreshToggles() } }
 
-    init(items: [Item], height: CGFloat = 46) {
+    /// [pinned]：固定在最左、不随横向滚动的一项（终端的弹出 / 收起键盘键，与安卓键条一致）；默认没有
+    init(items: [Item], height: CGFloat = 46, pinned: Item? = nil) {
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: height), inputViewStyle: .keyboard)
         allowsSelfSizing = true
         autoresizingMask = .flexibleWidth
         scroll.showsHorizontalScrollIndicator = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
+        var scrollLeading = leadingAnchor
+        if let pinned {
+            let v = makeView(pinned)
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+            NSLayoutConstraint.activate([
+                v.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+                v.centerYAnchor.constraint(equalTo: centerYAnchor),
+                v.heightAnchor.constraint(equalToConstant: height - 10),
+            ])
+            scrollLeading = v.trailingAnchor
+        }
         stack.axis = .horizontal
         stack.spacing = 6
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.leadingAnchor.constraint(equalTo: scrollLeading),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),

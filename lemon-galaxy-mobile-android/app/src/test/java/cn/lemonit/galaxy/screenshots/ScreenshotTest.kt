@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onNodeWithContentDescription
 import cn.lemonit.galaxy.app.AppPermission
+import cn.lemonit.galaxy.app.BiometricStatus
 import cn.lemonit.galaxy.app.PermissionState
 import cn.lemonit.galaxy.app.PermissionStatus
 import cn.lemonit.galaxy.app.QrConfirmState
@@ -47,7 +48,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import cn.lemonit.galaxy.app.ChatItem
 import cn.lemonit.galaxy.app.EntryKind
 import cn.lemonit.galaxy.app.HostItem
 import cn.lemonit.galaxy.app.HostTree
@@ -57,11 +57,6 @@ import cn.lemonit.galaxy.app.Route
 import cn.lemonit.galaxy.app.Tab
 import cn.lemonit.galaxy.app.TargetRef
 import cn.lemonit.galaxy.core.CoreProvider
-import cn.lemonit.galaxy.core.bridge.AgentTarget
-import cn.lemonit.galaxy.core.bridge.AgentTargetKind
-import cn.lemonit.galaxy.core.bridge.AiMode
-import cn.lemonit.galaxy.core.bridge.ApprovalDecision
-import cn.lemonit.galaxy.core.bridge.ConversationConfig
 import cn.lemonit.galaxy.core.bridge.FileEntry
 import cn.lemonit.galaxy.core.bridge.InputEvent
 import cn.lemonit.galaxy.core.bridge.VaultData
@@ -73,17 +68,6 @@ import cn.lemonit.galaxy.data.AppLanguage
 import cn.lemonit.galaxy.data.AppSettings
 import cn.lemonit.galaxy.data.Prefs
 import cn.lemonit.galaxy.data.VideoQuality
-import cn.lemonit.galaxy.ui.ai.ConversationListScreen
-import cn.lemonit.galaxy.ui.ai.ChatActions
-import cn.lemonit.galaxy.ui.ai.ChatScreen
-import cn.lemonit.galaxy.ui.ai.ChatSettings
-import cn.lemonit.galaxy.ui.ai.ComposerSheet
-import cn.lemonit.galaxy.ui.ai.ComposerState
-import cn.lemonit.galaxy.ui.ai.RefSources
-import cn.lemonit.galaxy.app.AiAvailability
-import cn.lemonit.galaxy.app.MentionCandidate
-import cn.lemonit.galaxy.app.Refs
-import cn.lemonit.galaxy.app.mentionCandidates
 import cn.lemonit.galaxy.ui.app.MainRoute
 import cn.lemonit.galaxy.ui.components.Clock
 import cn.lemonit.galaxy.ui.files.FileBrowserActions
@@ -97,6 +81,10 @@ import cn.lemonit.galaxy.ui.hosts.EntryEditorScreen
 import cn.lemonit.galaxy.ui.hosts.FolderAction
 import cn.lemonit.galaxy.ui.hosts.HostActionsContent
 import cn.lemonit.galaxy.ui.hosts.HostKeyDialog
+import cn.lemonit.galaxy.ui.hosts.RdpLaunchSheet
+import cn.lemonit.galaxy.ui.hosts.SecretAskDialog
+import cn.lemonit.galaxy.core.bridge.RdpTarget
+import cn.lemonit.galaxy.ui.terminal.SessionChoice
 import cn.lemonit.galaxy.ui.hosts.HostsActions
 import cn.lemonit.galaxy.ui.hosts.HostsFilter
 import cn.lemonit.galaxy.ui.hosts.HostsScreen
@@ -306,6 +294,21 @@ class ScreenshotTest {
     @Test @Config(qualifiers = PHONE_EN)
     fun hostSheetWakeEnDark() = hostSheet(true, MockData.DEV_RENDER, "host_sheet_wake")
 
+    /** 远程开机：按钮转圈、结果就地显示在按钮下方 */
+    private fun hostSheetWaking(dark: Boolean, waking: Boolean, result: Pair<Boolean, String>?, name: String) = shot(name, dark) {
+        val item = HostTree.items(Fixtures.hosts).first { it is HostItem.Device && it.device.id == MockData.DEV_RENDER }
+        SheetPreview {
+            HostActionsContent(item, onAction = {}, canWake = true, waking = waking, wakeResult = result)
+        }
+    }
+
+    @Test fun hostSheetWakingZhLight() = hostSheetWaking(false, true, null, "host_sheet_waking")
+
+    @Test fun hostSheetWakeSentZhDark() = hostSheetWaking(true, false, true to "已发送开机指令", "host_sheet_wake_sent")
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun hostSheetWakeFailedEnLight() = hostSheetWaking(false, false, false to "No online device on the same network can send the wake packet", "host_sheet_wake_failed")
+
     @Test fun hostSheetZhLight() = hostSheet(false, MockData.DEV_OFFICE_PC, "host_sheet")
 
     @Test @Config(qualifiers = PHONE_EN)
@@ -497,6 +500,29 @@ class ScreenshotTest {
     @Test @Config(qualifiers = PHONE_EN)
     fun hostKeyChangedEnLight() = hostKey(false, true)
 
+    /** SSH 密码 / 键盘交互提问：半屏面板，输入框自动聚焦，带说明 i */
+    private fun secretPrompt(dark: Boolean) = shotScreen("ssh_secret_prompt", dark) {
+        SecretAskDialog(1, "demo@10.0.2.15", "Password:", echo = false, onSubmit = {}, onCancel = {})
+    }
+
+    @Test fun secretPromptZhLight() = secretPrompt(false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun secretPromptEnDark() = secretPrompt(true)
+
+    /** 经设备转发的 RDP：先弹面板（本机地址、用户名、打开 / 停止） */
+    private fun rdpLaunch(dark: Boolean) = shotScreen("rdp_launch", dark) {
+        RdpLaunchSheet(
+            RdpTarget("Finance PC", "127.0.0.1", 53389u, "alice", "CORP", null, forwarded = true, forwardId = "f1"),
+            onOpen = {}, onStop = {}, onDismiss = {},
+        )
+    }
+
+    @Test fun rdpLaunchZhLight() = rdpLaunch(false)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun rdpLaunchEnDark() = rdpLaunch(true)
+
     private fun editor(dark: Boolean) = shot("editor_ssh", dark) {
         val e = Fixtures.hosts.entry(MockData.SSH_GITLAB)
         EntryEditorScreen(EntryKind.SSH, e, null, e?.folderId, Fixtures.hosts, TerminalThemes.all(context), onSave = { _, _ -> }, onDelete = {}, onBack = {})
@@ -539,6 +565,28 @@ class ScreenshotTest {
             )
         }
     }
+
+    /** 打开了多个会话（终端 + 远程桌面）：标题带下拉箭头，点开切换 */
+    private fun terminalSwitch(dark: Boolean) {
+        val session = Fixtures.terminalSession(Fixtures.terminalSample(zh))
+        val tabs = listOf(TerminalTabUi(1, "demo@web-01: ~", "web-01 (nginx)", Fixtures.tabStatus(), session, false))
+        val choices = listOf(
+            SessionChoice("Office PC", cn.lemonit.galaxy.ui.icons.Lucide.Monitor, false) {},
+            SessionChoice("demo@web-01: ~", cn.lemonit.galaxy.ui.icons.Lucide.SquareTerminal, true) {},
+        )
+        shot("terminal_switch", dark) {
+            TerminalScreen(
+                tabs = tabs, activeId = 1, path = Fixtures.path, theme = TerminalThemes.find(context, "lemon-dark"), fontSizeSp = 12,
+                inputBox = false, snippets = emptyList(), voiceAvailable = true,
+                actions = noTerminalActions, sessionChoices = choices,
+            )
+        }
+    }
+
+    @Test fun terminalSwitchZhDark() = terminalSwitch(true)
+
+    @Test @Config(qualifiers = PHONE_EN)
+    fun terminalSwitchEnLight() = terminalSwitch(false)
 
     @Test fun terminalZhDark() = terminal(true, false, "lemon-dark")
 
@@ -1026,117 +1074,6 @@ class ScreenshotTest {
     @Test @Config(qualifiers = PHONE_LAND_EN)
     fun remotePointerHiddenEnDark() = pointer(true, "remote_pointer_hidden", MockCursors.Kind.IBEAM, 520, 330, visible = false)
 
-    // ---------------- AI ----------------
-
-    private val noChatActions = object : ChatActions {
-        override fun onBack() = Unit
-        override fun onNewChat() = Unit
-        override fun onDelete() = Unit
-        override fun onRetry() = Unit
-        override fun onSend() = Unit
-        override fun onQuickReply(text: String) = Unit
-        override fun onStop() = Unit
-        override fun onModel(model: cn.lemonit.galaxy.core.bridge.AiModel) = Unit
-        override fun onMode(mode: AiMode, trustMinutes: UInt?) = Unit
-        override fun onPlanFirst(on: Boolean) = Unit
-        override fun onDecide(callId: String, decision: ApprovalDecision) = Unit
-        override fun onAnswer(questionId: String, answer: String) = Unit
-        override fun onSecret(requestId: String, secret: CharArray) = Unit
-    }
-
-    private val chatSettings get() = ChatSettings(Fixtures.models.items, Fixtures.models.items[0], AiMode.CONFIRM_DANGEROUS, AiMode.FULL_TRUST, false)
-
-    private fun chatSources() = RefSources(
-        targets = mentionCandidates(Fixtures.hosts),
-        snippets = Fixtures.hosts.snippets.map { e -> (e.data as VaultData.Snippet).let { MentionCandidate(Refs.snippet(e.id, it.label), null, true, it.command) } },
-        placeName = { Refs.placeName(Fixtures.hosts, it) },
-    )
-
-    private fun conversation(dark: Boolean, later: Boolean) {
-        val ui = if (later) Fixtures.conversationLater(zh) else Fixtures.conversation(zh, Fixtures.preview(context))
-        shot(if (later) "ai_conversation_later" else "ai_conversation", dark) {
-            ChatScreen(
-                ui.id, ui.title, AiAvailability.READY, null, chatSettings, ui.items, ui.running,
-                remember { ComposerState() }, chatSources(), noChatActions,
-            )
-        }
-    }
-
-    @Test fun aiConversationZhDark() = conversation(true, false)
-
-    @Test @Config(qualifiers = PHONE_LONG_EN)
-    fun aiConversationEnLight() = conversation(false, false)
-
-    @Test @Config(qualifiers = PHONE_LONG_ZH)
-    fun aiConversationLaterZhLight() = conversation(false, true)
-
-    @Test @Config(qualifiers = PHONE_EN)
-    fun aiConversationLaterEnDark() = conversation(true, true)
-
-    private fun aiList(dark: Boolean) = shot("ai_list", dark) {
-        ConversationListScreen(Fixtures.summaries(zh), onOpen = {}, onNew = {}, onDelete = {})
-    }
-
-    @Test fun aiListZhDark() = aiList(true)
-
-    @Test @Config(qualifiers = PHONE_EN)
-    fun aiListEnLight() = aiList(false)
-
-    /** 新对话：问候语居中、输入框在下方；带引用标签与 @ 候选。 */
-    private fun aiNew(dark: Boolean, name: String, availability: AiAvailability = AiAvailability.READY, mention: Boolean = false) = shot(name, dark) {
-        val composer = remember {
-            ComposerState(
-                text = if (mention) (if (zh) "看看 @we" else "Check @we") else "",
-                refs = if (mention) listOf(Refs.device(MockData.DEV_BUILD_MAC, "Build Mac"), Refs.activity(context.getString(cn.lemonit.galaxy.R.string.ai_ref_activity))) else emptyList(),
-            )
-        }
-        ChatScreen(null, "", availability, null, chatSettings, emptyList(), false, composer, chatSources(), noChatActions)
-    }
-
-    @Test fun aiNewZhLight() = aiNew(false, "ai_new")
-
-    @Test @Config(qualifiers = PHONE_EN)
-    fun aiNewEnDark() = aiNew(true, "ai_new")
-
-    @Test fun aiNewMentionZhLight() = aiNew(false, "ai_new_mention", mention = true)
-
-    @Test fun aiNoModelsZhLight() = aiNew(false, "ai_no_models", AiAvailability.NO_MODELS)
-
-    @Test @Config(qualifiers = PHONE_EN)
-    fun aiDisabledEnLight() = aiNew(false, "ai_disabled", AiAvailability.DISABLED)
-
-    /** 输入框的底部弹层（截整个屏幕，弹层在单独窗口里）。 */
-    private fun aiSheet(dark: Boolean, name: String, sheet: ComposerSheet) = shotScreen(name, dark) {
-        ChatScreen(null, "", AiAvailability.READY, null, chatSettings, emptyList(), false, remember { ComposerState() }, chatSources(), noChatActions, initialSheet = sheet)
-    }
-
-    @Test fun aiSheetPlusZhLight() = aiSheet(false, "ai_sheet_plus", ComposerSheet.PLUS)
-
-    @Test fun aiSheetModelZhDark() = aiSheet(true, "ai_sheet_model", ComposerSheet.MODEL)
-
-    @Test @Config(qualifiers = PHONE_EN)
-    fun aiSheetModeEnLight() = aiSheet(false, "ai_sheet_mode", ComposerSheet.MODE)
-
-    @Test fun aiSheetTargetsZhLight() = aiSheet(false, "ai_sheet_targets", ComposerSheet.TARGETS)
-
-    /** 档位面板里选了「完全信任」：时限在同一面板里展开。 */
-    @Test fun aiSheetTrustZhDark() = aiSheet(true, "ai_sheet_trust", ComposerSheet.TRUST)
-
-    @Test fun aiSheetPlusEnDark() = aiSheet(true, "ai_sheet_plus", ComposerSheet.PLUS)
-
-    /** 对话列表：模型加载失败时列表上方说明并可重试。 */
-    private fun aiListUnavailable(dark: Boolean) = shot("ai_list_failed", dark) {
-        ConversationListScreen(
-            Fixtures.summaries(zh), onOpen = {}, onNew = {}, onDelete = {},
-            availability = AiAvailability.FAILED, loadError = if (zh) "连不上服务器" else "Cannot reach the server",
-        )
-    }
-
-    @Test fun aiListFailedZhLight() = aiListUnavailable(false)
-
-    @Test @Config(qualifiers = PHONE_EN)
-    fun aiListFailedEnDark() = aiListUnavailable(true)
-
     // ---------------- 设置 ----------------
 
     private val noSettingsActions = object : SettingsActions {
@@ -1172,6 +1109,7 @@ class ScreenshotTest {
             PermissionState(AppPermission.MICROPHONE, PermissionStatus.GRANTED),
             PermissionState(AppPermission.INSTALL_PACKAGES, PermissionStatus.GRANTED),
         ),
+        biometricStatus = BiometricStatus.AVAILABLE,
         canExportLog = true,
         totpList = TotpListState.Loaded(if (totpOn) totpAuths() else emptyList()),
         activeTransfers = 2,
@@ -1286,11 +1224,6 @@ class ScreenshotTest {
     @Test @Config(qualifiers = PHONE_EN)
     fun settingsRemoteEnDark() = settingsPage(SettingsPage.REMOTE, true)
 
-    @Test fun settingsAiZhLight() = settingsPage(SettingsPage.AI, false)
-
-    @Test @Config(qualifiers = PHONE_EN)
-    fun settingsAiEnDark() = settingsPage(SettingsPage.AI, true)
-
     @Test fun settingsPrivacyZhLight() = settingsPage(SettingsPage.PRIVACY, false)
 
     @Test @Config(qualifiers = PHONE_EN)
@@ -1311,8 +1244,6 @@ class ScreenshotTest {
         runBlocking { c.client.login(Fixtures.server.address, "alice", "password", null) }
         c.account.restore()
         c.hosts.reload()
-        c.agents.loadModels()
-        pump(500) { c.agents.models.value != null }
         container = c
         return c
     }
@@ -1350,20 +1281,6 @@ class ScreenshotTest {
         pump(800)
         compose.mainClock.advanceTimeBy(500)
         capture("app_hosts_terminal", true)
-    }
-
-    @Test @Config(qualifiers = TABLET_EN)
-    fun tabletAiEnLight() {
-        val c = appContainer(false)
-        val m = MockData.models().first()
-        val conv = runBlocking {
-            c.agents.create(ConversationConfig(m.providerId, m.id, emptyList(), AiMode.CONFIRM_DANGEROUS, false, null, null))
-        }
-        conv.send("It is almost out of disk, please clean up", listOf(Refs.device(MockData.DEV_WEB_01, "web-01 (nginx)")))
-        pump(15_000) { conv.ui.value.items.any { it is ChatItem.Tool && it.phase == cn.lemonit.galaxy.app.ToolPhase.AWAITING } }
-        c.agents.refreshList()
-        val nav = Navigator(Tab.AI).apply { push(Route.Conversation(conv.ui.value.id)) }
-        app("app_ai", false, c, nav)
     }
 
     @Test @Config(qualifiers = TABLET_ZH)

@@ -5,7 +5,8 @@ import Combine
 @MainActor
 public final class TransferItem: ObservableObject, Identifiable {
     public enum Direction { case upload, download }
-    public enum Status: Equatable { case running, paused, done, failed(String), cancelled }
+    /// queued：已发起、还没收到第一次进度（与安卓「等待中」一致）
+    public enum Status: Equatable { case queued, running, paused, done, failed(String), cancelled }
 
     public let id = UUID().uuidString
     public let direction: Direction
@@ -16,7 +17,7 @@ public final class TransferItem: ObservableObject, Identifiable {
     public let startedAt = Date()
     @Published public private(set) var done: UInt64 = 0
     @Published public private(set) var total: UInt64 = 0
-    @Published public private(set) var status: Status = .running {
+    @Published public private(set) var status: Status = .queued {
         didSet { if status != oldValue { onStatusChange?() } }
     }
     @Published public private(set) var bytesPerSecond: Double = 0
@@ -40,9 +41,10 @@ public final class TransferItem: ObservableObject, Identifiable {
 
     public var name: String { direction == .upload ? localURL.lastPathComponent : RemotePath.name(remotePath) }
     public var fraction: Double { total == 0 ? 0 : min(1, Double(done) / Double(total)) }
-    public var isActive: Bool { status == .running || status == .paused }
+    public var isActive: Bool { status == .queued || status == .running || status == .paused }
 
     private func progress(_ d: UInt64, _ t: UInt64) {
+        if status == .queued { status = .running }
         done = d
         total = t
         let now = Date()
@@ -64,7 +66,7 @@ public final class TransferItem: ObservableObject, Identifiable {
     }
 
     public func pause() {
-        guard status == .running else { return }
+        guard status == .running || status == .queued else { return }
         transfer?.pause()
         status = .paused
         bytesPerSecond = 0
@@ -86,7 +88,7 @@ public final class TransferItem: ObservableObject, Identifiable {
 
     fileprivate func restart(_ t: Transfer) {
         transfer = t
-        status = .running
+        status = .queued
         lastSample = (Date(), done)
     }
 }

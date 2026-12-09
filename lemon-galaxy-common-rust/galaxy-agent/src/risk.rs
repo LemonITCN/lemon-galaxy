@@ -949,42 +949,6 @@ pub fn forbidden_app(app: &str) -> Option<String> {
     LIST.iter().find(|(k, _)| a.contains(k)).map(|(_, why)| format!("不允许 AI 操作{why}"))
 }
 
-/// 读取网页地址：普通公开地址只读；非 http(s)、超长查询串 / 路径段（可能夹带设备上的数据外传）要确认；
-/// 内网、本机地址算普通操作（危险操作确认档自动执行，每步确认档要问）。
-pub fn assess_url(url: &str) -> (Risk, Vec<String>) {
-    let mut reasons = vec![];
-    let lower = url.to_ascii_lowercase();
-    let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) else {
-        return (Risk::Dangerous, vec!["不是 http / https 地址".into()]);
-    };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = host.rsplit('@').next().unwrap_or(host);
-    let host_only = host.split(':').next().unwrap_or(host).trim_matches(['[', ']']);
-    let mut level = Risk::Read;
-    if host.contains('@') || rest.split(['/', '?', '#']).next().unwrap_or("").contains('@') {
-        level = Risk::Dangerous;
-        reasons.push("地址里带了用户名或密码".into());
-    }
-    let query_len = url.find(['?', '#']).map(|i| url.len() - i).unwrap_or(0);
-    let long_seg = url.split(['/', '?', '&', '=', '#']).any(|seg| seg.len() > 80);
-    if query_len > 160 || long_seg {
-        level = Risk::Dangerous;
-        reasons.push("地址里有很长的参数，可能夹带数据".into());
-    }
-    let private = host_only == "localhost"
-        || host_only.ends_with(".local")
-        || host_only.ends_with(".lan")
-        || host_only.parse::<std::net::IpAddr>().map(|ip| match ip {
-            std::net::IpAddr::V4(v) => v.is_private() || v.is_loopback() || v.is_link_local(),
-            std::net::IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00,
-        }).unwrap_or(false);
-    if private && level < Risk::Normal {
-        level = Risk::Normal;
-        reasons.push("内网或本机地址".into());
-    }
-    (level, reasons)
-}
-
 pub fn assess_keys(combo: &str) -> Assessment {
     let mut a = Assessment::new();
     let c = combo.to_ascii_lowercase();

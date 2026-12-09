@@ -8,13 +8,18 @@ import { i18n } from '@kit.LocalizationKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import galaxy from 'libgalaxy.so';
-import { Client, DeviceJs, ServerJs, UserJs, VaultJs, Peer, SshPeer, TotpAuthenticatorJs } from 'libgalaxy.so';
-import { ClientEvent, coreError, errorText, PromptEvent } from '../core/Core';
+import { Client, DeviceJs, ServerJs, UserJs, VaultJs, Peer, SshPeer, TotpAuthenticatorJs, TermSessionJs, PathJs } from 'libgalaxy.so';
+import { ClientEvent, coreError, errorText, PeerEvent, PromptEvent } from '../core/Core';
 import { i18nState, t } from '../core/I18n';
 import { prefs } from './Prefs';
 import { theme } from '../theme/Theme';
 import { Connector, Sessions } from './Sessions';
+import { Navigator, NavHost } from './Navigator';
+import { Hosts, ASSIST_PREFIX } from './Hosts';
 import { LocalUpgrade, UpStage, UpgradeEvent, UPGRADE_DONE_SHOWN_MS } from './Upgrade';
+import { RemoteSessionsPresenter, remotePrefs } from '../views/remote/RemoteController';
+
+export { Tab } from './Navigator';
 
 const TAG = 'LemonGalaxy';
 
@@ -39,14 +44,9 @@ export class TotpState {
   @Trace loaded: boolean = false;
 }
 
-export enum Tab {
-  HOSTS = 0,
-  SETTINGS = 1
-}
-
 /** 应用的全局状态：账号、设备、加密库、会话、提示条、应用锁。 */
 @ObservedV2
-export class AppModel implements Connector {
+export class AppModel implements Connector, NavHost {
   @Trace restored: boolean = false;
   @Trace signedIn: boolean = false;
   @Trace user: UserJs | null = null;
@@ -57,22 +57,16 @@ export class AppModel implements Connector {
   @Trace totp: TotpState = new TotpState();
   @Trace toast: ToastItem | null = null;
   @Trace locked: boolean = false;
-  @Trace tab: number = Tab.HOSTS;
   @Trace prompt: PromptEvent | null = null;
   /** 窗口宽度（vp），决定手机布局还是平板分栏 */
   @Trace windowWidth: number = 400;
   @Trace windowHeight: number = 800;
   @Trace appVersion: string = '';
-  /** 设置里打开的二级页（'' 为首页；手机上压栈显示、平板在右栏） */
-  @Trace settingsPage: string = '';
-  /** 二级页的上一页（关于 → 开源许可） */
-  settingsParent: string = '';
-
-  /** 手机上打开了二级页：底部标签栏让开 */
-  get hideTabBar(): boolean {
-    return !this.wide && this.tab === Tab.SETTINGS && this.settingsPage.length > 0;
-  }
   sessions: Sessions = new Sessions();
+  /** 标签与页面栈（见 Navigator.ets） */
+  nav: Navigator = new Navigator();
+  /** 设备与主机（设备 + 加密库条目、树，见 Hosts.ets） */
+  hosts: Hosts = new Hosts();
   /** 本机发起的远程升级（按设备记，关掉详情再打开还在；退出登录清掉） */
   @Trace upgrades: Map<string, LocalUpgrade> = new Map();
 
@@ -83,6 +77,12 @@ export class AppModel implements Connector {
   private toastSeq: number = 0;
   private toastTimer: number = -1;
   private peers: Map<string, Peer> = new Map();
+  /** SSH 主机连接池（终端、文件共用；安卓 ConnectionManager.ssh） */
+  private sshPeers: Map<string, SshPeer> = new Map();
+  /** 每台设备连接上的事件订阅（Peer 只有一个监听位，这里统一分发） */
+  private peerListeners: Map<string, ((json: string) => void)[]> = new Map();
+  /** 每台已连接设备的当前路径与延迟（终端、远程桌面顶部显示；安卓 ConnectionManager.paths） */
+  @Trace paths: Map<string, PathJs> = new Map();
   private lastTotpRefresh: number = 0;
 
   get wide(): boolean {
@@ -95,7 +95,12 @@ export class AppModel implements Connector {
     this.context = context;
     i18nState.context = context;
     this.sessions.connector = this;
+    // 远程桌面会话关掉时先收掉它的控制器（录像、声音、隐私屏、虚拟屏），再交给 Navigator 出栈
+    this.sessions.presenter = new RemoteSessionsPresenter(this.nav, this.sessions);
+    this.nav.host = this;
+    this.hosts.bind(() => this.client, (msg: string) => this.showToast(msg, true));
     prefs.load(context);
+    remotePrefs.load(context);
     theme.paletteKey = prefs.palette;
     this.applyThemeMode();
     try {
@@ -124,13 +129,14 @@ export class AppModel implements Connector {
       this.restored = true;
       return;
     }
-    this.locked = prefs.appLock;
     // 读本地会话并解密：放到下一轮，先把启动画面画出来
     setTimeout(() => {
       const c = this.client;
       if (c !== null && c.restore()) {
         this.afterSignIn();
       }
+      // 应用锁只在已登录时上锁（登录页不锁，iOS AppModel）
+      this.locked = prefs.appLock && this.signedIn;
       this.restored = true;
     }, 0);
   }
@@ -186,6 +192,7 @@ export class AppModel implements Connector {
     if (c !== null) {
       this.devices = c.devices();
     }
+    this.hosts.reload();
   }
 
   reloadVault(): void {
@@ -193,6 +200,7 @@ export class AppModel implements Connector {
     if (c !== null) {
       this.vault = c.vault();
     }
+    this.hosts.reload();
   }
 
   async refreshDevices(): Promise<void> {
@@ -236,10 +244,7 @@ export class AppModel implements Connector {
 
   async logout(): Promise<void> {
     this.sessions.closeAll();
-    for (const p of this.peers.values()) {
-      p.disconnect();
-    }
-    this.peers.clear();
+    this.disconnectAll();
     const c = this.client;
     if (c !== null) {
       try {
@@ -251,16 +256,22 @@ export class AppModel implements Connector {
     this.resetAfterSignOut();
   }
 
+  /** 退出登录时要清理的其它模块（如传输队列）在这里登记，避免互相 import。 */
+  signOutHooks: Array<() => void> = [];
+
   private resetAfterSignOut(): void {
+    this.signOutHooks.forEach((h: () => void) => h());
     this.sessions.closeAll();
+    this.disconnectAll();
     this.upgrades = new Map();
     this.signedIn = false;
     this.user = null;
     this.server = null;
     this.devices = [];
     this.vault = null;
+    this.hosts.clear();
     this.totp = new TotpState();
-    this.tab = Tab.HOSTS;
+    this.nav.reset();
   }
 
   // ---------------- 两步验证 ----------------
@@ -314,15 +325,89 @@ export class AppModel implements Connector {
     }
     const p = await c.connect(deviceId);
     this.peers.set(deviceId, p);
+    p.setListener((json: string) => this.onPeerEvent(deviceId, json));
+    this.setPath(deviceId, p.path());
     return p;
   }
 
+  /** SSH 主机连接（同一台主机的终端、文件共用一条，断了重连）；要密码 / 确认主机密钥时走 prompt。 */
   async connectSsh(hostId: string, title: string): Promise<SshPeer> {
+    const old = this.sshPeers.get(hostId);
+    if (old !== undefined && !old.isClosed()) {
+      return old;
+    }
     const c = this.client;
     if (c === null) {
       throw new Error(t('error_generic'));
     }
-    return await c.connectSsh(hostId, title);
+    const p = await c.connectSsh(hostId, title);
+    this.sshPeers.set(hostId, p);
+    return p;
+  }
+
+  private onPeerEvent(deviceId: string, json: string): void {
+    const ev = JSON.parse(json) as PeerEvent;
+    if (ev.type === 'path') {
+      const path: PathJs = { kind: ev.kind ?? '', rttMs: ev.rttMs ?? 0, remoteAddr: ev.remoteAddr ?? '' };
+      this.setPath(deviceId, path);
+    } else if (ev.type === 'closed') {
+      this.setPath(deviceId, null);
+    }
+    const list = this.peerListeners.get(deviceId);
+    if (list !== undefined) {
+      for (const l of list.slice()) {
+        l(json);
+      }
+    }
+  }
+
+  private setPath(deviceId: string, path: PathJs | null): void {
+    const m: Map<string, PathJs> = new Map(this.paths);
+    if (path === null) {
+      if (!m.has(deviceId)) {
+        return;
+      }
+      m.delete(deviceId);
+    } else {
+      m.set(deviceId, path);
+    }
+    this.paths = m;
+  }
+
+  addPeerListener(deviceId: string, listener: (json: string) => void): void {
+    const list = this.peerListeners.get(deviceId) ?? [];
+    if (list.indexOf(listener) < 0) {
+      list.push(listener);
+    }
+    this.peerListeners.set(deviceId, list);
+  }
+
+  removePeerListener(deviceId: string, listener: (json: string) => void): void {
+    const list = this.peerListeners.get(deviceId);
+    if (list !== undefined) {
+      this.peerListeners.set(deviceId, list.filter((l: (json: string) => void) => l !== listener));
+    }
+  }
+
+  /** 断开全部设备与 SSH 连接（退出登录、会话被吊销）。 */
+  private disconnectAll(): void {
+    for (const p of this.peers.values()) {
+      try {
+        p.disconnect();
+      } catch (e) {
+        hilog.warn(0x4c47, TAG, 'disconnect: %{public}s', errorText(e));
+      }
+    }
+    this.peers.clear();
+    for (const p of this.sshPeers.values()) {
+      try {
+        p.disconnect();
+      } catch (e) {
+        hilog.warn(0x4c47, TAG, 'ssh disconnect: %{public}s', errorText(e));
+      }
+    }
+    this.sshPeers.clear();
+    this.paths = new Map();
   }
 
   private setUpgrade(id: string, u: LocalUpgrade): void {
@@ -382,8 +467,31 @@ export class AppModel implements Connector {
     });
   }
 
+  /** 被控端保留的终端会话（打开设备终端前的接续询问用）。 */
+  async listDeviceTerminals(deviceId: string): Promise<TermSessionJs[]> {
+    const p = await this.peer(deviceId);
+    return await p.listTerminals();
+  }
+
+  /**
+   * 临时协助连上的设备放进连接池（合成 id assist:<设备 id>，安卓 ConnectionManager.registerAssist），
+   * 远程桌面、终端、文件按这个 id 用这条连接。返回合成 id。
+   */
+  registerAssist(p: Peer): string {
+    const info = p.info();
+    const id = ASSIST_PREFIX + info.deviceId;
+    this.peers.set(id, p);
+    const d: DeviceJs = {
+      id: id, kind: 'worker', platform: info.platform, hostname: info.hostname, osVersion: info.osVersion, arch: info.arch,
+      appVersion: '', online: true, lanSeen: false, lastSeenAt: Date.now(), isSelf: false, updateVersion: '', canWake: false
+    };
+    this.hosts.putAssist(d);
+    return id;
+  }
+
   forgetPeer(deviceId: string): void {
     this.peers.delete(deviceId);
+    this.setPath(deviceId, null);
   }
 
   deviceName(id: string): string {
@@ -399,6 +507,10 @@ export class AppModel implements Connector {
       if (d.id === id) {
         return d.hostname;
       }
+    }
+    const assist = this.hosts.data.device(id);
+    if (assist !== null) {
+      return assist.hostname;
     }
     return id.substring(0, 8);
   }

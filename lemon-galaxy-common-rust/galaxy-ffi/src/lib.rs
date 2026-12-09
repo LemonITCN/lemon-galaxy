@@ -7,7 +7,6 @@ uniffi::setup_scaffolding!();
 
 #[cfg(target_os = "android")]
 mod android;
-mod agent;
 mod callbacks;
 mod client;
 #[cfg(feature = "decoder")]
@@ -22,13 +21,14 @@ mod ssh;
 mod types;
 mod worker;
 
-pub use agent::*;
 pub use callbacks::*;
 pub use client::*;
 pub use host::*;
 pub use mcp::*;
 // 鸿蒙适配层（lemon-galaxy-mobile-harmony/native/galaxy-ohos）把内核当 Rust 库用，终端要直接用屏幕模型
 pub use screen::{TermLine, TermMouseMode, TermScreenState, TermSpan, TerminalScreen};
+// 鸿蒙适配层自己播放声音（PeerSession::start_audio_with）
+pub use galaxy_client::audio::PcmOutput;
 pub use session::*;
 pub use ssh::{SshInfo, SshSession};
 pub use types::*;

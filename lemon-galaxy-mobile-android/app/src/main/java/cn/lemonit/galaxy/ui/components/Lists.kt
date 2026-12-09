@@ -214,6 +214,8 @@ fun ListRow(
     minHeight: Dp = 48.dp,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    /** 副标题下方的自定义内容（如可选中复制的文字） */
+    belowSubtitle: (@Composable () -> Unit)? = null,
 ) {
     val c = Galaxy.colors
     val hasLeading = leading != null || icon != null
@@ -265,6 +267,7 @@ fun ListRow(
             if (subtitle != null) {
                 Text(subtitle, style = subtitleStyle, color = subtitleColor, maxLines = subtitleMaxLines, overflow = TextOverflow.Ellipsis)
             }
+            belowSubtitle?.invoke()
         }
         if (value != null) {
             Spacer(Modifier.width(8.dp))
@@ -376,6 +379,9 @@ fun FieldRow(
     minLines: Int = 1,
     textStyle: TextStyle = Galaxy.type.body,
     keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default,
+    /** 加在输入框本身上（如 focusRequester） */
+    fieldModifier: Modifier = Modifier,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(
@@ -387,7 +393,7 @@ fun FieldRow(
         }
         IosTextField(
             value, onValueChange,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).then(fieldModifier),
             placeholder = placeholder,
             secure = secure,
             filled = false,
@@ -396,6 +402,7 @@ fun FieldRow(
             minLines = minLines,
             textStyle = textStyle,
             keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
             trailing = trailing,
         )
     }

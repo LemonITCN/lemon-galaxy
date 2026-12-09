@@ -53,12 +53,7 @@ async wake_device(device_id) -> [String] 远程开机：本机或同一网络（
 async connect(device_id) -> PeerSession
 async connect_assist(device_code, verification_code) -> PeerSession   会等被控端本人点允许（最多约 2 分钟）
 
-async ai_models() -> AiModels
-async new_conversation(ConversationConfig, AgentListener) -> AgentConversation   targets 可以为空（聊天式）；选了的目标视同用户引用过，用到时才连接
 async account_activity(limit) -> [ActivityItem]                               最近的登录与连接记录（新的在前）
-list_conversations() -> [ConversationSummary]                                    本机保存（加密）
-async open_conversation(id, ConversationConfig, AgentListener) -> AgentConversation
-delete_conversation(id)
 
 host() -> HostService?                   control 客户端登录上线后才有
 ```
@@ -125,7 +120,7 @@ async wake_on_lan(mac)
   - 主机密钥：与加密库 `known_host` 条目比对；首次连接或不一致时调 `prompt.confirm_host_key(host, port, key_type, fingerprint, changed)`，确认后自动存回加密库。
 - `SecretPrompt`（界面实现）：`ask(prompt, echo) -> Option<String>`、`confirm_host_key(...) -> bool`。内核在自己的线程上同步调用，界面可以阻塞等用户回答。
 - `SshSession`：`info()`、`is_closed()`、`open_terminal(options, sink) -> TerminalChannel`（没有断线继承，detach 即结束）、`files() -> FileClient`（SFTP，接口与设备的完全相同，`content` 搜索只看 2 MB 以内文件）、`exec(request) -> ExecResult`、`forward_port(local_port, remote_host, remote_port) -> PortForward`、`disconnect()`。
-- AI 对话的目标可以是 `SshHost`：用加密库里保存的凭据与已确认的主机密钥连接（对话里不能弹窗问密码，需要询问时报错提示先在主机列表里连一次）；SSH 主机没有图形界面，只有命令、文件、终端工具。
+- MCP 工具的目标可以是 SSH 主机：用加密库里保存的凭据与已确认的主机密钥连接（不能弹窗问密码，需要询问时报错提示先在主机列表里连一次）；SSH 主机没有图形界面，只有命令、文件、终端工具。
 
 ## 3.1.1 RDP 主机
 
@@ -138,31 +133,19 @@ async wake_on_lan(mac)
 - `TerminalScreen(rows, cols, scrollback)`：`feed(bytes)`、`resize`、`state(scroll_offset)`（带颜色分段的行、光标、标题、备用屏、应用光标键、括号粘贴、鼠标上报模式、历史长度、响铃计数）、`text_between`、`text`。颜色：0 默认，`0x0100_00nn` 调色板，`0x02RRGGBB` 真彩色；flags 1 粗 2 斜 4 下划线 8 反色。
 - `H264Decoder()`：`decode(annex_b) -> Option<DecodedFrame{width, height, bgra}>`。只在桌面平台编进去（手机端用系统硬件解码）。
 
-## 4. AI
+## 4. MCP 工具调用的类型
+
+内置 AI 对话已移除（2026-12），AI 只经本机 MCP 服务接入，接口见 [mcp.md](mcp.md) 第 4 节。MCP 的事件与记录用下面这些类型：
 
 ```
-AiModels { enabled, max_mode: AiMode, items: [AiModel{provider_id, provider_name, id, name, vision, tools, context_length}] }
-ConversationConfig { provider_id, model_id, targets: [AgentTarget{kind: Device|SshHost, id}], mode: AiMode, plan_first, trust_minutes?, title? }
-
-AgentConversation:
-  id() / title()
-  send(text)                                 后台运行，进度经 AgentListener
-  send_with_refs(text, [ContextRef])         带引用发送：ContextRef{kind, target_id, id, label}，kind 为
-                                             Device | SshHost | File | Folder | Snippet | PortForward | Activity。
-                                             设备与主机：本对话内可直接使用；文件（最多 256 KB）、目录列表、片段、端口映射、连接记录：展开后随消息给模型
-  set_model(provider_id, model_id)           中途换模型（上下文保留）；model() -> ConversationModel
-  decide(call_id, ApprovalDecision)          AllowOnce | AllowSimilar | Deny{reason?} | EditAndRun{command}
-  answer(question_id, answer)
-  provide_secret(request_id, secret)         内容直接送到被控端，不进模型上下文
-  set_mode(mode, trust_minutes?)
-  stop()
-  set_foreground(Bool)                       移动端切后台时 false：停止当前任务
-  messages() -> [AgentMessage]               User{text, refs} | Assistant{id, text, thinking} | Tool{call, result?}
+ApprovalDecision: AllowOnce | AllowSimilar | Deny{reason?} | EditAndRun{command}
+AgentMessage:     Tool{call: ToolCallView, result: ToolResultView?}
 ```
 
-`AgentEvent`：`AssistantDelta`、`AssistantDone`、`Thinking`、`ToolProposed{call: ToolCallView, needs_approval}`、`ToolStarted`、`ToolOutput`、
-`ToolFinished{result: ToolResultView}`、`AskUser`、`SecretRequested`、`Usage`、`Status{running, step}`、`ModeChanged{mode, effective, until_ms?}`、`Error`。
+`AgentEvent`：`ToolProposed{call: ToolCallView, needs_approval}`、`ToolStarted`、`ToolOutput`、`ToolFinished{result: ToolResultView}`、
+`SecretRequested`、`Status{running, step}`、`ModeChanged{mode, effective, until_ms?}`、`Error`。
 `ToolCallView.risk: RiskLevel`（Read / Normal / Dangerous / Unknown / Forbidden）。
+`UserInfo` 不再有 `ai_enabled`（服务器仍下发 `ai_enabled: false` 兼容老客户端，内核忽略）。
 
 ## 5. HostService（本机被控，control 客户端）
 

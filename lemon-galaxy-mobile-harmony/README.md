@@ -13,7 +13,7 @@ uniffi 不支持 ArkTS，所以另有一层 NAPI 适配：`native/galaxy-ohos`�
 | `scripts/` | `build.sh` 一键出包、`build-native.sh` 编内核、`dev-run.sh` 开发时编译安装、`sync-strings.py` 文案、`gen-icons.py` 图标、`shot.sh` 设备截屏 |
 
 文案：主体直接取安卓端 `strings.xml`（名字不变），鸿蒙独有的写在 `scripts/strings-harmony.json`，改了跑 `python3 scripts/sync-strings.py`。
-图标：Lucide 线描路径（`scripts/gen-icons.py <lucide-static 的 icons 目录>` 生成 `theme/Lucide.ets`），`components/Icon.ets` 用 Shape + Path 画。
+图标：Lucide 线描路径与系统字形（`python3 scripts/gen-icons.py` 从安卓 `ui/icons/Lucide.kt`、`Glyph.kt` 生成 `theme/Lucide.ets`，与安卓同名首字母小写），`components/Icon.ets` 用 Shape + Path 画。
 
 ## 构建
 

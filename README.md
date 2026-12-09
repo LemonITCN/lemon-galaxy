@@ -1,6 +1,6 @@
 # LemonGalaxy
 
-自建的远程控制与主机管理：像 UU 远程一样不开端口就能远程桌面、远程终端和传文件，像 Termius 一样管理一堆服务器，再加一个能直接操作远程电脑的 AI 智能体。服务器、账号、数据都在你自己手里。
+自建的远程控制与主机管理：像 UU 远程一样不开端口就能远程桌面、远程终端和传文件，像 Termius 一样管理一堆服务器，还能经 MCP 让 Claude Code、Codex 等外部 AI 智能体直接操作远程电脑。服务器、账号、数据都在你自己手里。
 
 [下载最新版](https://github.com/LemonITCN/lemon-galaxy/releases/latest)
 
@@ -9,8 +9,8 @@
 - 远程桌面（多显示器、隐私屏、剪贴板、远端声音、按网络自适应码率、会话录像）、远程终端（断线不丢会话）、文件管理（像 SFTP 一样，断点续传）、端口转发。
 - 远程开机：设备离线时，由同一网络里在线的另一台设备代发唤醒包；被控端可设「远程结束后自动锁屏」。
 - SSH 直连（可经某台设备或另一台 SSH 主机跳转）、RDP 主机（经设备转发，目标不用开放端口）。
-- AI 智能体：在主控端对话，让大模型在远程设备上执行命令、读改文件、看屏幕点鼠标；分档权限，危险操作要你确认，被控端机主还能设上限。
-- 自带 Web 管理后台：账号只能由管理员创建，管理设备、连接、审计日志、大模型供应商与用量、自动更新。
+- 接外部 AI 智能体（MCP）：桌面主控端开本机 MCP 服务，Claude Code、Codex、Cursor 等就能在远程设备上执行命令、读改文件、看屏幕点鼠标；分档权限，危险操作要你在 LemonGalaxy 里确认，被控端机主还能设上限。
+- 自带 Web 管理后台：账号只能由管理员创建，管理设备、连接、审计日志、自动更新。
 
 ## 三类客户端
 
@@ -18,7 +18,7 @@
 |---|---|---|
 | 主控端（control） | 控制别的设备，同时自己也能被控；只能登录一个账号 | macOS、Windows |
 | 被控端（worker） | 只被控制，体积小；可以同时登录多个账号，出现在每个账号的设备列表里 | Linux、Windows、macOS：都有桌面端（窗口 + 托盘 / 菜单栏）；Linux、Windows 另有 CLI（命令行单文件，服务器、批量部署用）。桌面端与 CLI 是同一个被控服务 |
-| 手机端（mobile） | 只控制，也能用 AI | 安卓、iOS、鸿蒙（HarmonyOS NEXT） |
+| 手机端（mobile） | 只控制 | 安卓、iOS、鸿蒙（HarmonyOS NEXT） |
 
 ## 支持的系统
 
@@ -59,8 +59,8 @@
 
 | 目录 | 内容 |
 |---|---|
-| `docs/` | 契约：`spec.md` 总体方案、`protocol.md` 协议、`security.md` 安全设计、`ai-agent.md` AI 智能体、`api.md` 服务器接口、`ffi.md` 内核导出接口 |
-| `lemon-galaxy-common-rust/` | 各端共用的 Rust 内核：协议、加密、网络（打洞 / 中转 / 局域网）、客户端、被控端、AI 智能体、SSH、导出给 Swift / Kotlin / C# 的接口 |
+| `docs/` | 契约：`spec.md` 总体方案、`protocol.md` 协议、`security.md` 安全设计、`mcp.md` 本机 MCP 服务、`ai-agent.md` 工具执行与安全规则、`api.md` 服务器接口、`ffi.md` 内核导出接口 |
+| `lemon-galaxy-common-rust/` | 各端共用的 Rust 内核：协议、加密、网络（打洞 / 中转 / 局域网）、客户端、被控端、MCP 工具执行引擎、SSH、导出给 Swift / Kotlin / C# 的接口 |
 | `lemon-galaxy-server/` | 服务器（Rust）与 Web 管理后台（Vue 3，打进同一个可执行文件） |
 | `lemon-galaxy-worker-linux/`、`lemon-galaxy-worker-windows/`、`lemon-galaxy-worker-macos/` | 被控端（Linux、Windows 的 `gui/` 是桌面端的界面，设计见 `docs/linux-desktop.md` 与 `docs/spec.md` 3.0.2；macOS 被控端就是桌面端，菜单栏应用） |
 | `lemon-galaxy-control-macos/`、`lemon-galaxy-control-windows/` | 主控端（SwiftUI、WPF） |

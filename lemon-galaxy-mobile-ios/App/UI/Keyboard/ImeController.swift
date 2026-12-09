@@ -20,6 +20,9 @@ final class ImeController: ObservableObject {
     private let sendText: (String) -> Void
     private let sendKey: (String) -> Void
 
+    /// 特殊键条上是否按着修饰键（Ctrl / Alt / Win / Shift）：按着时按键直接发组合键，不进输入法
+    var modifiersActive: () -> Bool = { false }
+
     /// 12 键连按同一个键：轮换上一个假名
     private var kanaCycle: (key: Int, index: Int, at: Date)?
 
@@ -80,6 +83,12 @@ final class ImeController: ObservableObject {
     /// 字母键（26 键）
     func letter(_ c: String) {
         kanaCycle = nil
+        if modifiersActive() {
+            // 组合键（如 Ctrl+C）：先把正在输入的上屏，再发小写字母，由远程画面带上修饰键
+            shift = false
+            commitFirstIfComposing { self.sendText(c.lowercased()) }
+            return
+        }
         switch language {
         case .en:
             sendText(shift ? c.uppercased() : c)
@@ -105,6 +114,10 @@ final class ImeController: ObservableObject {
     /// 标点：中文交给 Rime（会先上屏正在输入的再出全角标点），日文正在输入时并进读音，其余直接发
     func punct(_ c: String) {
         kanaCycle = nil
+        if modifiersActive() {
+            commitFirstIfComposing { self.sendText(c) }
+            return
+        }
         switch language {
         case .zh where c.unicodeScalars.count == 1 && c.unicodeScalars.first!.isASCII:
             rime(Int32(c.unicodeScalars.first!.value), fallback: c)
@@ -131,6 +144,10 @@ final class ImeController: ObservableObject {
 
     func space() {
         kanaCycle = nil
+        if modifiersActive() {
+            commitFirstIfComposing { self.sendText(" ") }
+            return
+        }
         switch language {
         case .en: sendText(" ")
         case .zh: rime(RimeKey.space, fallback: " ")
@@ -145,6 +162,10 @@ final class ImeController: ObservableObject {
 
     func backspace() {
         kanaCycle = nil
+        if modifiersActive() {
+            sendKey("backspace")
+            return
+        }
         switch language {
         case .en: sendKey("backspace")
         case .zh: rime(RimeKey.backspace, key: "backspace")
@@ -159,6 +180,10 @@ final class ImeController: ObservableObject {
     /// 回车：正在输入时按原样（拼音字母 / 假名）上屏，否则发回车
     func enter() {
         kanaCycle = nil
+        if modifiersActive() {
+            commitFirstIfComposing { self.sendKey("enter") }
+            return
+        }
         switch language {
         case .en: sendKey("enter")
         case .zh: rime(RimeKey.enter, key: "enter")

@@ -457,7 +457,7 @@ internal sealed class McpHub
         var summary = call.Summary.Replace('\n', ' ').Trim();
         if (summary.Length > 80) summary = summary.Substring(0, 80) + "…";
         if (c.IsUseApp) return summary;
-        var label = AiViews.ToolLabel(call.Tool);
+        var label = ToolUi.ToolLabel(call.Tool);
         return summary.Length == 0 ? label : label + (L.IsChinese ? "：" : ": ") + summary;
     }
 

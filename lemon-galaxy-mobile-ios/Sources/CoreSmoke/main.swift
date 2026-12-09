@@ -2,9 +2,9 @@ import Foundation
 import GalaxyKit
 
 // 真内核冒烟测试（macOS 上用 xcframework 的 macOS 切片跑，验证 GalaxyKit 的适配层与 iOS 端用的同一套模型）：
-//   swift run galaxy-core-smoke <服务器地址> <用户名> <密码> [--no-ai] [--keep-device]
+//   swift run galaxy-core-smoke <服务器地址> <用户名> <密码> [--keep-device]
 // 内存 SecureStore、临时数据目录，按 iOS 主控端的配置（platform=ios, device_kind=mobile）登录，依次验证：
-// 登录 → 上线 → 设备列表 → 加密库读写 → 连接 worker → 命令执行 → 终端收发 → 文件读写 → 上传下载 → AI 对话 → SSH 直连 → RDP 转发 → 隐私屏 → 远端声音 → 清理本机设备 → 登出。
+// 登录 → 上线 → 设备列表 → 加密库读写 → 连接 worker → 命令执行 → 终端收发 → 文件读写 → 上传下载 → SSH 直连 → RDP 转发 → 隐私屏 → 远端声音 → 清理本机设备 → 登出。
 // 每步打印结果与耗时；全部通过退出码 0，否则 1。
 
 let started = Date()
@@ -35,16 +35,14 @@ final class Smoke {
     let server: String
     let user: String
     let pass: String
-    let withAI: Bool
     let keepDevice: Bool
     var failures = 0
 
-    init(server: String, user: String, pass: String, withAI: Bool, keepDevice: Bool) {
+    init(server: String, user: String, pass: String, keepDevice: Bool) {
         self.keepDevice = keepDevice
         self.server = server
         self.user = user
         self.pass = pass
-        self.withAI = withAI
     }
 
     func step<T>(_ name: String, critical: Bool = false, _ body: () async throws -> T) async -> T? {
@@ -89,7 +87,7 @@ final class Smoke {
         guard let result = await step("login", { try await account.login(server: server, username: user, password: pass, totp: nil) }) else { return 1 }
         log("  登录结果 \(result)；界面阶段 \(account.phase)")
         guard result == .success else { log("  需要两步验证或改密码，冒烟测试不处理"); return 1 }
-        if let u = account.user { log("  用户 \(u.username)（\(u.displayName)）AI \(u.aiEnabled) TOTP \(u.totpEnabled)") }
+        if let u = account.user { log("  用户 \(u.username)（\(u.displayName)）TOTP \(u.totpEnabled)") }
         if let s = account.server { log("  服务器 \(s.name) \(s.version) \(s.address)") }
         log("  SecureStore 里的键：\(store.keys.sorted().joined(separator: ", "))")
 
@@ -231,44 +229,6 @@ final class Smoke {
             log("  这台设备没有可用的屏幕（Linux worker 正常）")
         }
 
-        if withAI {
-            let hub = AgentHub(client: { account.client }, hosts: { account.hosts })
-            await hub.loadModels()
-            if let e = hub.modelsError {
-                log("失败 ai_models：\(e)")
-                failures += 1
-            } else if let models = hub.models {
-                log("  AI 开通 \(models.enabled) 上限 \(models.maxMode) 模型 \(models.items.count) 个：" + models.items.prefix(6).map(\.name).joined(separator: ", "))
-                if models.enabled, let m = models.items.first(where: \.tools) ?? models.items.first {
-                    let cfg = ConversationConfig(providerId: m.providerId, modelId: m.id, targets: [AgentTarget(kind: .device, id: target.id)],
-                                                 mode: .readOnly, planFirst: false, trustMinutes: nil, title: "iOS smoke")
-                    if let conv = await step("new_conversation（\(m.name)，只读）", { try await hub.create(cfg) }) {
-                        _ = await step("AI 对话（AgentListenerAdapter + ChatReducer）") {
-                            conv.send("这是连通性测试。不要调用任何工具，只回复两个字：收到")
-                            try await waitUntil(90, "得到回复") {
-                                !conv.state.running && conv.state.items.contains { if case .assistant(_, let t, _, false) = $0 { return !t.isEmpty }; if case .error = $0 { return true }; return false }
-                            }
-                            for item in conv.state.items {
-                                switch item {
-                                case .assistant(_, let t, _, _): log("  助手| \(t.prefix(120))")
-                                case .error(_, let m): throw GalaxyError.Other(detail: "智能体报错：\(m)")
-                                case .tool(let t): log("  工具| \(t.call.tool) \(t.call.summary) \(t.phase)")
-                                default: break
-                                }
-                            }
-                            log("  步数 \(conv.state.step) token \(conv.state.promptTokens)/\(conv.state.completionTokens)")
-                        }
-                        conv.setForeground(false)
-                        hub.refreshList()
-                        log("  本机保存的对话 \(hub.items.count) 个")
-                        hub.delete(conv.id)
-                    }
-                } else {
-                    log("  这个账号没有开通 AI 或没有模型，跳过对话")
-                }
-            }
-        }
-
         // SSH 直连：加一条指向本机关闭端口的临时主机，确认 connect_ssh 走通并把连接错误正确映射（不弹任何认证框）
         if let tmp = await step("vault_save（临时 SSH 主机）", {
             try await account.save(VaultEntry(id: "", folderId: nil, sort: 9999, data: .sshHost(
@@ -381,11 +341,11 @@ func tcpConnectable(_ port: UInt16) -> Bool {
 
 let args = CommandLine.arguments
 guard args.count >= 4 else {
-    print("用法：galaxy-core-smoke <服务器地址> <用户名> <密码> [--no-ai] [--keep-device]")
+    print("用法：galaxy-core-smoke <服务器地址> <用户名> <密码> [--keep-device]")
     exit(2)
 }
 Task { @MainActor in
-    let smoke = Smoke(server: args[1], user: args[2], pass: args[3], withAI: !args.contains("--no-ai"), keepDevice: args.contains("--keep-device"))
+    let smoke = Smoke(server: args[1], user: args[2], pass: args[3], keepDevice: args.contains("--keep-device"))
     let code = await smoke.run()
     exit(code)
 }

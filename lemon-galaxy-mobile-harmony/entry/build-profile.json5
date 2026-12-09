@@ -3,7 +3,14 @@
   "buildOption": {
     "nativeLib": {
       // libs/arm64-v8a/libgalaxy.so 由 scripts/build-native.sh 用 Rust 交叉编译生成（不入库）
-      "debugSymbol": { "strip": false }
+      "debugSymbol": { "strip": false },
+      // sherpa-onnx 的 .har 带 arm64-v8a 与 x86_64 两套 .so：只打手机平板用的 arm64-v8a
+      // （没有 CMake 工程用不了 externalNativeOptions.abiFilters，按路径排除 x86_64）
+      "filter": { "excludes": ["**/x86_64/*.so"] }
+    },
+    "sourceOption": {
+      // 语音识别在 worker 线程里跑（加载模型、解码不卡界面）
+      "workers": ["./src/main/ets/model/voice/VoiceWorker.ets"]
     }
   },
   "buildOptionSet": [

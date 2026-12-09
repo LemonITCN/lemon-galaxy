@@ -74,7 +74,6 @@ const charts = computed(() => {
   return [
     { key: 'connections', title: t('overview.trendConnections'), type: 'bar' as const, color: 'var(--lg-chart-1)', points: series('connections'), format: compact, total: num(sum('connections')) },
     { key: 'relay', title: t('overview.trendRelay'), type: 'area' as const, color: 'var(--lg-chart-2)', points: series('relay_bytes'), format: bytes, total: bytes(sum('relay_bytes')) },
-    { key: 'ai', title: t('overview.trendAiTokens'), type: 'bar' as const, color: 'var(--lg-chart-3)', points: series('ai_tokens'), format: compact, total: compact(sum('ai_tokens')) },
     { key: 'logins', title: t('overview.trendLogins'), type: 'area' as const, color: 'var(--lg-chart-4)', points: series('logins'), format: compact, total: num(sum('logins')) },
   ]
 })
@@ -291,7 +290,7 @@ const hostPort = computed(() => (info.value ? (info.value.public_host ? `${info.
 }
 .charts {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 .charts .panel + .panel {
@@ -323,11 +322,6 @@ const hostPort = computed(() => (info.value ? (info.value.public_host ? `${info.
   font-size: 12.5px;
   color: var(--lg-text-3);
   font-variant-numeric: tabular-nums;
-}
-@media (min-width: 1760px) {
-  .charts {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
 }
 @media (max-width: 1439px) {
   .stats {

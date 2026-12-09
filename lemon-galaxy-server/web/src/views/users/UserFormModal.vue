@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import * as api from '@/api'
-import type { AiMode, User } from '@/api'
+import type { User } from '@/api'
 import InfoTip from '@/components/InfoTip.vue'
 import PasswordField from '@/components/PasswordField.vue'
 import { t } from '@/locales'
 import { toast } from '@/utils/feedback'
 import { validUsername } from '@/utils/format'
-import { aiModeOptions } from '@/utils/labels'
 
 // 新建 / 编辑用户
 const open = defineModel<boolean>('open', { default: false })
@@ -21,8 +20,6 @@ const form = reactive({
   initial_password: '',
   note: '',
   require_totp: false,
-  ai_enabled: true,
-  ai_max_mode: 'confirm_dangerous' as AiMode,
 })
 const errors = reactive({ username: '', password: '' })
 const busy = ref(false)
@@ -39,12 +36,8 @@ watch(open, (v) => {
     initial_password: '',
     note: u?.note ?? '',
     require_totp: u?.require_totp ?? false,
-    ai_enabled: u?.ai_enabled ?? true,
-    ai_max_mode: u?.ai_max_mode ?? 'confirm_dangerous',
   })
 })
-
-const modeOptions = computed(() => aiModeOptions())
 
 async function submit() {
   errors.username = ''
@@ -61,8 +54,6 @@ async function submit() {
         display_name: form.display_name.trim(),
         note: form.note.trim(),
         require_totp: form.require_totp,
-        ai_enabled: form.ai_enabled,
-        ai_max_mode: form.ai_max_mode,
       })
       toast.success(t('common.saved'))
       open.value = false
@@ -74,8 +65,6 @@ async function submit() {
         initial_password: form.initial_password,
         note: form.note.trim() || undefined,
         require_totp: form.require_totp,
-        ai_enabled: form.ai_enabled,
-        ai_max_mode: form.ai_max_mode,
       })
       open.value = false
       emit('saved', u, form.initial_password)
@@ -121,24 +110,12 @@ async function submit() {
       <a-form-item :label="t('users.form.note')">
         <a-textarea v-model:value="form.note" :auto-size="{ minRows: 2, maxRows: 4 }" :maxlength="500" :placeholder="t('common.optional')" />
       </a-form-item>
-      <div class="form-grid">
-        <a-form-item class="switch-cell">
-          <template #label>
-            {{ t('users.form.requireTotp') }}
-            <InfoTip :text="t('users.form.requireTotpTip')" />
-          </template>
-          <a-switch v-model:checked="form.require_totp" />
-        </a-form-item>
-        <a-form-item :label="t('users.form.aiEnabled')" class="switch-cell">
-          <a-switch v-model:checked="form.ai_enabled" />
-        </a-form-item>
-      </div>
-      <a-form-item class="last">
+      <a-form-item class="switch-cell last">
         <template #label>
-          {{ t('users.form.aiMaxMode') }}
-          <InfoTip :text="t('users.form.aiMaxModeTip')" :width="360" />
+          {{ t('users.form.requireTotp') }}
+          <InfoTip :text="t('users.form.requireTotpTip')" />
         </template>
-        <a-select v-model:value="form.ai_max_mode" :options="modeOptions" :disabled="!form.ai_enabled" style="width: 100%" />
+        <a-switch v-model:checked="form.require_totp" />
       </a-form-item>
     </a-form>
   </a-modal>

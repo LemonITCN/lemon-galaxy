@@ -53,7 +53,7 @@ async fn info(State(st): State<St>) -> Json<ServerInfoResp> {
         version: galaxy_proto::APP_VERSION.into(),
         server_sign_pubkey: st.keys.sign.public().to_vec(),
         min_client_version: "0.1.0".into(),
-        features: vec!["ai".into(), "relay".into(), "assist".into()],
+        features: vec!["relay".into(), "assist".into()],
         udp_port: st.port,
     })
 }
@@ -72,7 +72,6 @@ pub(crate) struct UserRow {
     pub(crate) pubkey: Option<Vec<u8>>,
     pub(crate) wrapped: Option<Vec<u8>>,
     pub(crate) nonce: Option<Vec<u8>>,
-    pub(crate) ai_enabled: bool,
     #[allow(dead_code)]
     pub(crate) failed: i64,
     pub(crate) locked_until: i64,
@@ -83,7 +82,7 @@ pub(crate) async fn load_user(st: &St, username: String) -> anyhow::Result<Optio
         .call(move |c| {
             c.query_row(
                 "SELECT id, username, display_name, opaque_record, disabled, must_change_password, NULL, totp_enabled,
-                        account_epoch, account_pubkey, wrapped_secrets, wrapped_nonce, ai_enabled, failed_logins, locked_until
+                        account_epoch, account_pubkey, wrapped_secrets, wrapped_nonce, failed_logins, locked_until
                  FROM users WHERE username = ?1",
                 params![username],
                 |r| {
@@ -99,9 +98,8 @@ pub(crate) async fn load_user(st: &St, username: String) -> anyhow::Result<Optio
                         pubkey: r.get(9)?,
                         wrapped: r.get(10)?,
                         nonce: r.get(11)?,
-                        ai_enabled: r.get::<_, i64>(12)? != 0,
-                        failed: r.get(13)?,
-                        locked_until: r.get(14)?,
+                        failed: r.get(12)?,
+                        locked_until: r.get(13)?,
                     })
                 },
             )
@@ -204,7 +202,8 @@ async fn login_finish(State(st): State<St>, ctx: Ctx, Json(req): Json<LoginFinis
             id: user.id as u64,
             username: user.username.clone(),
             display_name: user.display_name.clone(),
-            ai_enabled: user.ai_enabled,
+            // 自带 AI 已移除；字段留着给老客户端（它们反序列化时这个字段是必填的），固定 false
+            ai_enabled: false,
             totp_enabled: user.totp_enabled,
         },
         must_change_password: user.must_change,

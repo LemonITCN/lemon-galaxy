@@ -16,7 +16,7 @@ internal static class Modals
     public static FrameworkElement Buttons(params UIElement?[] buttons)
         => K.Row(8, new UIElement?[] { K.Spacer() }.Concat(buttons).ToArray());
 
-    /// <summary>双击设备后的连接方式选择：远程桌面 / 终端 / 文件 / AI</summary>
+    /// <summary>双击设备后的连接方式选择：远程桌面 / 终端 / 文件</summary>
     public static FrameworkElement ConnectChooser(AppModel app, string deviceId)
     {
         var d = app.Device(deviceId);
@@ -38,8 +38,7 @@ internal static class Modals
         var choices = K.Row(10,
             Choice("display", L.T("connect.desktop"), gui, () => app.OpenRemoteDesktop(deviceId)),
             Choice("terminal", L.T("connect.terminal"), true, () => app.OpenTerminalAsking(deviceId)),
-            Choice("folder", L.T("connect.files"), true, () => app.OpenSftp(deviceId)),
-            Choice("sparkles", L.T("connect.ai"), app.AiEnabled, () => app.OpenAi(new AgentTarget(AgentTargetKind.Device, deviceId))));
+            Choice("folder", L.T("connect.files"), true, () => app.OpenSftp(deviceId)));
         FrameworkElement? offline = null;
         if (d is { Online: false })
         {

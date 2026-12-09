@@ -35,29 +35,38 @@ enum SystemPermission: String, CaseIterable, Identifiable {
         switch self {
         case .camera: return "camera"
         case .photosAdd: return "photo.on.rectangle"
-        case .faceID: return "faceid"
+        case .faceID: return SystemPermission.biometry == .touchID ? "touchid" : "faceid"
         case .localNetwork: return "network"
         case .microphone: return "mic"
         case .speech: return "waveform"
         }
     }
 
-    var titleKey: String { "perm." + rawValue }
+    var titleKey: String {
+        if self == .faceID {
+            switch SystemPermission.biometry {
+            case .touchID: return "perm.touchID"
+            case .faceID, .opticID: return "perm.faceID"
+            default: return "perm.biometric"
+            }
+        }
+        return "perm." + rawValue
+    }
     var useKey: String { "perm." + rawValue + "Use" }
 
     /// 这台设备上要列出的权限
     static var listed: [SystemPermission] {
         allCases.filter { p in
-            if p == .faceID { return hasFaceID }
+            // 面容 / 指纹一行三端都总显示（没有生物识别时写「不支持」）
             if p == .speech, #available(iOS 26, *) { return false }
             return true
         }
     }
 
-    static var hasFaceID: Bool {
+    static var biometry: LABiometryType {
         let c = LAContext()
         _ = c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        return c.biometryType == .faceID
+        return c.biometryType
     }
 
     var status: Status {
@@ -83,10 +92,9 @@ enum SystemPermission: String, CaseIterable, Identifiable {
             let c = LAContext()
             var err: NSError?
             if c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err) { return .available }
-            guard c.biometryType == .faceID else { return .unavailable }
             switch err.flatMap({ LAError.Code(rawValue: $0.code) }) {
             // 有面容 ID 却「不可用」：用户在系统询问时选了不允许，或在设置里关掉了
-            case .biometryNotAvailable?: return .denied
+            case .biometryNotAvailable? where c.biometryType == .faceID: return .denied
             case .biometryNotEnrolled?: return .notEnrolled
             // 失败次数太多被锁：权限本身还在
             case .biometryLockout?: return .available
@@ -118,7 +126,8 @@ enum SystemPermission: String, CaseIterable, Identifiable {
     func action(for status: Status) -> Action? {
         switch (self, status) {
         case (.camera, .notDetermined), (.photosAdd, .notDetermined), (.microphone, .notDetermined), (.speech, .notDetermined): return .request
-        case (_, .denied), (.localNetwork, _): return .openSettings
+        // 面容 / 指纹没设置：点了去系统设置（三端一致）
+        case (_, .denied), (.localNetwork, _), (.faceID, .notEnrolled): return .openSettings
         default: return nil
         }
     }

@@ -1,14 +1,7 @@
 package cn.lemonit.galaxy
 
-import cn.lemonit.galaxy.core.bridge.AgentEvent
-import cn.lemonit.galaxy.core.bridge.AgentListener
-import cn.lemonit.galaxy.core.bridge.AgentTarget
-import cn.lemonit.galaxy.core.bridge.AgentTargetKind
-import cn.lemonit.galaxy.core.bridge.AiMode
-import cn.lemonit.galaxy.core.bridge.ApprovalDecision
 import cn.lemonit.galaxy.core.bridge.ClientListener
 import cn.lemonit.galaxy.core.bridge.ClientState
-import cn.lemonit.galaxy.core.bridge.ConversationConfig
 import cn.lemonit.galaxy.core.bridge.CoreConfig
 import cn.lemonit.galaxy.core.bridge.DeviceKind
 import cn.lemonit.galaxy.core.bridge.GalaxyClientInterface
@@ -460,53 +453,6 @@ class MockCoreTest {
             })
         }
         assertTrue(result.exceptionOrNull() is GalaxyException.Cancelled)
-    }
-
-    @Test
-    fun agentAsksForApprovalAndSecret() = runBlocking<Unit> {
-        client.login(server, "alice", "pw", null)
-        val events = CopyOnWriteArrayList<AgentEvent>()
-        val conv = client.newConversation(
-            ConversationConfig(1u, "glm-5.2", listOf(AgentTarget(AgentTargetKind.DEVICE, MockData.DEV_WEB_01)), AiMode.CONFIRM_DANGEROUS, false, null, null),
-            object : AgentListener {
-                override fun onEvent(event: AgentEvent) {
-                    events.add(event)
-                }
-            },
-        )
-        conv.send("clean up disk")
-        waitFor(20_000) { events.any { it is AgentEvent.ToolProposed && it.needsApproval } }
-        val call = events.filterIsInstance<AgentEvent.ToolProposed>().first { it.needsApproval }.call
-        assertEquals(cn.lemonit.galaxy.core.bridge.RiskLevel.DANGEROUS, call.risk)
-        // 只读命令自动执行，没有要确认
-        assertTrue(events.filterIsInstance<AgentEvent.ToolProposed>().filter { it.call.risk == cn.lemonit.galaxy.core.bridge.RiskLevel.READ }.none { it.needsApproval })
-        conv.decide(call.callId, ApprovalDecision.AllowOnce)
-        waitFor { events.any { it is AgentEvent.SecretRequested } }
-        val req = events.filterIsInstance<AgentEvent.SecretRequested>().first()
-        conv.provideSecret(req.requestId, "hunter2")
-        waitFor { events.any { it is AgentEvent.AskUser } }
-        // 密码不出现在任何事件和历史里
-        assertFalse(events.toString().contains("hunter2"))
-        assertFalse(conv.messages().toString().contains("hunter2"))
-        conv.stop()
-    }
-
-    @Test
-    fun readOnlyModeDeniesChanges() = runBlocking<Unit> {
-        client.login(server, "alice", "pw", null)
-        val events = CopyOnWriteArrayList<AgentEvent>()
-        val conv = client.newConversation(
-            ConversationConfig(1u, "glm-5.2", listOf(AgentTarget(AgentTargetKind.DEVICE, MockData.DEV_WEB_01)), AiMode.READ_ONLY, false, null, null),
-            object : AgentListener {
-                override fun onEvent(event: AgentEvent) {
-                    events.add(event)
-                }
-            },
-        )
-        conv.send("clean up disk")
-        waitFor(20_000) { events.any { it is AgentEvent.ToolFinished && it.result.denied } }
-        assertTrue(events.filterIsInstance<AgentEvent.ToolProposed>().none { it.needsApproval })
-        conv.stop()
     }
 
     private fun waitFor(timeoutMs: Long = 5_000, cond: () -> Boolean) {

@@ -7,15 +7,15 @@ import GalaxyKit
 struct CredentialsPage: View {
     @Environment(\.loc) private var loc
     @State private var query = ""
-    @State private var editor: EditorTarget?
+    @EnvironmentObject var app: AppModel
     @State private var confirm: HostsView.ConfirmAction?
 
     var body: some View {
-        List { CredentialsSection(query: query, editor: $editor, confirm: $confirm) }
-            .modifier(VaultPage(title: loc("hosts.page.credentials"), prompt: loc("credentials.search"), query: $query, editor: $editor, confirm: $confirm))
+        List { CredentialsSection(query: query, confirm: $confirm) }
+            .modifier(VaultPage(title: loc("hosts.page.credentials"), prompt: loc("credentials.search"), query: $query, confirm: $confirm))
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { editor = .credential(nil) } label: { Image(systemName: "plus") }
+                    Button { app.openEditor(.credential(nil)) } label: { Image(systemName: "plus") }
                         .accessibilityLabel(loc("add.credential"))
                 }
             }
@@ -25,15 +25,15 @@ struct CredentialsPage: View {
 struct SnippetsPage: View {
     @Environment(\.loc) private var loc
     @State private var query = ""
-    @State private var editor: EditorTarget?
+    @EnvironmentObject var app: AppModel
     @State private var confirm: HostsView.ConfirmAction?
 
     var body: some View {
-        List { SnippetsSection(query: query, editor: $editor, confirm: $confirm) }
-            .modifier(VaultPage(title: loc("hosts.page.snippets"), prompt: loc("snippets.search"), query: $query, editor: $editor, confirm: $confirm))
+        List { SnippetsSection(query: query, confirm: $confirm) }
+            .modifier(VaultPage(title: loc("hosts.page.snippets"), prompt: loc("snippets.search"), query: $query, confirm: $confirm))
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { editor = .snippet(nil) } label: { Image(systemName: "plus") }
+                    Button { app.openEditor(.snippet(nil)) } label: { Image(systemName: "plus") }
                         .accessibilityLabel(loc("add.snippet"))
                 }
             }
@@ -47,7 +47,7 @@ struct KnownHostsPage: View {
 
     var body: some View {
         List { KnownHostsSection(query: query, confirm: $confirm) }
-            .modifier(VaultPage(title: loc("hosts.page.knownHosts"), prompt: loc("knownHosts.search"), query: $query, editor: .constant(nil), confirm: $confirm))
+            .modifier(VaultPage(title: loc("hosts.page.knownHosts"), prompt: loc("knownHosts.search"), query: $query, confirm: $confirm))
     }
 }
 
@@ -56,7 +56,6 @@ private struct VaultPage: ViewModifier {
     let title: String
     let prompt: String
     @Binding var query: String
-    @Binding var editor: EditorTarget?
     @Binding var confirm: HostsView.ConfirmAction?
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var account: GalaxyAccount
@@ -70,11 +69,7 @@ private struct VaultPage: ViewModifier {
             .refreshable { do { try await account.refreshDevices() } catch { app.showError(error) } }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(item: $editor) { target in
-                EditorSheet(target: target)
-                    .environmentObject(app)
-                    .environmentObject(account)
-            }
+            .toolbar(.hidden, for: .tabBar)
             .alert(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { c in
                 Button(c.button, role: .destructive) { c.action() }
                 Button(loc("common.cancel"), role: .cancel) {}
@@ -84,7 +79,6 @@ private struct VaultPage: ViewModifier {
 
 struct CredentialsSection: View {
     let query: String
-    @Binding var editor: EditorTarget?
     @Binding var confirm: HostsView.ConfirmAction?
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var account: GalaxyAccount
@@ -93,11 +87,11 @@ struct CredentialsSection: View {
 
     var body: some View {
         let list = account.hosts.credentials.filter { e in
-            guard !query.isEmpty, case .credential(let label, let user, _, _, _) = e.data else { return true }
-            return (label + " " + user).lowercased().contains(query.lowercased())
+            guard case .credential(let label, let user, _, _, _) = e.data else { return true }
+            return VaultSearch.matches(label + " " + user, query)
         }
         if list.isEmpty {
-            EmptyState(icon: "key", title: loc("credentials.empty")).listRowBackground(Color.clear)
+            VaultSearch.empty(query, icon: "key", title: loc("credentials.empty"), loc: loc).listRowBackground(Color.clear)
         } else {
             Section {
                 ForEach(list, id: \.id) { e in
@@ -112,7 +106,7 @@ struct CredentialsSection: View {
                             }
                         }
                         .contentShape(Rectangle())
-                        .onTapGesture { editor = .credential(e) }
+                        .onTapGesture { app.openEditor(.credential(e)) }
                         .swipeActions {
                             Button(role: .destructive) {
                                 confirm = .init(title: loc("common.delete"), message: loc("vault.deleteMessage", label), button: loc("common.delete")) {
@@ -132,7 +126,6 @@ struct CredentialsSection: View {
 
 struct SnippetsSection: View {
     let query: String
-    @Binding var editor: EditorTarget?
     @Binding var confirm: HostsView.ConfirmAction?
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var account: GalaxyAccount
@@ -141,29 +134,32 @@ struct SnippetsSection: View {
 
     var body: some View {
         let list = account.hosts.snippets.filter { e in
-            guard !query.isEmpty, case .snippet(let label, let cmd, let tags) = e.data else { return true }
-            return ([label, cmd] + tags).joined(separator: " ").lowercased().contains(query.lowercased())
+            guard case .snippet(let label, let cmd, let tags) = e.data else { return true }
+            return VaultSearch.matches(([label, cmd] + tags).joined(separator: " "), query)
         }
         if list.isEmpty {
-            EmptyState(icon: "chevron.left.forwardslash.chevron.right", title: loc("snippets.empty")).listRowBackground(Color.clear)
+            VaultSearch.empty(query, icon: "chevron.left.forwardslash.chevron.right", title: loc("snippets.empty"), loc: loc).listRowBackground(Color.clear)
         } else {
             Section {
                 ForEach(list, id: \.id) { e in
                     if case .snippet(let label, let cmd, let tags) = e.data {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(label).font(.body.weight(.medium)).foregroundStyle(p.text)
-                                Spacer()
-                                if !tags.isEmpty { Text(tags.joined(separator: " · ")).font(.caption2).foregroundStyle(p.tertiaryText) }
+                        HStack(alignment: .top, spacing: 12) {
+                            PlatformBadge(symbol: "chevron.left.forwardslash.chevron.right", tint: p.info)
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(label).font(.body.weight(.medium)).foregroundStyle(p.text)
+                                    Spacer()
+                                    if !tags.isEmpty { Text(tags.joined(separator: " · ")).font(.caption2).foregroundStyle(p.tertiaryText) }
+                                }
+                                Text(cmd).font(.caption.monospaced()).foregroundStyle(p.secondaryText).lineLimit(3)
                             }
-                            Text(cmd).font(.caption.monospaced()).foregroundStyle(p.secondaryText).lineLimit(3)
                         }
                         .padding(.vertical, 2)
                         .contentShape(Rectangle())
-                        .onTapGesture { editor = .snippet(e) }
+                        .onTapGesture { app.openEditor(.snippet(e)) }
                         .contextMenu {
                             Button { UIPasteboard.general.string = cmd; app.showToast(loc("common.copied")) } label: { Label(loc("common.copy"), systemImage: "doc.on.doc") }
-                            Button { editor = .snippet(e) } label: { Label(loc("common.edit"), systemImage: "pencil") }
+                            Button { app.openEditor(.snippet(e)) } label: { Label(loc("common.edit"), systemImage: "pencil") }
                         }
                         .swipeActions {
                             Button(role: .destructive) {
@@ -192,19 +188,22 @@ struct KnownHostsSection: View {
 
     var body: some View {
         let list = account.hosts.knownHosts.filter { e in
-            guard !query.isEmpty, case .knownHost(let h, _, _, let fp) = e.data else { return true }
-            return (h + " " + fp).lowercased().contains(query.lowercased())
+            guard case .knownHost(let h, _, _, let fp) = e.data else { return true }
+            return VaultSearch.matches(h + " " + fp, query)
         }
         if list.isEmpty {
-            EmptyState(icon: "checkmark.shield", title: loc("knownHosts.empty")).listRowBackground(Color.clear)
+            VaultSearch.empty(query, icon: "checkmark.shield", title: loc("knownHosts.empty"), loc: loc).listRowBackground(Color.clear)
         } else {
             Section {
                 ForEach(list, id: \.id) { e in
                     if case .knownHost(let h, let port, let type, let fp) = e.data {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(port == 22 ? h : "\(h):\(port)").font(.body.weight(.medium)).foregroundStyle(p.text)
-                            Text(type).font(.caption).foregroundStyle(p.secondaryText)
-                            Text(fp).font(.caption2.monospaced()).foregroundStyle(p.tertiaryText).lineLimit(2).textSelection(.enabled)
+                        HStack(alignment: .top, spacing: 12) {
+                            PlatformBadge(symbol: "checkmark.shield", tint: p.success)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(port == 22 ? h : "\(h):\(port)").font(.body.weight(.medium)).foregroundStyle(p.text)
+                                Text(type).font(.caption).foregroundStyle(p.secondaryText)
+                                Text(fp).font(.caption2.monospaced()).foregroundStyle(p.tertiaryText).lineLimit(2).textSelection(.enabled)
+                            }
                         }
                         .padding(.vertical, 2)
                         .swipeActions {
@@ -221,5 +220,20 @@ struct KnownHostsSection: View {
                 HStack { Spacer(); InfoButton(text: loc("knownHosts.info"), size: 13) }
             }
         }
+    }
+}
+
+/// 保管库页的搜索（与安卓一致）：按空格分词，每个词都要出现；有搜索词却没结果时显示「没有匹配的结果」
+enum VaultSearch {
+    static func matches(_ text: String, _ query: String) -> Bool {
+        let words = query.lowercased().split(separator: " ")
+        guard !words.isEmpty else { return true }
+        let t = text.lowercased()
+        return words.allSatisfy { t.contains($0) }
+    }
+
+    static func empty(_ query: String, icon: String, title: String, loc: Strings) -> some View {
+        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        return EmptyState(icon: searching ? "magnifyingglass" : icon, title: searching ? loc("search.empty") : title)
     }
 }

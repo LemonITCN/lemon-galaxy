@@ -42,6 +42,40 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
              COMMIT;",
         )?;
     }
+    drop_builtin_ai(c, &has)?;
+    Ok(())
+}
+
+/// 自带 AI 智能体已移除（2026-12）：删掉大模型供应商（含加密的 API Key）、授权、用量三张表，
+/// 用户表的 AI 开关与额度列，每日统计的 AI 用量列。按「表 / 列还在不在」判断，已删过的库再跑什么也不做；
+/// 确实删了东西才 VACUUM 一次，把旧页里残留的 API Key 密文从文件里抹掉。审计日志里的 ai.* 记录保留。
+fn drop_builtin_ai(c: &Connection, has: &dyn Fn(&str, &str) -> rusqlite::Result<bool>) -> rusqlite::Result<()> {
+    let mut sql = String::new();
+    for t in ["ai_usage", "ai_grants", "ai_providers"] {
+        let exists: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)", [t], |r| r.get(0))?;
+        if exists {
+            // 表上的索引随表一起删
+            sql.push_str(&format!("DROP TABLE {t};\n"));
+        }
+    }
+    for (t, col) in [
+        ("users", "ai_enabled"),
+        ("users", "ai_max_mode"),
+        ("users", "ai_daily_token_limit"),
+        ("users", "ai_monthly_token_limit"),
+        ("daily_stats", "ai_tokens"),
+    ] {
+        // 这些列上没有索引和约束，bundled SQLite（3.35+）可以直接 DROP COLUMN
+        if has(t, col)? {
+            sql.push_str(&format!("ALTER TABLE {t} DROP COLUMN {col};\n"));
+        }
+    }
+    if sql.is_empty() {
+        return Ok(());
+    }
+    c.execute_batch(&format!("BEGIN;\n{sql}COMMIT;"))?;
+    // VACUUM 不能在事务里；之后把 WAL 清空，旧帧里的密文也不留
+    c.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
     Ok(())
 }
 
@@ -101,10 +135,6 @@ CREATE TABLE IF NOT EXISTS users (
   wrapped_nonce BLOB,
   revocations BLOB,
   revocations_sig BLOB,
-  ai_enabled INTEGER NOT NULL DEFAULT 1,
-  ai_max_mode TEXT NOT NULL DEFAULT 'confirm_dangerous',
-  ai_daily_token_limit INTEGER NOT NULL DEFAULT 0,
-  ai_monthly_token_limit INTEGER NOT NULL DEFAULT 0,
   failed_logins INTEGER NOT NULL DEFAULT 0,
   locked_until INTEGER NOT NULL DEFAULT 0,
   vault_version INTEGER NOT NULL DEFAULT 0,
@@ -174,38 +204,6 @@ CREATE TABLE IF NOT EXISTS vault_items (
 );
 CREATE INDEX IF NOT EXISTS vault_items_ver ON vault_items(user_id, version);
 
-CREATE TABLE IF NOT EXISTS ai_providers (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  base_url TEXT NOT NULL,
-  api_key_enc BLOB,
-  enabled INTEGER NOT NULL DEFAULT 1,
-  models_json TEXT NOT NULL DEFAULT '[]',
-  models_updated_at INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS ai_grants (
-  user_id INTEGER NOT NULL,
-  provider_id INTEGER NOT NULL,
-  models_json TEXT NOT NULL,
-  PRIMARY KEY (user_id, provider_id)
-);
-
-CREATE TABLE IF NOT EXISTS ai_usage (
-  id INTEGER PRIMARY KEY,
-  at INTEGER NOT NULL,
-  user_id INTEGER NOT NULL,
-  device_id TEXT NOT NULL DEFAULT '',
-  provider_id INTEGER NOT NULL,
-  model TEXT NOT NULL,
-  prompt_tokens INTEGER NOT NULL,
-  completion_tokens INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ai_usage_at ON ai_usage(at);
-CREATE INDEX IF NOT EXISTS ai_usage_user ON ai_usage(user_id, at);
-
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY,
   at INTEGER NOT NULL,
@@ -225,7 +223,6 @@ CREATE TABLE IF NOT EXISTS daily_stats (
   day TEXT PRIMARY KEY,
   connections INTEGER NOT NULL DEFAULT 0,
   relay_bytes INTEGER NOT NULL DEFAULT 0,
-  ai_tokens INTEGER NOT NULL DEFAULT 0,
   logins INTEGER NOT NULL DEFAULT 0
 );
 
@@ -375,6 +372,83 @@ mod tests {
             .call_sync(|c| c.query_row("SELECT (SELECT COUNT(*) FROM admin_totp WHERE admin_id = 1), totp_pending FROM admins WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?))))
             .unwrap();
         assert_eq!((n, pending.as_deref()), (1, Some(&[5u8, 5][..])));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 老库（带自带 AI 的三张表、用户 AI 列、每日 AI 用量列，且都有数据）升级：表和列都删掉，其它数据原样；
+    /// 再打开一次（已删过的库）不出错、数据不变
+    #[test]
+    fn builtin_ai_tables_and_columns_dropped() {
+        let dir = std::env::temp_dir().join(format!("lg-db-ai-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+            c.execute_batch(SCHEMA).unwrap();
+            // 补回老版本才有的部分（与移除前的 SCHEMA 一致）
+            c.execute_batch(
+                "ALTER TABLE users ADD COLUMN ai_enabled INTEGER NOT NULL DEFAULT 1;
+                 ALTER TABLE users ADD COLUMN ai_max_mode TEXT NOT NULL DEFAULT 'confirm_dangerous';
+                 ALTER TABLE users ADD COLUMN ai_daily_token_limit INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE users ADD COLUMN ai_monthly_token_limit INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE daily_stats ADD COLUMN ai_tokens INTEGER NOT NULL DEFAULT 0;
+                 CREATE TABLE ai_providers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, base_url TEXT NOT NULL,
+                   api_key_enc BLOB, enabled INTEGER NOT NULL DEFAULT 1, models_json TEXT NOT NULL DEFAULT '[]',
+                   models_updated_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+                 CREATE TABLE ai_grants (user_id INTEGER NOT NULL, provider_id INTEGER NOT NULL, models_json TEXT NOT NULL, PRIMARY KEY (user_id, provider_id));
+                 CREATE TABLE ai_usage (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user_id INTEGER NOT NULL, device_id TEXT NOT NULL DEFAULT '',
+                   provider_id INTEGER NOT NULL, model TEXT NOT NULL, prompt_tokens INTEGER NOT NULL, completion_tokens INTEGER NOT NULL);
+                 CREATE INDEX ai_usage_at ON ai_usage(at);
+                 CREATE INDEX ai_usage_user ON ai_usage(user_id, at);
+                 INSERT INTO users(id, username, display_name, opaque_record, require_totp, ai_enabled, ai_max_mode, ai_daily_token_limit, created_at)
+                   VALUES(3, 'alice', 'Alice', x'aa', 1, 0, 'full_trust', 5000, 11);
+                 INSERT INTO daily_stats(day, connections, relay_bytes, ai_tokens, logins) VALUES('2026-12-01', 4, 1024, 777, 2);
+                 INSERT INTO ai_providers(id, name, kind, base_url, api_key_enc, created_at) VALUES(1, 'P', 'opencode_go', 'https://x', x'deadbeefcafe', 1);
+                 INSERT INTO ai_grants VALUES(3, 1, '[\"*\"]');
+                 INSERT INTO ai_usage(at, user_id, provider_id, model, prompt_tokens, completion_tokens) VALUES(1, 3, 1, 'm', 10, 20);
+                 INSERT INTO audit(at, actor_type, action, target_type, target_id, target_name) VALUES(9, 'admin', 'ai.provider_create', 'ai_provider', '1', 'P');",
+            )
+            .unwrap();
+        }
+        let check = |db: &Db| {
+            db.call_sync(|c| {
+                let tables: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE substr(name, 1, 3) = 'ai_'", [], |r| r.get(0))?;
+                assert_eq!(tables, 0, "AI 表和索引都删掉");
+                for t in ["users", "daily_stats"] {
+                    let mut st = c.prepare(&format!("PRAGMA table_info({t})"))?;
+                    let cols = st.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<Vec<_>, _>>()?;
+                    assert!(!cols.iter().any(|n| n.starts_with("ai_")), "{t} 还有 AI 列：{cols:?}");
+                }
+                let u: (String, String, i64, i64) = c.query_row(
+                    "SELECT username, display_name, require_totp, created_at FROM users WHERE id = 3",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )?;
+                assert_eq!(u, ("alice".into(), "Alice".into(), 1, 11));
+                let d: (i64, i64, i64) =
+                    c.query_row("SELECT connections, relay_bytes, logins FROM daily_stats WHERE day = '2026-12-01'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+                assert_eq!(d, (4, 1024, 2));
+                let a: String = c.query_row("SELECT action FROM audit WHERE at = 9", [], |r| r.get(0))?;
+                assert_eq!(a, "ai.provider_create", "审计里的 ai.* 记录保留");
+                // 删列后照常写入
+                c.execute("INSERT INTO users(username, opaque_record, created_at) VALUES('bob', x'bb', 12)", [])?;
+                c.execute("DELETE FROM users WHERE username = 'bob'", [])?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        let db = Db::open(&path).unwrap();
+        check(&db);
+        drop(db);
+        // API Key 密文不再留在库文件里（VACUUM + 清空 WAL）
+        let mut raw = std::fs::read(&path).unwrap();
+        raw.extend(std::fs::read(dir.join("old.db-wal")).unwrap_or_default());
+        assert!(!raw.windows(6).any(|w| w == [0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe]), "库文件里还有旧 API Key 密文");
+        let db = Db::open(&path).unwrap();
+        check(&db);
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

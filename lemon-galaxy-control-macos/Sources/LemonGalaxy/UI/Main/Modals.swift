@@ -52,7 +52,7 @@ struct ModalHeader: View {
     }
 }
 
-/// 双击设备后的连接方式选择：远程桌面 / 终端 / 文件 / AI
+/// 双击设备后的连接方式选择：远程桌面 / 终端 / 文件
 struct ConnectChooser: View {
     let deviceId: String
     @EnvironmentObject var app: AppModel
@@ -71,9 +71,6 @@ struct ConnectChooser: View {
                 choice("display", loc("connect.desktop"), enabled: gui) { app.openRemoteDesktop(deviceId: deviceId) }
                 choice("terminal", loc("connect.terminal"), enabled: true) { app.openTerminalAsking(deviceId: deviceId) }
                 choice("folder", loc("connect.files"), enabled: true) { app.openSFTP(deviceId: deviceId) }
-                choice("wand.and.stars", loc("connect.ai"), enabled: app.user?.aiEnabled ?? false) {
-                    app.openAI(targets: [AgentTarget(kind: .device, id: deviceId)])
-                }
             }
             if let d, !d.online {
                 HStack(spacing: 6) {

@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import cn.lemonit.galaxy.R
-import cn.lemonit.galaxy.core.bridge.AiMode
 import cn.lemonit.galaxy.ui.theme.Palette
 import cn.lemonit.galaxy.ui.theme.TerminalThemes
 import cn.lemonit.galaxy.ui.theme.ThemeMode
@@ -41,15 +40,6 @@ data class Prefs(
     val terminalFontSize: Int = 14,
     val appLock: Boolean = false,
     val defaultQuality: VideoQuality = VideoQuality.AUTO,
-    /** AI 输入框上次选的档位（也是设置页里的默认档位）；用时不超过管理员上限。 */
-    val defaultAiMode: AiMode = AiMode.CONFIRM_DANGEROUS,
-    /** AI 输入框上次选的模型（供应商 ID 为 -1 表示没选过）。 */
-    val aiProviderId: Long = -1L,
-    val aiModelId: String = "",
-    /** AI 输入框「先出计划」勾选。 */
-    val aiPlanFirst: Boolean = false,
-    /** 完全信任的时限（分钟），-1 表示本对话内一直有效。 */
-    val aiTrustMinutes: Int = -1,
     /** 远程桌面操作方式：鼠标（触控板式，默认）或触控；菜单里切换后记住 */
     val remoteMouseMode: Boolean = true,
     /** 鼠标模式下画面左侧的悬浮鼠标按键（左键 / 右键），工具里开关，记住选择 */
@@ -98,11 +88,6 @@ class AppSettings(private val sp: SharedPreferences?) {
             terminalFontSize = p.getInt("terminal_font_size", d.terminalFontSize),
             appLock = p.getBoolean("app_lock", d.appLock),
             defaultQuality = VideoQuality.of(p.getString("default_quality", null)),
-            defaultAiMode = runCatching { AiMode.valueOf(p.getString("default_ai_mode", null) ?: "") }.getOrDefault(d.defaultAiMode),
-            aiProviderId = p.getLong("ai_provider_id", d.aiProviderId),
-            aiModelId = p.getString("ai_model_id", null) ?: d.aiModelId,
-            aiPlanFirst = p.getBoolean("ai_plan_first", d.aiPlanFirst),
-            aiTrustMinutes = p.getInt("ai_trust_minutes", d.aiTrustMinutes),
             // 新键：旧版 remote_mouse_mode 默认是触控且每次存设置都会写进去，沿用它就改不成默认鼠标
             remoteMouseMode = when (p.getString("remote_input_mode", null)) {
                 "mouse" -> true
@@ -139,11 +124,6 @@ class AppSettings(private val sp: SharedPreferences?) {
             putInt("terminal_font_size", n.terminalFontSize)
             putBoolean("app_lock", n.appLock)
             putString("default_quality", n.defaultQuality.key)
-            putString("default_ai_mode", n.defaultAiMode.name)
-            putLong("ai_provider_id", n.aiProviderId)
-            putString("ai_model_id", n.aiModelId)
-            putBoolean("ai_plan_first", n.aiPlanFirst)
-            putInt("ai_trust_minutes", n.aiTrustMinutes)
             putString("remote_input_mode", if (n.remoteMouseMode) "mouse" else "touch")
             remove("remote_mouse_mode")
             putBoolean("remote_mouse_keys", n.remoteMouseKeys)

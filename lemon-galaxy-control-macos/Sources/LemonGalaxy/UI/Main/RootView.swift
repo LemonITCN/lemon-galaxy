@@ -30,7 +30,6 @@ struct ThemedRoot<Content: View>: View {
             .environmentObject(app)
             .environmentObject(settings)
             .environmentObject(app.host)
-            .environmentObject(app.ai)
             .environmentObject(app.mcp)
             .environment(\.palette, palette)
             .environment(\.loc, localization.strings)
@@ -52,7 +51,7 @@ struct MainView: View {
             Rectangle().fill(p.separator).frame(width: 1)
             if !settings.listHidden && !(settings.autoHideList && app.activeTabId != nil) {
                 MiddleColumn()
-                    .frame(width: app.section == .ai ? 240 : 284)
+                    .frame(width: 284)
                     .background(p.list)
                 Rectangle().fill(p.separator).frame(width: 1)
             }
@@ -209,7 +208,6 @@ struct MiddleColumn: View {
             switch app.section {
             case .hosts: HostsList()
             case .forwards: PortForwardList()
-            case .ai: AIConversationList()
             case .mcp: MCPNav()
             case .snippets: SnippetsList()
             case .local: LocalHostNav()
@@ -282,7 +280,6 @@ struct HomePage: View {
         switch app.section {
         case .hosts: HostsHome()
         case .forwards: PortForwardHome()
-        case .ai: AIHomePage()
         case .mcp: MCPPage()
         case .snippets: SnippetHome()
         case .local: LocalHostPageView()

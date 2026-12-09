@@ -104,6 +104,11 @@ public enum CoreEnvironment {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Downloads", isDirectory: true)
     }
 
+    /// 旧版内置 AI 的对话记录（内核在数据目录下的 conversations/ 里加密保存）。AI 对话已移除，启动时整个删掉，失败忽略。
+    public static func removeLegacyConversations(dataDir: URL = CoreEnvironment.dataDir) {
+        try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("conversations", isDirectory: true))
+    }
+
     public static func config(dataDir: URL = CoreEnvironment.dataDir, cacheDir: URL = CoreEnvironment.cacheDir,
                               appVersion: String, osVersion: String, hostname: String, locale: String,
                               logLevel: String = "info") -> CoreConfig {

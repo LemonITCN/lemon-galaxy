@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,12 +26,14 @@ import androidx.compose.ui.unit.dp
 import cn.lemonit.galaxy.R
 import cn.lemonit.galaxy.app.EntryKind
 import cn.lemonit.galaxy.app.HostsData
+import cn.lemonit.galaxy.app.userMessage
 import cn.lemonit.galaxy.core.bridge.DeviceKind
 import cn.lemonit.galaxy.core.bridge.SshAuth
 import cn.lemonit.galaxy.core.bridge.VaultData
 import cn.lemonit.galaxy.core.bridge.VaultEntry
 import cn.lemonit.galaxy.ui.components.BarTextButton
 import cn.lemonit.galaxy.ui.components.FieldRow
+import cn.lemonit.galaxy.ui.components.FormError
 import cn.lemonit.galaxy.ui.components.GroupedSection
 import cn.lemonit.galaxy.ui.components.InfoButton
 import cn.lemonit.galaxy.ui.components.InlinePage
@@ -43,6 +46,7 @@ import cn.lemonit.galaxy.ui.components.relativeTime
 import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
 import cn.lemonit.galaxy.ui.theme.TerminalTheme
+import kotlinx.coroutines.launch
 
 private fun tagsOf(s: String) = s.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
@@ -58,9 +62,12 @@ fun EntryEditorScreen(
     initialFolder: String?,
     data: HostsData,
     themes: List<TerminalTheme>,
-    onSave: (VaultData, String?) -> Unit,
+    /** 等保存完成；出错时抛出，错误就地显示、页面不关（与 iOS 端一致） */
+    onSave: suspend (VaultData, String?) -> Unit,
     onDelete: (() -> Unit)?,
     onBack: () -> Unit,
+    /** 设备编辑页顶部（远程开机、升级卡片，与 iOS 端一致） */
+    deviceHeader: (@Composable () -> Unit)? = null,
 ) {
     val isNew = entry == null || entry.id.isEmpty()
     val title = stringResource(
@@ -76,14 +83,28 @@ fun EntryEditorScreen(
     // 各类表单的字段集中放在一个可变状态里
     val f = remember { FormState.from(kind, entry?.data, deviceId) }
     val valid = f.valid(kind)
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     InlinePage(
         title,
         onBack = onBack,
         actions = {
+            // 保存时转圈，存成功才返回；出错就地显示在表单下方
             BarTextButton(stringResource(R.string.save), {
-                onSave(f.build(kind), folder)
-                onBack()
-            }, enabled = valid, prominent = true)
+                if (saving) return@BarTextButton
+                saving = true
+                error = null
+                scope.launch {
+                    try {
+                        onSave(f.build(kind), folder)
+                        onBack()
+                    } catch (e: Exception) {
+                        error = e.userMessage().ifEmpty { e.toString() }
+                    }
+                    saving = false
+                }
+            }, enabled = valid && !saving, prominent = true, loading = saving)
         },
     ) { pad ->
         LazyColumn(
@@ -94,8 +115,9 @@ fun EntryEditorScreen(
             item {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 0.dp)) {
                     androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+                        if (kind == EntryKind.DEVICE) deviceHeader?.invoke()
                         when (kind) {
-                            EntryKind.SSH -> SshForm(f, data, themes)
+                            EntryKind.SSH -> SshForm(f, data, themes, entry?.id)
                             EntryKind.RDP -> RdpForm(f, data)
                             EntryKind.CREDENTIAL -> CredentialForm(f)
                             EntryKind.SNIPPET -> SnippetForm(f)
@@ -108,6 +130,7 @@ fun EntryEditorScreen(
                             }
                         }
                         TagsAndNote(f, kind)
+                        error?.let { FormError(it, Modifier.padding(bottom = 16.dp)) }
                         if (onDelete != null && !isNew) {
                             GroupedSection {
                                 ListRow(stringResource(R.string.delete), titleColor = Galaxy.colors.red, icon = Lucide.Trash2, iconTint = Galaxy.colors.red, onClick = onDelete)
@@ -251,12 +274,13 @@ private fun HostRows(f: FormState) {
 }
 
 @Composable
-private fun JumpPicker(f: FormState, data: HostsData, allowSsh: Boolean) {
-    val devices = data.devices.filter { it.kind != DeviceKind.MOBILE }
+private fun JumpPicker(f: FormState, data: HostsData, allowSsh: Boolean, selfId: String? = null) {
+    val devices = data.devices.filter { it.kind != DeviceKind.MOBILE && !it.isSelf }
     val options = buildList {
         add("")
         devices.forEach { add("d:${it.id}") }
-        if (allowSsh) data.sshHosts.forEach { add("s:${it.id}") }
+        // SSH 跳板不能选正在编辑的这台自己（与 iOS 端一致）
+        if (allowSsh) data.sshHosts.filter { selfId.isNullOrEmpty() || it.id != selfId }.forEach { add("s:${it.id}") }
     }
     val sel = f.jumpDevice?.let { "d:$it" } ?: f.jumpHost?.let { "s:$it" } ?: ""
     val none = stringResource(R.string.jump_none)
@@ -279,7 +303,7 @@ private fun JumpPicker(f: FormState, data: HostsData, allowSsh: Boolean) {
 }
 
 @Composable
-private fun SshForm(f: FormState, data: HostsData, themes: List<TerminalTheme>) {
+private fun SshForm(f: FormState, data: HostsData, themes: List<TerminalTheme>, selfId: String?) {
     val portError = f.port.isNotEmpty() && !f.portValid
     GroupedSection(footer = if (portError) stringResource(R.string.port_invalid) else null) {
         FieldRow(f.label, { f.label = it }, stringResource(R.string.editor_label_auto), label = stringResource(R.string.field_label))
@@ -307,7 +331,7 @@ private fun SshForm(f: FormState, data: HostsData, themes: List<TerminalTheme>) 
         }
     }
     GroupedSection {
-        JumpPicker(f, data, allowSsh = true)
+        JumpPicker(f, data, allowSsh = true, selfId = selfId)
         MenuPickerRow(
             stringResource(R.string.field_terminal_theme),
             listOf<String?>(null) + themes.map { it.id },
@@ -361,7 +385,10 @@ private fun CredentialForm(f: FormState) {
         )
         FieldRow(f.password, { f.password = it }, "", label = stringResource(R.string.field_password), secure = true)
     }
-    GroupedSection(header = stringResource(R.string.field_private_key)) {
+    GroupedSection(
+        header = stringResource(R.string.field_private_key),
+        headerTrailing = { InfoButton(stringResource(R.string.credentials_info), size = 15.dp) },
+    ) {
         FieldRow(
             f.privateKey, { f.privateKey = it }, "-----BEGIN OPENSSH PRIVATE KEY-----",
             singleLine = false, minLines = 5, textStyle = Galaxy.type.footnote.merge(Mono),
@@ -385,7 +412,7 @@ private fun SnippetForm(f: FormState) {
     }
 }
 
-/** 设备：只读信息（主机名、系统、架构、版本、状态）+ 别名。 */
+/** 设备：只读信息（主机名、系统、架构、版本、类型、状态）+ 别名。 */
 @Composable
 private fun DeviceForm(f: FormState, data: HostsData, deviceId: String?) {
     val d = deviceId?.let { data.device(it) }
@@ -400,6 +427,16 @@ private fun DeviceForm(f: FormState, data: HostsData, deviceId: String?) {
             ListRow(stringResource(R.string.qr_field_system), value = d.osVersion)
             ListRow(stringResource(R.string.field_arch), value = d.arch)
             ListRow(stringResource(R.string.about_version), value = d.appVersion)
+            ListRow(
+                stringResource(R.string.field_device_kind),
+                value = stringResource(
+                    when (d.kind) {
+                        DeviceKind.CONTROL -> R.string.qr_kind_control
+                        DeviceKind.WORKER -> R.string.qr_kind_worker
+                        DeviceKind.MOBILE -> R.string.qr_kind_mobile
+                    },
+                ),
+            )
             ListRow(stringResource(R.string.field_status), value = status)
         }
     }

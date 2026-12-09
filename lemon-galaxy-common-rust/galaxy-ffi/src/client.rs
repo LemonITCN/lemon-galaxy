@@ -1,6 +1,5 @@
 //! GalaxyClient：主控端的账号会话（每个应用一个）。
 
-use crate::agent::{self as ag, AgentConversation};
 use crate::callbacks::*;
 use crate::host::HostService;
 use crate::session::PeerSession;
@@ -78,7 +77,6 @@ pub(crate) struct Inner {
     host: Mutex<Option<Arc<HostService>>>,
     lan_active: AtomicBool,
     sessions: Mutex<HashMap<DeviceId, Weak<galaxy_client::session::PeerSession>>>,
-    models: Mutex<Option<galaxy_proto::api::AiModelsResp>>,
     server_version: Mutex<String>,
     rdp_forwards: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
     /// 本机正在显示的扫码登录二维码
@@ -156,10 +154,6 @@ impl Inner {
 
     fn wrap_key(&self) -> [u8; 32] {
         self.identity.local_wrap_key()
-    }
-
-    fn conv_key(&self) -> [u8; 32] {
-        galaxy_crypto::hkdf32(&self.wrap_key(), b"lemon-galaxy/conversations/v1", b"")
     }
 
     fn save_session(&self, s: &Saved) {
@@ -617,7 +611,6 @@ impl GalaxyClient {
                 host: Mutex::new(None),
                 lan_active: AtomicBool::new(false),
                 sessions: Mutex::new(HashMap::new()),
-                models: Mutex::new(None),
                 server_version: Mutex::new(String::new()),
                 rdp_forwards: Mutex::new(HashMap::new()),
                 qr: Mutex::new(None),
@@ -635,7 +628,7 @@ impl GalaxyClient {
     }
 
     pub fn current_user(&self) -> Option<UserInfo> {
-        self.inner.saved.lock().as_ref().map(|s| UserInfo { id: s.user.id, username: s.user.username.clone(), display_name: s.user.display_name.clone(), ai_enabled: s.user.ai_enabled, totp_enabled: s.user.totp_enabled })
+        self.inner.saved.lock().as_ref().map(|s| UserInfo { id: s.user.id, username: s.user.username.clone(), display_name: s.user.display_name.clone(), totp_enabled: s.user.totp_enabled })
     }
 
     pub fn server(&self) -> Option<ServerInfo> {
@@ -1196,53 +1189,12 @@ impl GalaxyClient {
         .await
     }
 
-    // ---------------- AI ----------------
-
-    pub async fn ai_models(&self) -> Result<AiModels> {
-        let inner = self.inner.clone();
-        run(async move {
-            let r: galaxy_proto::api::AiModelsResp = inner.api()?.get("/ai/models").await?;
-            *inner.models.lock() = Some(r.clone());
-            Ok(AiModels {
-                enabled: r.enabled,
-                max_mode: r.max_mode.into(),
-                items: r.items.into_iter().map(|m| AiModel { provider_id: m.provider_id, provider_name: m.provider_name, id: m.id, name: m.name, vision: m.vision, tools: m.tools, context_length: m.context_length }).collect(),
-            })
-        })
-        .await
-    }
-
-    /// 新建对话：先连上所有目标设备。
-    pub async fn new_conversation(&self, config: ConversationConfig, listener: Arc<dyn AgentListener>) -> Result<Arc<AgentConversation>> {
-        let inner = self.inner.clone();
-        run(async move { build_conversation(inner, config, listener, None).await }).await
-    }
+    // ---------------- 账号活动 ----------------
 
     /// 账号最近的活动（登录、连接等），新的在前。
     pub async fn account_activity(&self, limit: u32) -> Result<Vec<ActivityItem>> {
         let inner = self.inner.clone();
         run(async move { Ok(inner.activity(limit).await?.into_iter().map(Into::into).collect()) }).await
-    }
-
-    pub fn list_conversations(&self) -> Vec<ConversationSummary> {
-        ag::list_conversations(&self.inner.conv_key())
-    }
-
-    /// 打开本机保存的对话（需要重新连接目标设备）。`config` 为空时用创建时保存的配置。
-    pub async fn open_conversation(&self, id: String, config: Option<ConversationConfig>, listener: Arc<dyn AgentListener>) -> Result<Arc<AgentConversation>> {
-        let inner = self.inner.clone();
-        run(async move {
-            let path = ag::conv_dir().join(format!("{}.bin", id.chars().filter(|x| x.is_ascii_alphanumeric() || *x == '-').collect::<String>()));
-            let saved = ag::load_conv(&inner.conv_key(), &path).ok_or_else(|| GalaxyError::NotFound { detail: "对话不存在".into() })?;
-            let config = config.or_else(|| saved.config.clone()).ok_or_else(|| GalaxyError::NotFound { detail: "这条对话没有保存配置，请重新选择模型和设备".into() })?;
-            build_conversation(inner, config, listener, Some(saved)).await
-        })
-        .await
-    }
-
-    pub fn delete_conversation(&self, id: String) {
-        let safe: String = id.chars().filter(|x| x.is_ascii_alphanumeric() || *x == '-').collect();
-        let _ = std::fs::remove_file(ag::conv_dir().join(format!("{safe}.bin")));
     }
 
     // ---------------- 本机被控 ----------------
@@ -1446,48 +1398,7 @@ impl GalaxyClient {
     }
 }
 
-async fn build_conversation(inner: Arc<Inner>, c: ConversationConfig, listener: Arc<dyn AgentListener>, restore: Option<ag::SavedConversation>) -> Result<Arc<AgentConversation>> {
-    let api = inner.api()?;
-    let models = inner.ai_models_cached().await?;
-    if !models.enabled {
-        return Err(GalaxyError::Permission { detail: "未开通 AI 功能".into() });
-    }
-    let m = models.items.iter().find(|m| m.provider_id == c.provider_id && m.id == c.model_id).cloned().ok_or_else(|| GalaxyError::Permission { detail: "未开通该模型".into() })?;
-    let exec = galaxy_client::ai::SessionExecutor::new();
-    let ws = Arc::new(ChatWorkspace { inner: Arc::downgrade(&inner), exec: exec.clone() });
-    let id = restore.as_ref().map(|r| r.id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
-    let cfg = galaxy_agent::agent::AgentConfig {
-        conversation_id: id,
-        provider_id: m.provider_id,
-        model_id: m.id.clone(),
-        vision: m.vision,
-        context_length: m.context_length,
-        mode: c.mode.into(),
-        admin_cap: models.max_mode,
-        plan_first: c.plan_first,
-        max_steps: 100,
-        locale: crate::locale(),
-        trust_minutes: c.trust_minutes,
-    };
-    let title = c.title.clone().or_else(|| restore.as_ref().map(|r| r.title.clone())).unwrap_or_default();
-    let names: Vec<String> = c.targets.iter().map(|t| ws.name_of(&t.id)).collect();
-    // 桌面端：本机直接可用，不用添加或引用
-    if let Some(l) = inner.local_ai() {
-        exec.add_local(LOCAL_TARGET.into(), l, inner.local_name());
-    }
-    let conv = AgentConversation::build(cfg, Arc::new(galaxy_client::ai::GatewayLlm { api }), exec, ws.clone(), listener, inner.conv_key(), title, names, c.clone());
-    if let Some(r) = restore {
-        conv.agent.restore(r.messages);
-    }
-    if ws.exec.has(LOCAL_TARGET) {
-        conv.agent.authorize(vec![LOCAL_TARGET.into()]);
-    }
-    // 建对话时选的目标（老界面）：视同用户引用过，用到时再连
-    conv.agent.authorize(c.targets.iter().map(|t| t.id.clone()).collect());
-    Ok(conv)
-}
-
-/// AI 里「本机」的目标 ID
+/// MCP 里「本机」的目标 ID
 pub(crate) const LOCAL_TARGET: &str = "local";
 
 impl Inner {
@@ -1508,18 +1419,6 @@ impl Inner {
 
     pub(crate) fn local_name(&self) -> String {
         if self.meta.hostname.is_empty() { "本机".into() } else { format!("本机（{}）", self.meta.hostname) }
-    }
-
-    pub(crate) async fn ai_models_cached(&self) -> Result<galaxy_proto::api::AiModelsResp> {
-        let cached = self.models.lock().clone();
-        match cached {
-            Some(m) => Ok(m),
-            None => {
-                let r: galaxy_proto::api::AiModelsResp = self.api()?.get("/ai/models").await?;
-                *self.models.lock() = Some(r.clone());
-                Ok(r)
-            }
-        }
     }
 
     pub(crate) async fn activity(&self, limit: u32) -> Result<Vec<galaxy_proto::api::ActivityItem>> {
@@ -1571,7 +1470,7 @@ pub(crate) fn activity_text(items: &[galaxy_proto::api::ActivityItem]) -> String
     out
 }
 
-/// 聊天式对话用的账号资源：设备、SSH 主机、片段、端口映射、连接记录；用到设备时再连接。
+/// MCP 用的账号资源：设备、SSH 主机、片段、端口映射、连接记录；用到设备时再连接。
 pub(crate) struct ChatWorkspace {
     inner: std::sync::Weak<Inner>,
     pub(crate) exec: Arc<galaxy_client::ai::SessionExecutor>,
@@ -1586,10 +1485,6 @@ impl ChatWorkspace {
 
     fn inner(&self) -> anyhow::Result<Arc<Inner>> {
         self.inner.upgrade().ok_or_else(|| anyhow::anyhow!("已退出登录"))
-    }
-
-    pub(crate) fn cached_models(&self) -> Option<galaxy_proto::api::AiModelsResp> {
-        self.inner.upgrade().and_then(|i| i.models.lock().clone())
     }
 
     pub(crate) fn name_of(&self, id: &str) -> String {
@@ -1757,7 +1652,7 @@ impl ag_core::Workspace for ChatWorkspace {
                 self.exec.add(target.clone(), s, inner.device_name(&d));
                 return Ok(());
             }
-            // AI 对话里没法弹窗问密码：用加密库里保存的凭据与已确认的主机密钥
+            // MCP 调用里没法弹窗问密码：用加密库里保存的凭据与已确认的主机密钥
             let (s, info) = inner.clone().connect_ssh_inner(target.clone(), Arc::new(NoPrompt), 0).await.map_err(|e| match e {
                 GalaxyError::Cancelled | GalaxyError::Permission { .. } => anyhow::anyhow!("这台 SSH 主机需要输入密码或确认主机密钥，请先在主机列表里连接一次并保存密码"),
                 other => anyhow::anyhow!("{other}"),
@@ -1787,38 +1682,6 @@ impl ag_core::Workspace for ChatWorkspace {
         })
     }
 
-    fn fetch(&self, url: &str, max_bytes: usize) -> ag_core::BoxFut<'_, anyhow::Result<(String, String, Vec<u8>)>> {
-        let url = url.to_string();
-        Box::pin(async move {
-            use futures::StreamExt;
-            let client = reqwest::Client::builder()
-                .user_agent(format!("LemonGalaxy/{} (AI web_fetch)", env!("CARGO_PKG_VERSION")))
-                .timeout(std::time::Duration::from_secs(30))
-                .redirect(reqwest::redirect::Policy::limited(5))
-                .build()?;
-            let resp = client.get(&url).header("accept", "text/html,text/plain,application/json,*/*;q=0.5").send().await?;
-            let status = resp.status();
-            let final_url = resp.url().to_string();
-            let ctype = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-            if !status.is_success() {
-                anyhow::bail!("HTTP {status}");
-            }
-            if ctype.starts_with("image/") || ctype.starts_with("video/") || ctype.starts_with("audio/") || ctype.contains("octet-stream") || ctype.contains("zip") {
-                anyhow::bail!("不是文本内容（{ctype}）");
-            }
-            let mut body = Vec::new();
-            let mut st = resp.bytes_stream();
-            while let Some(c) = st.next().await {
-                let c = c?;
-                body.extend_from_slice(&c);
-                if body.len() >= max_bytes {
-                    body.truncate(max_bytes);
-                    break;
-                }
-            }
-            Ok((final_url, ctype, body))
-        })
-    }
 }
 
 /// 不能询问用户时用：一律取消。

@@ -1,4 +1,4 @@
-import { app, AppModel, Tab } from '../model/AppModel';
+import { app, AppModel } from '../model/AppModel';
 import { theme } from '../theme/Theme';
 import { LoginView } from '../views/login/LoginView';
 import { MainView } from '../views/main/MainView';
@@ -51,16 +51,15 @@ struct Index {
   }
 
   onBackPress(): boolean | void {
-    // 会话全屏层开着：收起（会话在后台保持）
-    if (app.sessions.shown) {
-      app.sessions.shown = false;
+    if (!app.signedIn) {
+      return false;
+    }
+    // 接续面板开着：收起
+    if (app.nav.resume !== null) {
+      app.nav.resume = null;
       return true;
     }
-    // 设置二级页：返回上一页
-    if (app.signedIn && app.tab === Tab.SETTINGS && app.settingsPage.length > 0 && (!app.wide || app.settingsPage === 'licenses')) {
-      app.settingsPage = app.settingsPage === 'licenses' ? (app.wide ? 'about' : app.settingsParent) : '';
-      return true;
-    }
-    return false;
+    // 页面栈：先问栈顶页面的返回钩子（收面板、未保存确认），没处理再出栈（栈空交给系统，退到后台）
+    return app.nav.back();
   }
 }

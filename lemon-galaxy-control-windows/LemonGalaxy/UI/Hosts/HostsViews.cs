@@ -411,8 +411,7 @@ internal static class HostsViews
             col.Add(K.Row(12,
                 ActionTile("display", L.T("connect.desktop"), connectable && gui, () => app.OpenRemoteDesktop(id)),
                 ActionTile("terminal", L.T("connect.terminal"), connectable, () => app.OpenTerminalAsking(id)),
-                ActionTile("folder", L.T("connect.files"), connectable, () => app.OpenSftp(id)),
-                ActionTile("sparkles", L.T("connect.ai"), connectable && app.AiEnabled, () => app.OpenAi(new AgentTarget(AgentTargetKind.Device, id)))));
+                ActionTile("folder", L.T("connect.files"), connectable, () => app.OpenSftp(id))));
             // 能远程升级的设备一直有：版本与「检查更新」，不用先连远程（服务器镜像新版本最多要等一个检查周期，对方自己会同时问服务器与官网）
             if (UpgradeHub.Upgradable(d)) col.Add(UpgradeCard(app, d));
         }
@@ -599,8 +598,7 @@ internal static class HostsViews
             h.Tags.Length > 0 ? Tags(h.Tags) : null,
             K.Row(12,
                 ActionTile("terminal", L.T("connect.terminal"), true, () => app.OpenSshTerminal(e.Id)),
-                ActionTile("folder", L.T("connect.sftp"), true, () => app.OpenSftp(sshHostId: e.Id)),
-                ActionTile("sparkles", L.T("connect.ai"), app.AiEnabled, () => app.OpenAi(new AgentTarget(AgentTargetKind.SshHost, e.Id)))),
+                ActionTile("folder", L.T("connect.sftp"), true, () => app.OpenSftp(sshHostId: e.Id))),
             h.Auth is SshAuth.Agent ? K.Row(6, K.Icon("info", 14, Th.Warning), K.Grow(K.Text(L.T("ssh.agent.unsupported"), 12.5, Th.Secondary, wrap: true))) : null,
             InfoGrid(new[]
             {

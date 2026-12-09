@@ -241,6 +241,24 @@ class HostsController(
 
     fun delete(id: String) = launchSafe { client.vaultDelete(id) }
 
+    /**
+     * 编辑页保存：等内核存好再返回（出错时抛出，由编辑页就地显示，页面不关），之后刷新列表。
+     * 与 [saveData] 同一份条目，只是同步等结果（与 iOS 端编辑器一致）。
+     */
+    suspend fun saveDataAwait(id: String?, folderId: String?, data: VaultData) {
+        val existing = id?.let { _data.value.entry(it) }
+        client.vaultSave(existing?.copy(data = data, folderId = folderId) ?: VaultEntry("", folderId, 0, data, System.currentTimeMillis()))
+        reload()
+    }
+
+    /** 设备编辑页保存（别名、标签、备注、收藏、文件夹）：等内核存好再返回，出错时抛出。 */
+    suspend fun saveDeviceMetaAwait(meta: VaultData.DeviceMeta, folderId: String?) {
+        val existing = _data.value.metaFor(meta.deviceId)
+        val entry = existing ?: VaultEntry("", null, 0, meta, System.currentTimeMillis())
+        client.vaultSave(entry.copy(data = meta, folderId = folderId))
+        reload()
+    }
+
     fun removeDevice(deviceId: String) = launchSafe {
         client.removeDevice(deviceId)
         _data.value.metaFor(deviceId)?.let { client.vaultDelete(it.id) }
@@ -278,13 +296,4 @@ class HostsController(
     }
 
     fun moveFolder(folder: VaultEntry, parent: String?) = save(folder.copy(folderId = parent))
-}
-
-/** 列表条目 → AI 对话目标。RDP 主机暂不支持。 */
-object AgentTargetOf {
-    fun of(item: HostItem): cn.lemonit.galaxy.core.bridge.AgentTarget? = when (item) {
-        is HostItem.Device -> cn.lemonit.galaxy.core.bridge.AgentTarget(cn.lemonit.galaxy.core.bridge.AgentTargetKind.DEVICE, item.device.id)
-        is HostItem.Ssh -> cn.lemonit.galaxy.core.bridge.AgentTarget(cn.lemonit.galaxy.core.bridge.AgentTargetKind.SSH_HOST, item.entry.id)
-        is HostItem.Rdp -> null
-    }
 }

@@ -9,10 +9,10 @@ use crate::state::{AppState, St};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use galaxy_proto::ws::WsMsg;
-use galaxy_proto::{AiMode, DeviceId};
+use galaxy_proto::DeviceId;
 use r2d2_sqlite::rusqlite::{params, OptionalExtension, Row};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -40,7 +40,6 @@ pub fn routes() -> Router<St> {
         .route("/users/{id}/reset-password", post(reset_user_password))
         .route("/users/{id}/reset-totp", post(reset_user_totp))
         .route("/users/{id}/revoke-sessions", post(revoke_user_sessions))
-        .route("/users/{id}/ai-grants", get(get_grants).put(put_grants))
         .route("/devices", get(list_devices))
         .route("/devices/{id}", get(get_device).patch(patch_device).delete(delete_device))
         .route("/nodes", get(list_nodes))
@@ -49,15 +48,6 @@ pub fn routes() -> Router<St> {
         .route("/devices/{id}/revoke", post(revoke_device))
         .route("/connections", get(list_connections))
         .route("/connections/{id}/terminate", post(terminate_connection))
-        .route("/ai/providers", get(crate::ai::admin_list_providers).post(crate::ai::admin_create_provider))
-        .route(
-            "/ai/providers/{id}",
-            axum::routing::patch(crate::ai::admin_update_provider).delete(crate::ai::admin_delete_provider),
-        )
-        .route("/ai/providers/{id}/models", put(crate::ai::admin_set_models))
-        .route("/ai/providers/{id}/refresh-models", post(crate::ai::admin_refresh_models))
-        .route("/ai/providers/{id}/test", post(crate::ai::admin_test_provider))
-        .route("/ai/usage", get(crate::ai::admin_usage))
         .route("/audit", get(list_audit))
         .route("/settings", get(get_settings).patch(patch_settings))
         .route("/updates", get(list_updates))
@@ -538,12 +528,12 @@ struct DaysQ {
 
 async fn stats_timeline(State(st): State<St>, Admin(_s): Admin, Query(q): Query<DaysQ>) -> AppResult<Json<Value>> {
     let days = q.days.unwrap_or(7).clamp(1, 90);
-    let rows: HashMap<String, (i64, i64, i64, i64)> = st
+    let rows: HashMap<String, (i64, i64, i64)> = st
         .db
         .call(move |c| {
-            let mut stmt = c.prepare("SELECT day, connections, relay_bytes, ai_tokens, logins FROM daily_stats ORDER BY day DESC LIMIT ?1")?;
+            let mut stmt = c.prepare("SELECT day, connections, relay_bytes, logins FROM daily_stats ORDER BY day DESC LIMIT ?1")?;
             let v = stmt
-                .query_map(params![days + 2], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?
+                .query_map(params![days + 2], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?
                 .collect::<Result<HashMap<_, _>, _>>()?;
             Ok(v)
         })
@@ -553,8 +543,8 @@ async fn stats_timeline(State(st): State<St>, Admin(_s): Admin, Query(q): Query<
     for i in (0..days).rev() {
         let d = today - time::Duration::days(i);
         let key = format!("{:04}-{:02}-{:02}", d.year(), d.month() as u8, d.day());
-        let (c, rb, ai, lg) = rows.get(&key).copied().unwrap_or((0, 0, 0, 0));
-        items.push(json!({ "day": key, "connections": c, "relay_bytes": rb, "ai_tokens": ai, "logins": lg }));
+        let (c, rb, lg) = rows.get(&key).copied().unwrap_or((0, 0, 0));
+        items.push(json!({ "day": key, "connections": c, "relay_bytes": rb, "logins": lg }));
     }
     Ok(Json(json!({ "items": items })))
 }
@@ -562,8 +552,7 @@ async fn stats_timeline(State(st): State<St>, Admin(_s): Admin, Query(q): Query<
 // ---------------- 用户 ----------------
 
 const USER_COLS: &str = "id, username, display_name, note, disabled, must_change_password, totp_enabled, require_totp,
-    account_pubkey IS NOT NULL, account_epoch, ai_enabled, ai_max_mode, ai_daily_token_limit, ai_monthly_token_limit,
-    created_at, last_login_at";
+    account_pubkey IS NOT NULL, account_epoch, created_at, last_login_at";
 
 fn user_from_row(r: &Row) -> r2d2_sqlite::rusqlite::Result<Value> {
     Ok(json!({
@@ -577,12 +566,8 @@ fn user_from_row(r: &Row) -> r2d2_sqlite::rusqlite::Result<Value> {
         "require_totp": r.get::<_, i64>(7)? != 0,
         "account_initialized": r.get::<_, bool>(8)?,
         "account_epoch": r.get::<_, i64>(9)?,
-        "ai_enabled": r.get::<_, i64>(10)? != 0,
-        "ai_max_mode": r.get::<_, String>(11)?,
-        "ai_daily_token_limit": r.get::<_, i64>(12)?,
-        "ai_monthly_token_limit": r.get::<_, i64>(13)?,
-        "created_at": r.get::<_, i64>(14)?,
-        "last_login_at": r.get::<_, i64>(15)?,
+        "created_at": r.get::<_, i64>(10)?,
+        "last_login_at": r.get::<_, i64>(11)?,
     }))
 }
 
@@ -646,8 +631,6 @@ struct CreateUserReq {
     initial_password: String,
     note: Option<String>,
     require_totp: Option<bool>,
-    ai_enabled: Option<bool>,
-    ai_max_mode: Option<String>,
 }
 
 async fn create_user(State(st): State<St>, Admin(s): Admin, Json(req): Json<CreateUserReq>) -> AppResult<Json<Value>> {
@@ -658,14 +641,10 @@ async fn create_user(State(st): State<St>, Admin(s): Admin, Json(req): Json<Crea
     if req.initial_password.chars().count() < 8 {
         return Err(AppError::new(StatusCode::BAD_REQUEST, "weak_password").lang(s.lang));
     }
-    let mode = req.ai_max_mode.clone().unwrap_or_else(|| "confirm_dangerous".into());
-    if AiMode::parse(&mode).is_none() {
-        return Err(AppError::bad_request("ai_max_mode").lang(s.lang));
-    }
     let record = st.keys.opaque.register_with_password(&username, &req.initial_password)?;
     let now = galaxy_proto::now_ms();
     let (u2, dn, note) = (username.clone(), req.display_name.clone().unwrap_or_default(), req.note.clone().unwrap_or_default());
-    let (rt, ai) = (req.require_totp.unwrap_or(false) as i64, req.ai_enabled.unwrap_or(true) as i64);
+    let rt = req.require_totp.unwrap_or(false) as i64;
     let id = st
         .db
         .call(move |c| {
@@ -674,9 +653,9 @@ async fn create_user(State(st): State<St>, Admin(s): Admin, Json(req): Json<Crea
                 return Ok(None);
             }
             c.execute(
-                "INSERT INTO users(username, display_name, note, opaque_record, require_totp, ai_enabled, ai_max_mode, created_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![u2, dn, note, record, rt, ai, mode, now],
+                "INSERT INTO users(username, display_name, note, opaque_record, require_totp, created_at)
+                 VALUES(?1,?2,?3,?4,?5,?6)",
+                params![u2, dn, note, record, rt, now],
             )?;
             Ok(Some(c.last_insert_rowid()))
         })
@@ -705,20 +684,9 @@ async fn update_user(State(st): State<St>, Admin(s): Admin, Path(id): Path<i64>,
             sets.push((col, json!(v)));
         }
     }
-    for k in ["disabled", "require_totp", "ai_enabled"] {
+    for k in ["disabled", "require_totp"] {
         if let Some(v) = req.get(k).and_then(|v| v.as_bool()) {
             sets.push((k, json!(v as i64)));
-        }
-    }
-    if let Some(v) = req.get("ai_max_mode").and_then(|v| v.as_str()) {
-        if AiMode::parse(v).is_none() {
-            return Err(AppError::bad_request("ai_max_mode").lang(s.lang));
-        }
-        sets.push(("ai_max_mode", json!(v)));
-    }
-    for k in ["ai_daily_token_limit", "ai_monthly_token_limit"] {
-        if let Some(v) = req.get(k).and_then(|v| v.as_i64()) {
-            sets.push((k, json!(v.max(0))));
         }
     }
     let disabling = req.get("disabled").and_then(|v| v.as_bool()) == Some(true);
@@ -829,7 +797,7 @@ async fn delete_user(State(st): State<St>, Admin(s): Admin, Path(id): Path<i64>)
                 let v = stmt.query_map(params![id], |r| r.get::<_, Vec<u8>>(0))?.collect::<Result<Vec<_>, _>>()?;
                 v
             };
-            for t in ["sessions", "device_accounts", "vault_items", "ai_grants"] {
+            for t in ["sessions", "device_accounts", "vault_items"] {
                 tx.execute(&format!("DELETE FROM {t} WHERE user_id = ?1"), params![id])?;
             }
             tx.execute("DELETE FROM users WHERE id = ?1", params![id])?;
@@ -844,57 +812,6 @@ async fn delete_user(State(st): State<St>, Admin(s): Admin, Path(id): Path<i64>)
     }
     audit::log(&st, &s.actor(), "user.delete", Target::new("user", id, &name), json!({})).await;
     Ok(ok())
-}
-
-async fn get_grants(State(st): State<St>, Admin(_s): Admin, Path(id): Path<i64>) -> AppResult<Json<Value>> {
-    let items: Vec<Value> = st
-        .db
-        .call(move |c| {
-            let mut stmt = c.prepare("SELECT provider_id, models_json FROM ai_grants WHERE user_id = ?1 ORDER BY provider_id")?;
-            let v = stmt
-                .query_map(params![id], |r| {
-                    let models: Value = serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or(json!([]));
-                    Ok(json!({ "provider_id": r.get::<_, i64>(0)?, "models": models }))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(v)
-        })
-        .await?;
-    Ok(Json(json!({ "items": items })))
-}
-
-#[derive(Deserialize)]
-struct GrantItem {
-    provider_id: i64,
-    models: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct GrantsReq {
-    items: Vec<GrantItem>,
-}
-
-async fn put_grants(State(st): State<St>, Admin(s): Admin, Path(id): Path<i64>, Json(req): Json<GrantsReq>) -> AppResult<Json<Value>> {
-    let name = username_of(&st, id).await.map_err(|e| e.lang(s.lang))?;
-    let items: Vec<(i64, String)> = req
-        .items
-        .iter()
-        .filter(|g| !g.models.is_empty())
-        .map(|g| (g.provider_id, serde_json::to_string(&g.models).unwrap()))
-        .collect();
-    let detail = json!(req.items.iter().map(|g| json!({"provider_id": g.provider_id, "models": g.models})).collect::<Vec<_>>());
-    st.db
-        .call(move |c| {
-            let tx = c.transaction()?;
-            tx.execute("DELETE FROM ai_grants WHERE user_id = ?1", params![id])?;
-            for (p, m) in &items {
-                tx.execute("INSERT INTO ai_grants(user_id, provider_id, models_json) VALUES(?1,?2,?3)", params![id, p, m])?;
-            }
-            tx.commit()
-        })
-        .await?;
-    audit::log(&st, &s.actor(), "ai.grants_update", Target::new("user", id, &name), detail).await;
-    get_grants(State(st), Admin(s), Path(id)).await
 }
 
 // ---------------- 设备 ----------------

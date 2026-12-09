@@ -60,7 +60,6 @@ internal static class SelfTest
             CheckForwardDraft();
             CheckMcpConfigs();
             CheckSingleInstance();
-            CheckMarkdown();
             CheckRemoteCursorMath();
             Clock.FrozenMs = 1_795_225_692_000;      // 2026-11-21 09:48:12（北京时间）
             VirtualDisplayMode.LocalOverride = (2736, 1824);
@@ -1029,227 +1028,6 @@ internal static class SelfTest
         return false;
     }
 
-    /// <summary>
-    /// AI 页面：不可用的四种提示（加载中、失败、没开通、没模型）、新对话、Markdown 回复、连接设备确认、危险命令确认、提问与密码、
-    /// 图形界面目标、引用标签、文件选择器、对话列表分组。
-    /// </summary>
-    private static void RenderAi(AppModel app, FrameworkElement root, string prefix, bool zh)
-    {
-        var ai = app.Ai;
-        var mock = app.Client as MockClient;
-        app.SelectHome(NavSection.Ai);
-
-        // 不可用时的提示
-        if (mock != null)
-        {
-            ai.Models = null;
-            ai.ModelsError = null;
-            ai.LoadingModels = true;
-            ai.Changed.Notify();
-            Capture($"{prefix}-50-ai-loading", root);
-            ai.LoadingModels = false;
-            foreach (var (state, name) in new[] { (MockAiState.Error, "51-ai-failed"), (MockAiState.Disabled, "52-ai-disabled"), (MockAiState.NoModels, "53-ai-no-models") })
-            {
-                mock.AiState = state;
-                ai.Retry();
-                Wait("AI 模型列表 " + state, () => !ai.LoadingModels);
-                if (ai.Availability.ToString() != state switch { MockAiState.Error => "Failed", MockAiState.Disabled => "Disabled", _ => "NoModels" })
-                    Problems.Add($"AI 不可用提示：模拟 {state} 时状态是 {ai.Availability}");
-                Capture($"{prefix}-{name}", root);
-            }
-            mock.AiState = MockAiState.Ready;
-        }
-        ai.Retry();
-        Wait("AI 模型列表", () => ai.Availability == AiAvailability.Ready);
-        if (ai.DraftMode != AiMode.ConfirmDangerous) Problems.Add("AI：新对话默认档位应为危险操作确认，实际 " + ai.DraftMode);
-        if (ai.DraftModel != "1:kimi-k2") Problems.Add("AI：没有上次的选择时应取列表第一个模型，实际 " + ai.DraftModel);
-        CheckMention(ai);
-
-        // 新对话：问候 + 输入框居中，输入框里有一个设备引用
-        ai.NewChat();
-        ai.NewDraft.Refs.Clear();
-        ai.NewDraft.AddRef(AiHub.DeviceRef(app, "dev-build"));
-        ai.NewDraft.Text = zh ? "/data 快满了，帮我看看是什么占的空间" : "/data is almost full, find out what uses the space";
-        ai.NewDraft.Notify();
-        Capture($"{prefix}-54-ai-new", root);
-
-        // 没引用设备的问答：账号查询（只读工具行）+ Markdown 回复
-        ai.NewDraft.Refs.Clear();
-        ai.NewDraft.Text = zh ? "我的账号里有哪些设备？" : "Which devices are in my account?";
-        ai.SendNew();
-        Wait("AI 回答", () => ai.Current is { Running: false, Items.Count: > 2 });
-        if (ai.Current?.Items.OfType<ToolItem>().FirstOrDefault() is not { Call.Tool: "list_devices", Phase: ToolPhase.Finished })
-            Problems.Add("AI：没引用设备时应先用 list_devices 查账号");
-        if (ai.NewDraft.Text.Length != 0) Problems.Add("AI：发出后输入框应清空");
-        if (ai.Current?.Items.OfType<ToolItem>().FirstOrDefault() is { } listTool) { listTool.Expanded = true; listTool.Notify(); }
-        Capture($"{prefix}-55-ai-markdown", root);
-
-        // 消息里点名了没引用的设备：先弹「AI 想连接」卡片（只有允许与拒绝）
-        var chat = ai.Current;
-        if (chat != null)
-        {
-            chat.Draft.Text = zh ? "看看 build-server-01 的 /data 为什么满了，清理一下旧备份" : "Find out why /data on build-server-01 is full and clean up old backups";
-            ai.Send(chat);
-            if (Wait("AI 想连接设备", () => chat.HasPendingApproval))
-            {
-                var use = chat.Items.OfType<ToolItem>().Last();
-                if (!use.IsUseTarget) Problems.Add("AI：点名没引用的设备时第一张卡片应是 use_target");
-                Capture($"{prefix}-56-ai-use-target", root);
-                chat.Decide(use, new ApprovalDecision.AllowOnce());
-                // 危险命令确认
-                if (Wait("AI 危险命令确认", () => chat.Items.OfType<ToolItem>().Any(c => c.Decision == ToolDecision.Pending && c.Call.Risk == RiskLevel.Dangerous)))
-                    Capture($"{prefix}-57-ai-approval", root);
-                var card = chat.Items.OfType<ToolItem>().FirstOrDefault(c => c.Decision == ToolDecision.Pending);
-                if (card != null)
-                {
-                    chat.Decide(card, new ApprovalDecision.AllowOnce());
-                    if (Wait("AI 提问", () => chat.Items.OfType<AskItem>().Any()))
-                    {
-                        Capture($"{prefix}-58-ai-ask", root);
-                        var ask = chat.Items.OfType<AskItem>().First();
-                        chat.Answer(ask, ask.Options[0]);
-                        Wait("AI 请求密码", () => chat.Items.OfType<SecretItem>().Any());
-                    }
-                }
-                Capture($"{prefix}-59-ai-secret", root);
-                if (chat.Items.OfType<SecretItem>().FirstOrDefault() is { } sec) chat.CancelSecret(sec);
-                Wait("AI 任务结束", () => !chat.Running);
-            }
-        }
-
-        // 图形界面目标（引用了 Windows 设备）：截图 + 点击标注图，每步确认档，模型换成能看图的
-        ai.NewChat();
-        ai.SetModel(null, ai.Models!.Items.First(m => m.Vision));
-        ai.SetMode(null, AiMode.ConfirmAll, 0);
-        ai.NewDraft.AddRef(AiHub.DeviceRef(app, "dev-office"));
-        ai.NewDraft.Text = zh ? "把记事本里的内容保存一下" : "Save the Notepad content";
-        ai.SendNew();
-        if (Wait("AI 图形界面确认", () => ai.Current is { HasPendingApproval: true }))
-        {
-            var shot = ai.Current!.Items.OfType<ToolItem>().FirstOrDefault(c => c.Call.Tool == "screenshot");
-            if (shot != null) { shot.Expanded = true; shot.Notify(); }
-        }
-        Capture($"{prefix}-60-ai-gui", root);
-        if (app.Settings.AiLastModel != "1:qwen3-vl-plus" || app.Settings.AiMode != AiMode.ConfirmAll)
-            Problems.Add("AI：选过的模型与档位应记到本机设置里");
-        ai.Current?.Stop();
-        if (ai.Current is { } gui) RenderAiLocalPlan(ai, gui, root, prefix, zh);
-
-        // 引用了文件、片段、端口映射、连接记录的消息 + 历史列表分组
-        ai.NewChat();
-        foreach (var r in new[]
-        {
-            new ContextRef(ContextRefKind.File, "dev-build", "/var/log/nginx/error.log", "error.log"),
-            new ContextRef(ContextRefKind.Snippet, "", "n-df", zh ? "磁盘占用" : "Disk usage"),
-            new ContextRef(ContextRefKind.PortForward, "", "p-db", zh ? "生产数据库" : "Production database"),
-            AiPickers.ActivityRef(),
-        }) ai.NewDraft.AddRef(r);
-        ai.NewDraft.Text = zh ? "最近有没有异常登录？" : "Any unusual sign-ins lately?";
-        ai.SendNew();
-        Wait("AI 连接记录", () => ai.Current is { Running: false, Items.Count: > 2 });
-        Capture($"{prefix}-61-ai-refs", root);
-
-        // 文件选择器：选设备后浏览主目录
-        var listed = AiPickers.PickFileOn(app, ai.NewDraft, "dev-build");
-        Wait("文件选择器列出主目录", listed);
-        Capture($"{prefix}-62-ai-file-picker", root);
-        app.CloseModal(true);
-
-        // 历史对话：重新打开时用 messages() 恢复
-        var first = ai.Rows().LastOrDefault();
-        if (first != null)
-        {
-            ai.Live.Clear();
-            ai.Select(first.Id);
-            Wait("AI 打开历史对话", () => ai.Current is { Opening: false });
-            if (ai.Current is not { Items.Count: > 0 }) Problems.Add("AI：打开历史对话后消息流是空的");
-            Capture($"{prefix}-63-ai-history", root);
-        }
-        ai.NewChat();
-    }
-
-    /// <summary>本机目标、任务清单（update_plan，同一轮只展开最新一份）、应用操作确认（use_app）、应用工具行、连续执行暂停后的「继续」</summary>
-    private static void RenderAiLocalPlan(AiHub ai, AiChat chat, FrameworkElement root, string prefix, bool zh)
-    {
-        Wait("AI 停止", () => !chat.Running);
-        var local = ai.LocalRef;
-        var img = chat.Items.OfType<ToolItem>().Select(c => c.Result?.Image ?? c.Call.Image).FirstOrDefault(i => i != null);
-        ToolCallView Call(string id, string tool, string summary, string detail, RiskLevel risk = RiskLevel.Read, string[]? reasons = null, string reason = "")
-            => new(id, tool, AiHub.LocalId, local.Label, summary, detail, risk, reasons ?? Array.Empty<string>(), reason, null);
-        void Done(ToolCallView c, string summary, string output = "", ImageData? image = null)
-        {
-            chat.Handle(new AgentEvent.ToolProposed(c, false));
-            chat.Handle(new AgentEvent.ToolFinished(c.CallId, new ToolResultView(true, summary, output, image, false)));
-        }
-        Done(Call("st-p1", "update_plan", zh ? "任务清单 0/3：打开 Safari" : "Task list 0/3: Open Safari",
-            zh ? "[>] 打开 Safari\n[ ] 进入内网首页\n[ ] 找到值班表\n" : "[>] Open Safari\n[ ] Go to the intranet home page\n[ ] Find the on-call rota\n"), "0/3");
-        Done(Call("st-a1", "app_open", zh ? "打开 Safari" : "Open Safari", "Safari"), zh ? "已打开" : "Opened");
-        Done(Call("st-a2", "app_state", zh ? "读取 Safari 界面" : "Read the Safari window", "Safari"), zh ? "142 个控件" : "142 elements", "[1] AXWindow \"Safari\"\n  [2] AXTextField", img);
-        if (chat.Items.OfType<ToolItem>().LastOrDefault(c => c.Call.Tool == "app_state") is { } st) { st.Expanded = true; st.Notify(); }
-        Done(Call("st-p2", "update_plan", zh ? "任务清单 1/3：进入内网首页" : "Task list 1/3: Go to the intranet home page",
-            zh ? "[x] 打开 Safari\n[>] 进入内网首页\n[ ] 找到值班表\n" : "[x] Open Safari\n[>] Go to the intranet home page\n[ ] Find the on-call rota\n"), "1/3");
-        Done(Call("st-w", "web_fetch", "https://intranet.example.com/oncall", ""), "200");
-        Done(Call("st-s", "system_info", zh ? "查看系统信息" : "System info", ""), "Windows 11");
-        var plans = chat.Items.OfType<ToolItem>().Where(c => c.IsPlan).ToList();
-        if (plans.Count != 2 || !plans[0].PlanSuperseded || plans[1].PlanSuperseded) Problems.Add("AI：同一轮里只有最新的任务清单展开");
-        var parsed = AiViews.ParsePlan("[x] a\n[>] b\n[ ] c\n");
-        if (parsed.Count != 3 || parsed[0].Status != AiViews.PlanStatus.Done || parsed[1].Status != AiViews.PlanStatus.Active || parsed[2].Status != AiViews.PlanStatus.Pending)
-            Problems.Add("AI：任务清单解析不对");
-        chat.Handle(new AgentEvent.ToolProposed(Call("st-ua-app", "use_app", zh ? "AI 想操作「Safari」" : "AI wants to use “Safari”",
-            zh ? "允许后，本对话里 AI 可以读取「Safari」的界面并在里面点击、输入（不会占用你的鼠标键盘）" : "Once allowed, the agent can read Safari's window and click and type in it during this conversation (without taking over your mouse and keyboard)",
-            RiskLevel.Normal, new[] { zh ? "本对话第一次操作这个应用" : "First time this conversation uses this app" }, zh ? "要在地址栏输入内网地址" : "Needs to type the intranet address"), true));
-        Capture($"{prefix}-60a-ai-local-plan-app", root);
-        if (chat.Items.OfType<ToolItem>().LastOrDefault() is { IsUseApp: true } ua)
-        {
-            ua.Decision = ToolDecision.Approved;
-            chat.Handle(new AgentEvent.ToolFinished(ua.Call.CallId, new ToolResultView(true, zh ? "已允许" : "Allowed", "", null, false)));
-        }
-        else Problems.Add("AI：use_app 没有成为确认卡片");
-        chat.Handle(new AgentEvent.Error("已连续执行 40 步，先暂停一下。回复「继续」可以接着做"));
-        Capture($"{prefix}-60b-ai-continue", root);
-        if (WirePathOk() is { } bad) Problems.Add("AI：本机路径换算不对：" + bad);
-    }
-
-    private static string? WirePathOk()
-    {
-        foreach (var (a, b) in new[] { (@"C:\Users\alice\a.txt", "/C:/Users/alice/a.txt"), (@"d:\", "/D:/"), (@"\\nas\share\x", "//nas/share/x"), (@"\\?\C:\x", "/C:/x") })
-            if (AiPickers.WirePath(a) != b) return a + " → " + AiPickers.WirePath(a);
-        return null;
-    }
-
-    /// <summary>@ 引用：光标前的 @ 片段识别（开头或空白后才算，邮件地址不算）与候选过滤</summary>
-    private static void CheckMention(AiHub ai)
-    {
-        void Expect(bool ok, string what) { if (!ok) Problems.Add("@ 引用：" + what); }
-        Expect(Mention.Find("@bu", 3) is { at: 0, query: "bu" }, "开头的 @bu 没识别");
-        Expect(Mention.Find("看看 @gpu", 7) is { at: 3, query: "gpu" }, "空格后的 @gpu 没识别");
-        Expect(Mention.Find("a@b.com", 7) == null, "邮件地址被当成了引用");
-        Expect(Mention.Find("@bu ild", 7) == null, "@ 片段里有空格还被识别");
-        var c = ai.TargetCandidates("build");
-        Expect(c.Count == 1 && c[0].Kind == ContextRefKind.Device && c[0].Id == "dev-build", "按 build 过滤的候选不对");
-        Expect(!ai.TargetCandidates("").Any(r => r.Id is "dev-self" or "dev-phone"), "候选里不应有本机设备记录与手机");
-        Expect(ai.TargetCandidates("").FirstOrDefault() is { Kind: ContextRefKind.Device, TargetId: "", Id: AiHub.LocalId }, "第一项应是本机");
-        Expect(ai.WhereName(AiHub.LocalId) == ai.LocalRef.Label, "本机的显示名不对");
-        Expect(ai.TargetCandidates("db-").All(r => r.Kind == ContextRefKind.SshHost) && ai.TargetCandidates("db-").Count == 2, "按 db- 过滤应只有两台 SSH 主机");
-    }
-
-    /// <summary>Markdown 解析：标题、列表嵌套、代码块（含未闭合）、表格</summary>
-    private static void CheckMarkdown()
-    {
-        void Expect(bool ok, string what) { if (!ok) Problems.Add("Markdown：" + what); }
-        var b = Md.Parse("# 标题\n\n段落 **粗体** `code`\n\n- a\n  - b\n- c\n\n1. x\n2. y\n\n| A | B |\n|---|:-:|\n| 1 | 2 |\n\n```bash\nls -la\n```\n\n> 引用\n\n---\n\n```py\nprint(1)");
-        Expect(b.Count == 9, "块数应为 9，实际 " + b.Count);
-        Expect(b.ElementAtOrDefault(0) is Md.Heading { Level: 1, Text: "标题" }, "标题");
-        Expect(b.ElementAtOrDefault(2) is Md.ListBlock { Ordered: false, Items.Count: 2 } l && l.Items[0].Child is { Items.Count: 1 }, "无序列表与嵌套");
-        Expect(b.ElementAtOrDefault(3) is Md.ListBlock { Ordered: true, Items.Count: 2 }, "有序列表");
-        Expect(b.ElementAtOrDefault(4) is Md.Table { Header.Length: 2, Rows.Count: 1 } t && t.Align[1] == TextAlignment.Center, "表格");
-        Expect(b.ElementAtOrDefault(5) is Md.Code { Lang: "bash", Text: "ls -la" }, "代码块");
-        Expect(b.ElementAtOrDefault(8) is Md.Code { Lang: "py", Text: "print(1)" }, "流式输出中未闭合的代码块");
-        var inl = Md.Inlines("a **b** `c` [d](https://e.example) *f*");
-        Expect(inl.OfType<System.Windows.Documents.Bold>().Count() == 1 && inl.OfType<System.Windows.Documents.Hyperlink>().Count() == 1 && inl.OfType<System.Windows.Documents.Italic>().Count() == 1, "行内粗体 / 链接 / 斜体");
-        Expect(Md.Inlines("snake_case_name").Count == 1, "下划线不应当成斜体");
-    }
-
     /// <summary>模拟内核的扫码登录：拿到真二维码，轮询依次 已扫码 → 已登录（LatencyScale 为 0 时每次前进一步）；取消后再轮询报错</summary>
     private static void CheckQrMock(AppModel app, string server)
     {
@@ -1588,9 +1366,6 @@ internal static class SelfTest
         // 断线自动重连
         if (app.ActiveTab is RemoteTab remote6) CheckReconnect(app, remote6, root, prefix, zh);
 
-        // 6. AI 聊天（docs/ai-chat-ui.md）
-        RenderAi(app, root, prefix, zh);
-
         // 7. 片段
         app.SelectedSnippet = "n-docker";
         app.SelectHome(NavSection.Snippets);
@@ -1635,7 +1410,7 @@ internal static class SelfTest
         RenderLocal(app, root, prefix);
 
         // 9. 设置
-        var pages = new[] { SettingsPage.Account, SettingsPage.General, SettingsPage.Appearance, SettingsPage.Terminal, SettingsPage.Connection, SettingsPage.Ai, SettingsPage.About };
+        var pages = new[] { SettingsPage.Account, SettingsPage.General, SettingsPage.Appearance, SettingsPage.Terminal, SettingsPage.Connection, SettingsPage.About };
         for (var i = 0; i < pages.Length; i++)
         {
             app.SettingsPage = pages[i];

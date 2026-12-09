@@ -13,16 +13,24 @@ use napi_derive_ohos::napi;
 use napi_ohos::bindgen_prelude::*;
 use napi_ohos::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 
+mod audio;
 mod client;
 mod decoder;
+mod files;
 mod log;
 mod prompt;
+mod remote_tools;
 mod session;
 mod store;
+mod vault;
 
+pub use audio::*;
 pub use client::*;
+pub use files::*;
 pub use prompt::*;
+pub use remote_tools::*;
 pub use session::*;
+pub use vault::*;
 
 /// ArkTS 回调：参数是一个 JSON 字符串。
 pub type JsCallback = ThreadsafeFunction<String, Unknown<'static>, String, Status, false>;

@@ -16,12 +16,6 @@ public enum RemoteTarget: Hashable, Identifiable, Sendable {
     public var deviceId: String? { if case .device(let d) = self { return d }; return nil }
     public var sshHostId: String? { if case .ssh(let h) = self { return h }; return nil }
 
-    public var agentTarget: AgentTarget {
-        switch self {
-        case .device(let d): return AgentTarget(kind: .device, id: d)
-        case .ssh(let h): return AgentTarget(kind: .sshHost, id: h)
-        }
-    }
 }
 
 /// 一条 SSH 直连会话（同一台主机的终端、文件共用）。
@@ -115,7 +109,7 @@ final class OnceBox<T>: @unchecked Sendable {
 }
 
 extension GalaxyAccount {
-    /// 终端 / 文件 / AI 的目标显示名
+    /// 终端 / 文件的目标显示名
     public func targetName(_ t: RemoteTarget) -> String {
         switch t {
         case .device(let d): return deviceName(d)

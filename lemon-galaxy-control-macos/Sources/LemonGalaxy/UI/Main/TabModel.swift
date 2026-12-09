@@ -2,7 +2,7 @@ import SwiftUI
 
 enum TabKind { case terminal, sftp, remote }
 
-/// 工作区标签（终端、SFTP、远程桌面）的基类。AI 对话不开标签，在 AI 页面里切换。
+/// 工作区标签（终端、SFTP、远程桌面）的基类。
 @MainActor
 class TabModel: ObservableObject, Identifiable {
     let id = UUID().uuidString

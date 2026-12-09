@@ -68,6 +68,8 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
     @Published private(set) var editing = false
     @Published private(set) var remoteSessionId: String?
     @Published var fontSize: Double
+    /// 实际用的配色（SSH 主机单独指定的优先）：顶栏、标签条、键条跟着它走
+    @Published private(set) var theme: TerminalTheme = TerminalTheme.named(nil)
     /// 输入框开关：改了写回设置，下次打开终端还在（与安卓一致）
     @Published var inputBox: Bool { didSet { if app?.settings.terminalInputBox != inputBox { app?.settings.terminalInputBox = inputBox } } }
     let view: GalaxyTerminalView
@@ -120,6 +122,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
         var themeId = app?.settings.terminalTheme
         if let h = target.sshHostId, let e = app?.account.entry(h), case .sshHost(_, _, _, _, _, _, _, _, _, _, let t?) = e.data { themeId = t }
         let theme = TerminalTheme.named(themeId)
+        self.theme = theme
         theme.apply(to: view)
         keyBar?.tint = UIColor(hex: theme.cursor)
         if keyBar != nil { dockedKeyBar.tint = UIColor(hex: theme.cursor) }
@@ -238,9 +241,9 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
 
     private func makeKeyBar(docked: Bool = false) -> KeyBarView {
         typealias I = KeyBarView.Item
+        // 最左固定一个键盘键（不随滚动）：停靠在底部的那份是弹出键盘，挂在键盘上方的那份是收起键盘
+        let pinned: I = docked ? .action(id: "show", symbol: "keyboard") : .action(id: "hide", symbol: "keyboard.chevron.compact.down")
         var items: [I] = [
-            // 停靠在底部的那份：第一个键是弹出键盘
-            docked ? .action(id: "show", symbol: "keyboard") : .action(id: "hide", symbol: "keyboard.chevron.compact.down"),
             .key(id: "esc", title: "esc", symbol: nil),
             .key(id: "tab", title: "tab", symbol: nil),
             .toggle(id: "ctrl", title: "ctrl"),
@@ -261,7 +264,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, TerminalV
                   .key(id: "pageUp", title: "pgup", symbol: nil), .key(id: "pageDown", title: "pgdn", symbol: nil),
                   .key(id: "delete", title: "del", symbol: nil)]
         for n in 1...12 { items.append(.key(id: "f\(n)", title: "F\(n)", symbol: nil)) }
-        let bar = KeyBarView(items: items)
+        let bar = KeyBarView(items: items, pinned: pinned)
         bar.onToggle = { [weak self] id, on in
             guard let self else { return }
             if id == "ctrl" { self.view.ctrl = on }

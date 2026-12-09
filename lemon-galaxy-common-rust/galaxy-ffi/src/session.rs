@@ -873,3 +873,39 @@ impl PortForward {
         }
     }
 }
+
+/// 由宿主自己播放的远端声音（不经 uniffi 导出）。鸿蒙适配层用：内核在 Linux 系平台（含 OpenHarmony）没有声音输出，
+/// 解码后的 48 kHz 立体声交错浮点样本交给宿主的 `PcmOutput`（鸿蒙用 OHAudio 播放）。录像带声音照常生效。
+pub struct HostAudio {
+    ch: Mutex<Option<Arc<galaxy_client::audio::AudioChannel>>>,
+}
+
+impl HostAudio {
+    pub fn is_active(&self) -> bool {
+        self.ch.lock().is_some()
+    }
+    /// 停止收听（输出由宿主自己关）。
+    pub fn stop(&self) {
+        if let Some(ch) = self.ch.lock().take() {
+            rt().spawn(async move { ch.stop().await });
+        }
+    }
+}
+
+impl Drop for HostAudio {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl PeerSession {
+    /// 同 start_audio，但解码后的声音交给 `out`（每段 20 毫秒，48 kHz 立体声交错 f32），不打开内核自带的输出设备。
+    pub async fn start_audio_with(&self, out: Arc<dyn galaxy_client::audio::PcmOutput>) -> Result<Arc<HostAudio>> {
+        let s = self.inner.clone();
+        run(async move {
+            let ch = s.open_audio(96, out).await?;
+            Ok(Arc::new(HostAudio { ch: Mutex::new(Some(ch)) }))
+        })
+        .await
+    }
+}

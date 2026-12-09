@@ -16,10 +16,13 @@ struct TerminalTheme: Identifiable, Equatable {
     let selection: String
     let ansi: [String]
 
-    static let fallback = TerminalTheme(id: "galaxy-dark", name: "Galaxy Dark", dark: true, order: 0, foreground: "#E3E6EB",
-                                        background: "#171A21", cursor: "#4C82F7", selection: "#2C3A55",
-                                        ansi: ["#1F232B", "#F2555A", "#34C77B", "#F0B43A", "#4C82F7", "#B07CF2", "#2EC4D6", "#D5D9E0",
-                                               "#5C6575", "#FF7A7E", "#5BE09A", "#FFD066", "#79A2FF", "#CDA0FF", "#5EE0EE", "#FFFFFF"])
+    /// 默认配色：与安卓一致（lemon-dark）
+    static let defaultId = "lemon-dark"
+
+    static let fallback = TerminalTheme(id: "lemon-dark", name: "LemonGalaxy Dark", dark: true, order: 0, foreground: "#D7DAE5",
+                                        background: "#141622", cursor: "#C6E35A", selection: "#2E3450",
+                                        ansi: ["#1E2130", "#F2777A", "#99CC99", "#FFCC66", "#6699CC", "#CC99CC", "#66CCCC", "#D3D0C8",
+                                               "#747369", "#F99157", "#B5E08C", "#FFD98A", "#8AB4E8", "#E2B5E2", "#8AE0E0", "#F2F0EC"])
 
     static let all: [TerminalTheme] = {
         let list = AppResources.files(in: "TerminalThemes", ext: "json").compactMap { url -> TerminalTheme? in
@@ -36,7 +39,8 @@ struct TerminalTheme: Identifiable, Equatable {
     }()
 
     static func named(_ id: String?) -> TerminalTheme {
-        all.first { $0.id == id } ?? all.first { $0.id == "galaxy-dark" } ?? all[0]
+        let id = TerminalThemeId.migrate(id)
+        return all.first { $0.id == id } ?? all.first { $0.id == defaultId } ?? all[0]
     }
 
     var fgColor: SwiftUI.Color { SwiftUI.Color(hex: foreground) }

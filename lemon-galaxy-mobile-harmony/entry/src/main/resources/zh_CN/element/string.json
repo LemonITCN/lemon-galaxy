@@ -33,10 +33,6 @@
       "value": "版本"
     },
     {
-      "name": "action_ai",
-      "value": "AI 助手"
-    },
-    {
       "name": "action_favorite",
       "value": "收藏"
     },
@@ -89,232 +85,16 @@
       "value": "RDP 主机"
     },
     {
+      "name": "add_scan_login",
+      "value": "扫码登录"
+    },
+    {
       "name": "add_snippet",
       "value": "片段"
     },
     {
       "name": "add_ssh",
       "value": "SSH 主机"
-    },
-    {
-      "name": "ai_add_context",
-      "value": "添加引用"
-    },
-    {
-      "name": "ai_background_info",
-      "value": "应用在后台时任务暂停，回到前台后继续。"
-    },
-    {
-      "name": "ai_change_mode",
-      "value": "权限档位"
-    },
-    {
-      "name": "ai_context",
-      "value": "%dK 上下文"
-    },
-    {
-      "name": "ai_continue",
-      "value": "继续"
-    },
-    {
-      "name": "ai_ctx_activity",
-      "value": "连接记录"
-    },
-    {
-      "name": "ai_ctx_files",
-      "value": "文件或文件夹"
-    },
-    {
-      "name": "ai_ctx_forwards",
-      "value": "端口映射"
-    },
-    {
-      "name": "ai_ctx_snippets",
-      "value": "命令片段"
-    },
-    {
-      "name": "ai_ctx_targets",
-      "value": "设备或主机"
-    },
-    {
-      "name": "ai_delete",
-      "value": "删除对话"
-    },
-    {
-      "name": "ai_delete_message",
-      "value": "从这台手机上删除这段对话及其截图？"
-    },
-    {
-      "name": "ai_disabled",
-      "value": "你的账号没有开通 AI 功能，请联系管理员开通。"
-    },
-    {
-      "name": "ai_empty",
-      "value": "还没有对话"
-    },
-    {
-      "name": "ai_greeting",
-      "value": "有什么可以帮你？"
-    },
-    {
-      "name": "ai_group_earlier",
-      "value": "更早"
-    },
-    {
-      "name": "ai_group_today",
-      "value": "今天"
-    },
-    {
-      "name": "ai_group_week",
-      "value": "最近 7 天"
-    },
-    {
-      "name": "ai_group_yesterday",
-      "value": "昨天"
-    },
-    {
-      "name": "ai_idle",
-      "value": "空闲"
-    },
-    {
-      "name": "ai_input_hint",
-      "value": "发消息"
-    },
-    {
-      "name": "ai_jump_bottom",
-      "value": "回到底部"
-    },
-    {
-      "name": "ai_mode",
-      "value": "权限档位"
-    },
-    {
-      "name": "ai_mode_info",
-      "value": "只读：只读文件、列目录、截图和执行只读命令。\n每步确认：每个会改变状态的操作都等你确认。\n危险操作确认（默认）：安全和常规操作自动执行，危险或看不懂的操作等你确认。\n完全信任：除绝对禁止清单外全部自动执行，可设时限。\n实际档位取这里的选择、管理员上限、被控端机主上限三者中最严的。"
-    },
-    {
-      "name": "ai_model",
-      "value": "模型"
-    },
-    {
-      "name": "ai_models_failed",
-      "value": "模型列表加载失败"
-    },
-    {
-      "name": "ai_new",
-      "value": "新对话"
-    },
-    {
-      "name": "ai_no_models",
-      "value": "管理员还没有为你的账号开通任何模型。请联系管理员在管理后台的「用户」页为你开通模型。"
-    },
-    {
-      "name": "ai_pick_add",
-      "value": "添加"
-    },
-    {
-      "name": "ai_pick_empty",
-      "value": "没有可选的条目"
-    },
-    {
-      "name": "ai_pick_file",
-      "value": "选择这个文件"
-    },
-    {
-      "name": "ai_pick_folder",
-      "value": "选择当前文件夹"
-    },
-    {
-      "name": "ai_pick_place",
-      "value": "选择设备或主机"
-    },
-    {
-      "name": "ai_plan_first",
-      "value": "先出计划"
-    },
-    {
-      "name": "ai_plan_first_info",
-      "value": "开启后，模型第一步只给出计划，你同意后才开始执行。"
-    },
-    {
-      "name": "ai_plan_first_locked_info",
-      "value": "「先出计划」只在新建对话时生效，这段对话已经开始，不能再改。"
-    },
-    {
-      "name": "ai_ref_activity",
-      "value": "最近连接记录"
-    },
-    {
-      "name": "ai_ref_remove",
-      "value": "移除引用"
-    },
-    {
-      "name": "ai_running",
-      "value": "执行中"
-    },
-    {
-      "name": "ai_send",
-      "value": "发送"
-    },
-    {
-      "name": "ai_start",
-      "value": "开始"
-    },
-    {
-      "name": "ai_step",
-      "value": "第 %d 步"
-    },
-    {
-      "name": "ai_stop",
-      "value": "停止"
-    },
-    {
-      "name": "ai_targets",
-      "value": "目标"
-    },
-    {
-      "name": "ai_targets_required",
-      "value": "至少选择一个目标"
-    },
-    {
-      "name": "ai_text_only",
-      "value": "仅文字"
-    },
-    {
-      "name": "ai_thinking",
-      "value": "思考过程"
-    },
-    {
-      "name": "ai_thinking_now",
-      "value": "正在思考"
-    },
-    {
-      "name": "ai_title",
-      "value": "AI 助手"
-    },
-    {
-      "name": "ai_tokens",
-      "value": "输入 %1$s · 输出 %2$s"
-    },
-    {
-      "name": "ai_trust_for",
-      "value": "完全信任时限"
-    },
-    {
-      "name": "ai_vision",
-      "value": "看图"
-    },
-    {
-      "name": "ai_vision_info",
-      "value": "不能看图的模型无法截图识屏，只能通过控件树操作图形界面；控件树不够用时请换一个可看图的模型。"
-    },
-    {
-      "name": "ai_waiting",
-      "value": "等你决定"
-    },
-    {
-      "name": "ai_wants_connect",
-      "value": "AI 想连接 %s"
     },
     {
       "name": "app_lock_info",
@@ -331,34 +111,6 @@
     {
       "name": "app_name",
       "value": "LemonGalaxy"
-    },
-    {
-      "name": "approve_allow",
-      "value": "允许"
-    },
-    {
-      "name": "approve_deny",
-      "value": "拒绝"
-    },
-    {
-      "name": "approve_edit",
-      "value": "修改后执行"
-    },
-    {
-      "name": "approve_once",
-      "value": "允许一次"
-    },
-    {
-      "name": "approve_similar",
-      "value": "本对话内同类都允许"
-    },
-    {
-      "name": "approve_similar_info",
-      "value": "同类都允许：本对话之后同一类、同一风险级别的操作不再询问。"
-    },
-    {
-      "name": "ask_answer_hint",
-      "value": "输入回答"
     },
     {
       "name": "assist_connect",
@@ -585,10 +337,6 @@
       "value": "删除「%s」？删除后无法恢复。"
     },
     {
-      "name": "deny_reason_hint",
-      "value": "理由（可选，会告诉 AI）"
-    },
-    {
       "name": "device_offline",
       "value": "设备离线"
     },
@@ -599,10 +347,6 @@
     {
       "name": "edit",
       "value": "编辑"
-    },
-    {
-      "name": "edit_command_title",
-      "value": "修改命令"
     },
     {
       "name": "editor_discard",
@@ -691,6 +435,10 @@
     {
       "name": "field_credential",
       "value": "凭据"
+    },
+    {
+      "name": "field_device_kind",
+      "value": "类型"
     },
     {
       "name": "field_domain",
@@ -921,6 +669,10 @@
       "value": "除非确认是正常变更，否则不要继续连接。"
     },
     {
+      "name": "host_key_changed_info",
+      "value": "只有确认服务器重装过或更换了密钥时才信任新密钥，否则请取消并联系管理员。"
+    },
+    {
       "name": "host_key_changed_message",
       "value": "%1$s 的主机密钥与加密库里记录的不一致。可能是服务器重装或换了密钥，也可能有人在冒充这台主机。"
     },
@@ -935,6 +687,10 @@
     {
       "name": "host_key_host",
       "value": "主机"
+    },
+    {
+      "name": "host_key_info",
+      "value": "这是第一次连接这台主机。信任前请与服务器上显示的指纹核对（ssh-keygen -lf）。信任后会保存在加密库里。"
     },
     {
       "name": "host_key_new_message",
@@ -995,10 +751,6 @@
     {
       "name": "hosts_title",
       "value": "主机"
-    },
-    {
-      "name": "image_viewer",
-      "value": "图片"
     },
     {
       "name": "info",
@@ -1071,10 +823,6 @@
     {
       "name": "list_separator",
       "value": "、"
-    },
-    {
-      "name": "loading",
-      "value": "正在加载…"
     },
     {
       "name": "lock_prompt",
@@ -1189,26 +937,6 @@
       "value": "在这台手机上退出登录？本机保存的会话会被清除。"
     },
     {
-      "name": "mode_confirm_all",
-      "value": "每步确认"
-    },
-    {
-      "name": "mode_confirm_dangerous",
-      "value": "危险操作确认"
-    },
-    {
-      "name": "mode_full_trust",
-      "value": "完全信任"
-    },
-    {
-      "name": "mode_off",
-      "value": "关闭"
-    },
-    {
-      "name": "mode_read_only",
-      "value": "只读"
-    },
-    {
       "name": "module_desc",
       "value": "LemonGalaxy 远程控制"
     },
@@ -1223,10 +951,6 @@
     {
       "name": "move_title",
       "value": "移动到"
-    },
-    {
-      "name": "nav_ai",
-      "value": "AI"
     },
     {
       "name": "nav_hosts",
@@ -1277,6 +1001,30 @@
       "value": "粘贴"
     },
     {
+      "name": "path_detail_direct",
+      "value": "直连：经公网点对点连接，不经服务器"
+    },
+    {
+      "name": "path_detail_lan",
+      "value": "局域网：在同一网络内点对点连接，不经服务器"
+    },
+    {
+      "name": "path_detail_relay_node",
+      "value": "经中转节点「%1$s」中转"
+    },
+    {
+      "name": "path_detail_relay_server",
+      "value": "经主服务器中转"
+    },
+    {
+      "name": "path_detail_relay_tcp_node",
+      "value": "经中转节点「%1$s」中转（TCP）"
+    },
+    {
+      "name": "path_detail_relay_tcp_server",
+      "value": "经主服务器中转（TCP）"
+    },
+    {
       "name": "path_direct",
       "value": "直连"
     },
@@ -1309,6 +1057,18 @@
       "value": "允许"
     },
     {
+      "name": "perm_available",
+      "value": "可用"
+    },
+    {
+      "name": "perm_biometric",
+      "value": "面容 / 指纹"
+    },
+    {
+      "name": "perm_biometric_info",
+      "value": "解锁应用锁"
+    },
+    {
       "name": "perm_camera",
       "value": "相机"
     },
@@ -1333,12 +1093,28 @@
       "value": "「检查更新」下载好新版本后安装时使用。"
     },
     {
+      "name": "perm_mic",
+      "value": "麦克风"
+    },
+    {
+      "name": "perm_mic_info",
+      "value": "远程桌面里按住说话时使用，声音只在本机识别成文字，不会上传。"
+    },
+    {
+      "name": "perm_mic_reason",
+      "value": "终端与远程桌面的语音输入（在本机识别）"
+    },
+    {
+      "name": "perm_not_enrolled",
+      "value": "未设置"
+    },
+    {
       "name": "perm_open_settings",
       "value": "去设置"
     },
     {
-      "name": "plan_title",
-      "value": "任务清单"
+      "name": "perm_unavailable",
+      "value": "不支持"
     },
     {
       "name": "port_invalid",
@@ -1379,6 +1155,10 @@
     {
       "name": "qr_checking",
       "value": "正在读取登录请求…"
+    },
+    {
+      "name": "qr_confirm_info",
+      "value": "只确认你自己正在操作的设备。确认后，那台设备不用输入密码和两步验证码就能登录你的账号。不认识这台设备，或者不是你刚刚发起的登录，请点「取消」。"
     },
     {
       "name": "qr_confirm_title",
@@ -1809,6 +1589,74 @@
       "value": "虚拟屏"
     },
     {
+      "name": "rd_voice_download_failed",
+      "value": "语音模型下载失败"
+    },
+    {
+      "name": "rd_voice_downloaded",
+      "value": "语音模型已就绪，按住话筒说话"
+    },
+    {
+      "name": "rd_voice_downloading",
+      "value": "第一次使用，正在下载语音模型 %1$d%%（%2$s）"
+    },
+    {
+      "name": "rd_voice_draft",
+      "value": "识别结果"
+    },
+    {
+      "name": "rd_voice_empty",
+      "value": "没有听清"
+    },
+    {
+      "name": "rd_voice_failed",
+      "value": "语音识别失败"
+    },
+    {
+      "name": "rd_voice_hold",
+      "value": "按住说话"
+    },
+    {
+      "name": "rd_voice_listening",
+      "value": "正在听…"
+    },
+    {
+      "name": "rd_voice_mic_denied",
+      "value": "没有麦克风权限"
+    },
+    {
+      "name": "rd_voice_open_settings",
+      "value": "请在系统设置里允许 LemonGalaxy 使用麦克风"
+    },
+    {
+      "name": "rd_voice_pad",
+      "value": "语音输入"
+    },
+    {
+      "name": "rd_voice_pad_move",
+      "value": "拖动以移动话筒"
+    },
+    {
+      "name": "rd_voice_preparing",
+      "value": "正在加载本机语音模型…"
+    },
+    {
+      "name": "rd_voice_recognizing",
+      "value": "正在识别…"
+    },
+    {
+      "name": "rd_voice_release_cancel",
+      "value": "松开取消"
+    },
+    {
+      "name": "rd_voice_release_done",
+      "value": "松开结束，上滑取消"
+    },
+    {
+      "name": "rd_voice_send",
+      "value": "发送"
+    },
+    {
       "name": "rd_zoom_level",
       "value": "缩放 %1$d%%"
     },
@@ -1829,6 +1677,10 @@
       "value": "RDP 转发中"
     },
     {
+      "name": "rdp_forward_info",
+      "value": "远程桌面经你的 LemonGalaxy 设备转发到这个本机端口，Windows App 连本机的 127.0.0.1。密码不会传过去，请在 Windows App 里输入。"
+    },
+    {
       "name": "rdp_forwarding",
       "value": "已经由设备把 %1$s 转发到本机端口 %2$d，用完请在底部停止转发"
     },
@@ -1841,6 +1693,10 @@
       "value": "用微软 Windows App 打开。经由设备时，本机先通过那台设备转发到目标的 RDP 端口；密码不经链接传递，请在 Windows App 里输入。"
     },
     {
+      "name": "rdp_local_address",
+      "value": "本机地址"
+    },
+    {
       "name": "rdp_noclient_body",
       "value": "打开 RDP 主机需要微软的 Windows App（原 Microsoft Remote Desktop）。请从 Play 商店免费安装后再点连接。"
     },
@@ -1851,6 +1707,18 @@
     {
       "name": "rdp_noclient_title",
       "value": "没有找到远程桌面应用"
+    },
+    {
+      "name": "rdp_open_windows_app",
+      "value": "打开 Windows App"
+    },
+    {
+      "name": "rdp_stop_forward",
+      "value": "停止转发"
+    },
+    {
+      "name": "rdp_unsupported_harmony",
+      "value": "鸿蒙暂不支持 RDP"
     },
     {
       "name": "refresh",
@@ -1869,30 +1737,6 @@
       "value": "重试"
     },
     {
-      "name": "risk_dangerous",
-      "value": "危险"
-    },
-    {
-      "name": "risk_forbidden",
-      "value": "禁止"
-    },
-    {
-      "name": "risk_normal",
-      "value": "常规"
-    },
-    {
-      "name": "risk_read",
-      "value": "只读"
-    },
-    {
-      "name": "risk_unknown",
-      "value": "无法判定"
-    },
-    {
-      "name": "run",
-      "value": "执行"
-    },
-    {
       "name": "save",
       "value": "保存"
     },
@@ -1905,28 +1749,16 @@
       "value": "没有匹配的结果"
     },
     {
-      "name": "secret_hint",
-      "value": "密码"
+      "name": "secret_answer",
+      "value": "回答"
     },
     {
-      "name": "secret_info",
-      "value": "输入的内容直接发到被控端，不会交给大模型，也不会保存在对话里。"
+      "name": "secret_password_hint",
+      "value": "密码"
     },
     {
       "name": "secret_prompt_title",
       "value": "需要输入"
-    },
-    {
-      "name": "secret_provide",
-      "value": "输入密码"
-    },
-    {
-      "name": "secret_provided",
-      "value": "已提供"
-    },
-    {
-      "name": "secret_title",
-      "value": "需要密码"
     },
     {
       "name": "select_item",
@@ -1949,10 +1781,6 @@
       "value": "会话"
     },
     {
-      "name": "settings_about",
-      "value": "关于"
-    },
-    {
       "name": "settings_about_app",
       "value": "关于 LemonGalaxy"
     },
@@ -1963,10 +1791,6 @@
     {
       "name": "settings_account_security",
       "value": "账号与安全"
-    },
-    {
-      "name": "settings_ai_assistant",
-      "value": "AI 助手"
     },
     {
       "name": "settings_app_lock",
@@ -2009,20 +1833,12 @@
       "value": "配色"
     },
     {
-      "name": "settings_group_default_ai_mode",
-      "value": "默认权限档位"
-    },
-    {
       "name": "settings_group_default_input",
       "value": "默认操作方式"
     },
     {
       "name": "settings_group_default_quality",
       "value": "默认画质"
-    },
-    {
-      "name": "settings_group_files",
-      "value": "文件"
     },
     {
       "name": "settings_group_font_size",
@@ -2041,16 +1857,16 @@
       "value": "更多"
     },
     {
+      "name": "settings_group_privacy_files_about",
+      "value": "隐私、文件与关于"
+    },
+    {
       "name": "settings_group_sign_in",
       "value": "登录"
     },
     {
       "name": "settings_group_terminal_colors",
       "value": "配色"
-    },
-    {
-      "name": "settings_harmony_no_perms",
-      "value": "扫码用系统扫码界面，不需要相机权限。"
     },
     {
       "name": "settings_language",
@@ -2069,16 +1885,8 @@
       "value": "系统权限"
     },
     {
-      "name": "settings_privacy",
-      "value": "隐私"
-    },
-    {
       "name": "settings_privacy_permissions",
       "value": "隐私与权限"
-    },
-    {
-      "name": "settings_remote_ai",
-      "value": "远程与 AI"
     },
     {
       "name": "settings_remote_desktop",
@@ -2099,18 +1907,6 @@
     {
       "name": "settings_tf_authenticators",
       "value": "%d 个验证器"
-    },
-    {
-      "name": "settings_tf_card_off",
-      "value": "两步验证未开启"
-    },
-    {
-      "name": "settings_tf_card_on",
-      "value": "两步验证已开启"
-    },
-    {
-      "name": "settings_tf_turn_on",
-      "value": "开启"
     },
     {
       "name": "settings_tf_value_off",
@@ -2139,10 +1935,6 @@
     {
       "name": "settings_two_factor",
       "value": "两步验证"
-    },
-    {
-      "name": "settings_username",
-      "value": "用户名"
     },
     {
       "name": "settings_version_fmt",
@@ -2193,6 +1985,10 @@
       "value": "已连接"
     },
     {
+      "name": "ssh_secret_info",
+      "value": "回答只用于这次 SSH 登录。在主机编辑里保存密码可以免去询问。"
+    },
+    {
       "name": "ssh_via",
       "value": "连接路径"
     },
@@ -2235,10 +2031,6 @@
     {
       "name": "status_last_seen",
       "value": "%s在线"
-    },
-    {
-      "name": "status_offline",
-      "value": "离线"
     },
     {
       "name": "status_online",
@@ -2289,10 +2081,6 @@
       "value": "缩小字号"
     },
     {
-      "name": "terminal_hide_keyboard",
-      "value": "收起键盘"
-    },
-    {
       "name": "terminal_input_box",
       "value": "输入框"
     },
@@ -2303,6 +2091,10 @@
     {
       "name": "terminal_keyboard",
       "value": "键盘"
+    },
+    {
+      "name": "terminal_keyboard_hide",
+      "value": "收起键盘"
     },
     {
       "name": "terminal_kill",
@@ -2395,190 +2187,6 @@
     {
       "name": "time_minutes_ago",
       "value": "%d 分钟前"
-    },
-    {
-      "name": "tool_allowed_by",
-      "value": "已由你允许"
-    },
-    {
-      "name": "tool_app_action",
-      "value": "执行控件动作"
-    },
-    {
-      "name": "tool_app_click",
-      "value": "点击"
-    },
-    {
-      "name": "tool_app_key",
-      "value": "按键"
-    },
-    {
-      "name": "tool_app_list",
-      "value": "查看应用"
-    },
-    {
-      "name": "tool_app_open",
-      "value": "打开应用"
-    },
-    {
-      "name": "tool_app_scroll",
-      "value": "滚动"
-    },
-    {
-      "name": "tool_app_set_value",
-      "value": "设置控件值"
-    },
-    {
-      "name": "tool_app_state",
-      "value": "读取应用界面"
-    },
-    {
-      "name": "tool_app_type",
-      "value": "输入文字"
-    },
-    {
-      "name": "tool_awaiting",
-      "value": "等待确认"
-    },
-    {
-      "name": "tool_denied",
-      "value": "已拒绝"
-    },
-    {
-      "name": "tool_detail",
-      "value": "参数"
-    },
-    {
-      "name": "tool_done",
-      "value": "完成"
-    },
-    {
-      "name": "tool_edit_file",
-      "value": "改文件"
-    },
-    {
-      "name": "tool_failed",
-      "value": "失败"
-    },
-    {
-      "name": "tool_hide_output",
-      "value": "收起输出"
-    },
-    {
-      "name": "tool_keyboard",
-      "value": "键盘"
-    },
-    {
-      "name": "tool_list_devices",
-      "value": "查看设备与主机"
-    },
-    {
-      "name": "tool_list_dir",
-      "value": "列目录"
-    },
-    {
-      "name": "tool_list_port_forwards",
-      "value": "查看端口映射"
-    },
-    {
-      "name": "tool_list_snippets",
-      "value": "查看命令片段"
-    },
-    {
-      "name": "tool_model_reason",
-      "value": "模型说明"
-    },
-    {
-      "name": "tool_mouse",
-      "value": "鼠标"
-    },
-    {
-      "name": "tool_output",
-      "value": "输出"
-    },
-    {
-      "name": "tool_read_file",
-      "value": "读文件"
-    },
-    {
-      "name": "tool_reasons",
-      "value": "判定原因"
-    },
-    {
-      "name": "tool_recent_activity",
-      "value": "查看连接记录"
-    },
-    {
-      "name": "tool_result",
-      "value": "结果"
-    },
-    {
-      "name": "tool_risk",
-      "value": "风险"
-    },
-    {
-      "name": "tool_run_command",
-      "value": "执行命令"
-    },
-    {
-      "name": "tool_running",
-      "value": "执行中"
-    },
-    {
-      "name": "tool_screenshot",
-      "value": "截图"
-    },
-    {
-      "name": "tool_search_files",
-      "value": "搜索文件"
-    },
-    {
-      "name": "tool_show_all",
-      "value": "显示全部 %d 行"
-    },
-    {
-      "name": "tool_show_output",
-      "value": "展开输出"
-    },
-    {
-      "name": "tool_system_info",
-      "value": "系统概况"
-    },
-    {
-      "name": "tool_terminal",
-      "value": "终端"
-    },
-    {
-      "name": "tool_transfer",
-      "value": "传文件"
-    },
-    {
-      "name": "tool_ui_tree",
-      "value": "读控件树"
-    },
-    {
-      "name": "tool_update_plan",
-      "value": "任务清单"
-    },
-    {
-      "name": "tool_use_app",
-      "value": "操作应用"
-    },
-    {
-      "name": "tool_use_target",
-      "value": "连接设备"
-    },
-    {
-      "name": "tool_wait",
-      "value": "等待"
-    },
-    {
-      "name": "tool_web_fetch",
-      "value": "读取网页"
-    },
-    {
-      "name": "tool_write_file",
-      "value": "写文件"
     },
     {
       "name": "totp_add",
@@ -2741,6 +2349,10 @@
       "value": "已完成"
     },
     {
+      "name": "transfer_export",
+      "value": "导出"
+    },
+    {
       "name": "transfer_failed",
       "value": "失败：%s"
     },
@@ -2769,28 +2381,20 @@
       "value": "重试"
     },
     {
+      "name": "transfer_save_as",
+      "value": "另存为…"
+    },
+    {
+      "name": "transfer_saved",
+      "value": "已保存"
+    },
+    {
       "name": "transfer_to",
       "value": "到 %s"
     },
     {
       "name": "transfers_empty",
       "value": "没有传输任务"
-    },
-    {
-      "name": "trust_15",
-      "value": "15 分钟"
-    },
-    {
-      "name": "trust_60",
-      "value": "1 小时"
-    },
-    {
-      "name": "trust_conversation",
-      "value": "本对话"
-    },
-    {
-      "name": "trust_unlimited",
-      "value": "不限"
     },
     {
       "name": "update_available_short",
@@ -2889,6 +2493,10 @@
       "value": "点此重试，会从断开处接着下载。"
     },
     {
+      "name": "update_store_failed",
+      "value": "无法打开华为应用市场"
+    },
+    {
       "name": "update_title",
       "value": "发现新版本"
     },
@@ -2967,6 +2575,10 @@
     {
       "name": "upgrade_failed_reason",
       "value": "升级失败：%1$s"
+    },
+    {
+      "name": "upgrade_info",
+      "value": "点了之后对方去查有没有新版本：已是最新就显示当前版本；有新版本就自动下载、核对发布签名、替换并以新版本重新启动，全程不需要对方电脑前有人操作，完成后恢复可被控，期间对方会短暂离线，正在进行的远程连接会断开。Windows、macOS、Linux 的被控端与 Mac 客户端都支持；对方版本太旧时要先在那台设备上手动升级一次。"
     },
     {
       "name": "upgrade_installing",

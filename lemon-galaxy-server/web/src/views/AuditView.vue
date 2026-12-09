@@ -64,7 +64,7 @@ watch(
 
 const actorOptions = computed(() => ACTOR_TYPES.map((a) => ({ value: a, label: actorTypeLabel(a) })))
 const actions = computed(() => actionOptions())
-const presets = computed(() => rangePresets({ today: t('aiUsage.today'), last7: t('aiUsage.last7'), last30: t('aiUsage.last30') }))
+const presets = computed(() => rangePresets({ today: t('audit.rangeToday'), last7: t('audit.rangeLast7'), last30: t('audit.rangeLast30') }))
 
 const pagination = computed(() => ({
   current: q.page,

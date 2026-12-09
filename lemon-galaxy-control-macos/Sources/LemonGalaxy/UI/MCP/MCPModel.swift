@@ -51,8 +51,8 @@ final class MCPCall: ObservableObject, Identifiable {
     /// 排序用：越大越新
     var order: Double
     @Published var call: ToolCallView
-    @Published var decision: ToolCardModel.Decision
-    @Published var phase: ToolCardModel.Phase = .proposed
+    @Published var decision: ToolDecision
+    @Published var phase: ToolPhase = .proposed
     @Published var output = ""
     @Published var result: ToolResultView?
     /// 服务关闭、退出登录时还没结束的调用（之后再没有结果过来）

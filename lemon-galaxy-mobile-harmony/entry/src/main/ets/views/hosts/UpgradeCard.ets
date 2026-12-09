@@ -4,7 +4,7 @@ import { theme, Type, Metrics } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
 import { t } from '../../core/I18n';
 import { Icon, IconTile } from '../../components/Icon';
-import { CapsuleButton, ButtonKind } from '../../components/Controls';
+import { CapsuleButton, ButtonKind, InfoButton } from '../../components/Controls';
 import { SectionHeader } from '../../components/Lists';
 import {
   LocalUpgrade, UpStage, upgradable, shownUpgrade, upgradeStep, upgradeLine, upgradeProgress, canStartUpgrade
@@ -77,6 +77,7 @@ export struct UpgradeCard {
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
+            InfoButton({ text: t('upgrade_info') })
           }
           if (this.shown() !== undefined && this.shown()!.running) {
             Row({ space: 14 }) {
@@ -124,7 +125,7 @@ export struct UpgradeCard {
         .padding(16)
         .width('100%')
         .borderRadius(Metrics.cardRadius)
-        .backgroundColor(theme.c.cell)
+        .backgroundColor(theme.c.sheetCell)
         }
         .width('100%')
         .padding({ left: Metrics.margin, right: Metrics.margin })

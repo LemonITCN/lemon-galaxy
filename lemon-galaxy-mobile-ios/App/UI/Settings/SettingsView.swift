@@ -2,14 +2,14 @@ import SwiftUI
 import UIKit
 import GalaxyKit
 
-// 设置：首页（账号卡 + 两步验证已开启时的状态卡 + 三组分组行）+ 二级页（SettingsPages.swift），三端同一份规范。
+// 设置：首页（三组分组行，账号组顶部是账号卡）+ 二级页（SettingsPages.swift），三端同一份规范。
 // iPhone：首页是大标题列表，点行压栈进二级页。
 // iPad：三栏的中栏是首页（当前二级页那一行高亮），右栏是二级页，没选时是「账号与安全」。
 // 面板与确认框（修改密码、两步验证、导出日志、退出登录）统一由 SettingsPresenters 挂在外层，在哪一页打开都能弹出。
 
 /// 设置的二级页（首页分组行的顺序）
 enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
-    case account, privacy, remote, terminal, ai, transfers, appearance, language, about
+    case account, appearance, terminal, language, remote, privacy, transfers, about
     var id: String { rawValue }
 
     var titleKey: String {
@@ -19,7 +19,6 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         case .terminal: return "settings.terminal"
         case .language: return "settings.language"
         case .remote: return "settings.remoteDesktop"
-        case .ai: return "settings.aiAssistant"
         case .transfers: return "settings.transfers"
         case .privacy: return "settings.privacyPermissions"
         case .about: return "settings.aboutApp"
@@ -33,7 +32,6 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         case .terminal: return "terminal.fill"
         case .language: return "globe"
         case .remote: return "display"
-        case .ai: return "sparkles"
         case .transfers: return "arrow.up.arrow.down"
         case .privacy: return "lock.fill"
         case .about: return "info.circle"
@@ -47,7 +45,6 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         case .terminal: return Color(hex: "#5A5A60")
         case .language: return Color(uiColor: .systemTeal)
         case .remote: return Color(uiColor: .systemOrange)
-        case .ai: return Color(uiColor: .systemPurple)
         case .transfers: return Color(uiColor: .systemCyan)
         case .privacy: return Color(uiColor: .systemGreen)
         case .about: return Color(uiColor: .systemGray)
@@ -89,7 +86,8 @@ struct SettingsView: View {
         } else {
             NavigationStack(path: $model.path) {
                 SettingsHomeView()
-                    .navigationDestination(for: SettingsPage.self) { SettingsPageView(page: $0) }
+                    // 二级页不显示标签栏与会话胶囊（与安卓路由页全屏盖住首页一致）
+                    .navigationDestination(for: SettingsPage.self) { SettingsPageView(page: $0).toolbar(.hidden, for: .tabBar) }
             }
             .modifier(SettingsPresenters())
         }
@@ -135,44 +133,11 @@ struct SettingsHomeView: View {
 
     var body: some View {
         List {
-            if let u = account.user {
-                // 账号卡与两步验证卡是两张紧挨着的卡片：中间只留小间距。
-                // 两步验证没开时不单独显示一张卡（「账号与安全」那一行已写着未开启）
-                if twoFactorOn {
-                    Section { accountCard(u) }.tightSectionSpacing(14)
-                    Section { twoFactorCard }
-                } else {
-                    Section { accountCard(u) }
-                }
-            }
-            // 三个分组，每组几行：账号与隐私 / 远程与文件 / 通用（关于放在通用里，同系统设置）
-            Section(loc("settings.accountPrivacy")) {
+            // 三个分组（三端一致）：账号 / 通用 / 隐私、文件与关于。两步验证开没开写在「账号与安全」那一行，不另显示卡片
+            Section(loc("settings.account")) {
+                if let u = account.user { accountCard(u) }
                 row(.account) {
                     if account.user != nil { Text(loc(twoFactorOn ? "settings.tfaOnValue" : "settings.tfaOffValue")) }
-                }
-                row(.privacy) {
-                    if permsNotAllowed > 0 {
-                        Text(loc("settings.permsNotAllowed", permsNotAllowed))
-                    } else if settings.appLock {
-                        Text(loc("settings.appLockOn"))
-                    }
-                }
-            }
-            Section(loc("settings.remoteFiles")) {
-                row(.remote) {
-                    Text(loc("quality." + settings.defaultQuality.rawValue) + " · " + loc(settings.remoteMouseMode ? "remote.modeMouse" : "remote.modeTouch"))
-                }
-                row(.terminal) {
-                    let t = TerminalTheme.named(settings.terminalTheme)
-                    HStack(spacing: 8) {
-                        TerminalThemeSwatch(theme: t)
-                        Text("\(t.name) · \(Int(settings.terminalFontSize)) pt")
-                    }
-                }
-                row(.ai) { Text(loc("mode." + settings.defaultAiMode.key)) }
-                // 全部上传下载（与文件页导航栏的「传输」同一页）：不进文件页也能找到
-                row(.transfers) {
-                    if transfers.activeCount > 0 { Text(loc("transfers.active", transfers.activeCount)) }
                 }
             }
             Section(loc("settings.general")) {
@@ -182,7 +147,30 @@ struct SettingsHomeView: View {
                         Circle().fill(p.accent).frame(width: 10, height: 10)
                     }
                 }
+                row(.terminal) {
+                    let t = TerminalTheme.named(settings.terminalTheme)
+                    HStack(spacing: 8) {
+                        TerminalThemeSwatch(theme: t)
+                        Text("\(t.name) · \(Int(settings.terminalFontSize))")
+                    }
+                }
                 row(.language) { Text(languageName) }
+                row(.remote) {
+                    Text(loc("quality." + settings.defaultQuality.rawValue) + " · " + loc(settings.remoteMouseMode ? "remote.modeMouse" : "remote.modeTouch"))
+                }
+            }
+            Section(loc("settings.privacyFilesAbout")) {
+                row(.privacy) {
+                    if permsNotAllowed > 0 {
+                        Text(loc("settings.permsNotAllowed", permsNotAllowed))
+                    } else if settings.appLock {
+                        Text(loc("settings.appLockOn"))
+                    }
+                }
+                // 全部上传下载（与文件页导航栏的「传输」同一页）：不进文件页也能找到
+                row(.transfers) {
+                    if transfers.activeCount > 0 { Text(loc("transfers.active", transfers.activeCount)) }
+                }
                 row(.about) { Text(AppInfo.version) }
             }
             Section {
@@ -302,36 +290,6 @@ struct SettingsHomeView: View {
         case .connecting: return loc("path.connecting")
         case .offline, .loggedOut: return loc("status.offline")
         }
-    }
-
-    /// 两步验证已开启的状态卡（显示验证器个数），点按进「账号与安全」
-    private var twoFactorCard: some View {
-        let count = account.totpList.authenticators.map { a in loc(a.count == 1 ? "settings.authenticatorsOne" : "settings.authenticators", a.count) }
-        return Button { open(.account) } label: {
-            HStack(spacing: 8) {
-                // 「N 个验证器」放不下一行时挪到标题下面一行（英文标题长）
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        TileLabel(title: loc("settings.tfaOnTitle"), symbol: "checkmark.shield.fill", color: Color(uiColor: .systemGreen))
-                            .lineLimit(1)
-                            .fixedSize()
-                        Spacer(minLength: 8)
-                        if let count { Text(count).foregroundStyle(p.secondaryText).lineLimit(1).fixedSize() }
-                    }
-                    HStack(spacing: 14) {
-                        IconTile(symbol: "checkmark.shield.fill", color: Color(uiColor: .systemGreen))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(loc("settings.tfaOnTitle")).foregroundStyle(p.text)
-                            if let count { Text(count).font(.subheadline).foregroundStyle(p.secondaryText).lineLimit(1) }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-                chevron
-            }
-            .contentShape(Rectangle())
-        }
-        .listRowBackground(p.card)
     }
 }
 
@@ -455,18 +413,32 @@ struct ChangePasswordSheet: View {
 
     var body: some View {
         NavigationStack {
+            // 与安卓一致分三组：当前密码 ｜ 新密码 + 确认（校验提示在组脚）｜ 验证码（只收数字、最多 6 位）
             Form {
                 Section {
                     SecretField(title: loc("cp.current"), text: $current)
+                }
+                .galaxyRow()
+                Section {
                     SecretField(title: loc("cp.new"), text: $new, contentType: .newPassword)
                     SecretField(title: loc("cp.confirm"), text: $confirm, contentType: .newPassword)
-                    if account.user?.totpEnabled == true {
-                        TextField(loc("login.totpCode"), text: $totp).keyboardType(.numberPad).textContentType(.oneTimeCode)
-                    }
                 } footer: {
                     if let msg = validation { Text(msg).foregroundStyle(.red) }
                 }
                 .galaxyRow()
+                if needsTotp {
+                    Section {
+                        TextField(loc("login.totpCode"), text: $totp)
+                            .keyboardType(.numberPad)
+                            .textContentType(.oneTimeCode)
+                            .font(.body.monospacedDigit())
+                            .onChange(of: totp) { v in
+                                let f = String(v.filter(\.isNumber).prefix(6))
+                                if f != v { totp = f }
+                            }
+                    }
+                    .galaxyRow()
+                }
                 if let error { Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }.galaxyRow() }
             }
             .galaxyList()
@@ -487,11 +459,18 @@ struct ChangePasswordSheet: View {
                                 saving = false
                             }
                         }
-                        .disabled(current.isEmpty || new.isEmpty || validation != nil)
+                        .disabled(!canSave)
                     }
                 }
             }
         }
+    }
+
+    private var needsTotp: Bool { account.user?.totpEnabled == true }
+
+    /// 确认条件（与安卓一致）：当前密码不空、新密码至少 8 位、两次一致、需要时验证码 6 位
+    private var canSave: Bool {
+        !current.isEmpty && new.count >= 8 && confirm == new && (!needsTotp || totp.count == 6)
     }
 
     private var validation: String? {

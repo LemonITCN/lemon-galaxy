@@ -1,19 +1,8 @@
 package cn.lemonit.galaxy.core.mock
 
 import cn.lemonit.galaxy.core.bridge.ActivityItem
-import cn.lemonit.galaxy.core.bridge.AgentConversationInterface
-import cn.lemonit.galaxy.core.bridge.ContextRef
-import cn.lemonit.galaxy.core.bridge.ContextRefKind
-import cn.lemonit.galaxy.core.bridge.AgentListener
-import cn.lemonit.galaxy.core.bridge.AgentMessage
-import cn.lemonit.galaxy.core.bridge.AgentTargetKind
-import cn.lemonit.galaxy.core.bridge.AiMode
-import cn.lemonit.galaxy.core.bridge.AiModels
-import cn.lemonit.galaxy.core.bridge.AgentTarget
 import cn.lemonit.galaxy.core.bridge.ClientListener
 import cn.lemonit.galaxy.core.bridge.ClientState
-import cn.lemonit.galaxy.core.bridge.ConversationConfig
-import cn.lemonit.galaxy.core.bridge.ConversationSummary
 import cn.lemonit.galaxy.core.bridge.CoreConfig
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
 import cn.lemonit.galaxy.core.bridge.DeviceUpdateInfo
@@ -29,15 +18,12 @@ import cn.lemonit.galaxy.core.bridge.TransferListener
 import cn.lemonit.galaxy.core.bridge.UpdateInfo
 import cn.lemonit.galaxy.core.bridge.UpgradeListener
 import cn.lemonit.galaxy.core.bridge.Platform
-import cn.lemonit.galaxy.core.bridge.RiskLevel
 import cn.lemonit.galaxy.core.bridge.SecretPrompt
 import cn.lemonit.galaxy.core.bridge.SecureStore
 import cn.lemonit.galaxy.core.bridge.ServerInfo
 import cn.lemonit.galaxy.core.bridge.SshAuth
 import cn.lemonit.galaxy.core.bridge.SshInfo
 import cn.lemonit.galaxy.core.bridge.SshSessionInterface
-import cn.lemonit.galaxy.core.bridge.ToolCallView
-import cn.lemonit.galaxy.core.bridge.ToolResultView
 import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.TotpSetup
 import cn.lemonit.galaxy.core.bridge.UserInfo
@@ -53,7 +39,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 完整的模拟内核：假设备、假加密库、假终端、假文件、假远程画面、脚本化 AI 对话。
+ * 完整的模拟内核：假设备、假加密库、假终端、假文件、假远程画面。
  * 回调都在后台线程触发（和真内核一样），界面自己切回主线程。
  *
  * 模拟账号（登录页 i 弹层里也有说明）：
@@ -104,12 +90,10 @@ internal class MockClient(
     private var devices = MockData.devices(System.currentTimeMillis())
     private val vault = ConcurrentHashMap<String, VaultEntry>().apply { MockData.vault(System.currentTimeMillis()).forEach { put(it.id, it) } }
     private val hosts = ConcurrentHashMap<String, MockHost>()
-    private val conversations = ConcurrentHashMap<String, MockConversation>()
     /** 两步验证的验证器（一台手机一个）；有验证器 = 开着两步验证。验证码 123456 算对。 */
     private val totpAuths = mutableListOf<TotpAuthenticator>()
     private var totpNextId = 1L
     private val totpEnabled: Boolean get() = synchronized(totpAuths) { totpAuths.isNotEmpty() }
-    private var seeded = false
     @Volatile private var lanDiscovery = false
 
     private fun setState(s: ClientState) {
@@ -145,7 +129,7 @@ internal class MockClient(
             seedTotpSamples()
         }
         this.server = ServerInfo(server, "LemonGalaxy", "0.1.0")
-        this.user = UserInfo(3u, name, displayName(name), aiEnabled = !aiOffUser(name), totpEnabled = totpEnabled)
+        this.user = UserInfo(3u, name, displayName(name), totpEnabled = totpEnabled)
         if (name.startsWith("new")) {
             pendingFirstLogin = true
             setState(ClientState.LOGGED_OUT)
@@ -189,7 +173,6 @@ internal class MockClient(
         store.remove(SESSION_KEY)
         user = null
         server = null
-        conversations.values.forEach { it.stop() }
         setState(ClientState.LOGGED_OUT)
     }
 
@@ -198,7 +181,7 @@ internal class MockClient(
         val lines = saved.split('\n')
         if (lines.size < 2) return false
         server = ServerInfo(lines[0], "LemonGalaxy", "0.1.0")
-        user = UserInfo(3u, lines[1], displayName(lines[1]), aiEnabled = !aiOffUser(lines[1]), totpEnabled = totpEnabled)
+        user = UserInfo(3u, lines[1], displayName(lines[1]), totpEnabled = totpEnabled)
         setState(ClientState.ONLINE)
         return true
     }
@@ -415,53 +398,6 @@ internal class MockClient(
         }
     }
 
-    /**
-     * 模拟账号：用户名以 noai 开头 = 账号没开通 AI；以 nomodel 开头 = 开通了 AI 但没有可用模型
-     * （用来看 ai-chat-ui.md 第 5 节的提示）。
-     */
-    private fun aiOffUser(name: String) = name.trim().lowercase().startsWith("noai")
-
-    override suspend fun aiModels(): AiModels {
-        delay(300)
-        val name = user?.username.orEmpty()
-        return when {
-            aiOffUser(name) -> AiModels(enabled = false, maxMode = AiMode.OFF, items = emptyList())
-            name.startsWith("nomodel") -> AiModels(enabled = true, maxMode = MockData.maxAiMode, items = emptyList())
-            else -> AiModels(enabled = true, maxMode = MockData.maxAiMode, items = MockData.models())
-        }
-    }
-
-    private fun deviceTarget(id: String): MockTarget? {
-        val d = devices.firstOrNull { it.id == id } ?: return null
-        val alias = vault.values.mapNotNull { it.data as? VaultData.DeviceMeta }.firstOrNull { it.deviceId == id }?.alias
-        return MockTarget(id, alias?.takeIf { it.isNotBlank() } ?: d.hostname, d.platform, d.online || d.lanSeen)
-    }
-
-    private fun sshTarget(id: String): MockTarget? =
-        (vault[id]?.data as? VaultData.SshHost)?.let { MockTarget(id, it.label, Platform.LINUX, true) }
-
-    private fun resolveTarget(id: String): MockTarget? = deviceTarget(id) ?: sshTarget(id)
-
-    /** list_devices 的结果：设备（不含手机与本机）与 SSH 主机。 */
-    private fun catalog(): List<MockTarget> =
-        devices.filter { it.kind != cn.lemonit.galaxy.core.bridge.DeviceKind.MOBILE && !it.isSelf }.mapNotNull { deviceTarget(it.id) } +
-            vault.values.filter { it.data is VaultData.SshHost }.mapNotNull { sshTarget(it.id) }
-
-    private fun targetOf(t: AgentTarget): MockTarget = resolveTarget(t.id) ?: MockTarget(t.id, t.id, Platform.LINUX)
-
-    private fun conversation(id: String, config: ConversationConfig, targets: List<MockTarget>, listener: AgentListener) = MockConversation(
-        id, config, targets, listener, scope, core.zh, core::desktopPreview, ::resolveTarget, ::catalog,
-    )
-
-    override suspend fun newConversation(config: ConversationConfig, listener: AgentListener): AgentConversationInterface {
-        if (MockData.models().none { it.providerId == config.providerId && it.id == config.modelId }) {
-            throw GalaxyException.Permission(tr("未开通该模型", "This model is not enabled for you"))
-        }
-        val c = conversation(MockConversation.newId(), config, config.targets.map(::targetOf), listener)
-        conversations[c.id()] = c
-        return c
-    }
-
     override suspend fun accountActivity(limit: UInt): List<ActivityItem> {
         delay(200)
         return MockData.activity().take(limit.toInt())
@@ -564,78 +500,6 @@ internal class MockClient(
     override suspend fun qrReject() {
         delay(200)
         qrPending = null
-    }
-
-    override fun listConversations(): List<ConversationSummary> {
-        seedConversations()
-        return conversations.values.map { it.summary() }.sortedByDescending { it.updatedAt }
-    }
-
-    override suspend fun openConversation(id: String, config: ConversationConfig?, listener: AgentListener): AgentConversationInterface {
-        seedConversations()
-        val c = conversations[id] ?: throw GalaxyException.NotFound(tr("对话不存在", "Conversation not found"))
-        c.listener = listener
-        if (config != null) c.config = config.copy(title = c.title)
-        return c
-    }
-
-    override fun deleteConversation(id: String) {
-        conversations.remove(id)?.stop()
-    }
-
-    /** 预置两段历史对话，列表页一打开就有内容。 */
-    @Synchronized
-    private fun seedConversations() {
-        if (seeded) return
-        seeded = true
-        val noop = object : AgentListener {
-            override fun onEvent(event: cn.lemonit.galaxy.core.bridge.AgentEvent) = Unit
-        }
-        val t0 = MockData.NOW - 3 * 3600_000L
-        val c1 = conversation(
-            "seed-nginx", ConversationConfig(1u, "glm-5.2", emptyList(), AiMode.CONFIRM_DANGEROUS, false, null, null),
-            listOf(MockTarget(MockData.DEV_WEB_01, "web-01 (nginx)", Platform.LINUX)), noop,
-        )
-        val call = ToolCallView(
-            "seed-call-1", "run_command", MockData.DEV_WEB_01, "web-01 (nginx)", "sudo systemctl reload nginx",
-            "{\"command\":\"sudo systemctl reload nginx\"}", RiskLevel.DANGEROUS,
-            listOf(tr("sudo 提权执行", "Runs with sudo")), tr("让新配置生效", "Apply the new configuration"), null,
-        )
-        c1.seed(
-            listOf(
-                AgentMessage.User(
-                    tr("nginx 改了配置，帮我检查并重新加载", "I changed the nginx config, please check it and reload"),
-                    listOf(ContextRef(ContextRefKind.DEVICE, "", MockData.DEV_WEB_01, "web-01 (nginx)")),
-                ),
-                AgentMessage.Assistant("a1", tr("先检查配置语法。", "Checking the configuration syntax first."), ""),
-                AgentMessage.Tool(
-                    ToolCallView("seed-call-0", "run_command", MockData.DEV_WEB_01, "web-01 (nginx)", "sudo nginx -t", "{}", RiskLevel.DANGEROUS, listOf(tr("sudo 提权执行", "Runs with sudo")), tr("检查配置语法", "Validate syntax"), null),
-                    ToolResultView(true, tr("完成，退出码 0", "Done, exit code 0"), "nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\nnginx: configuration file /etc/nginx/nginx.conf test is successful", null, false),
-                ),
-                AgentMessage.Tool(call, ToolResultView(true, tr("完成，退出码 0", "Done, exit code 0"), "", null, false)),
-                AgentMessage.Assistant("a2", tr("配置检查通过，nginx 已重新加载。", "The configuration is valid and nginx has been reloaded."), ""),
-            ),
-            tr("nginx 改了配置，帮我检查并重新加载", "I changed the nginx config, please check it and reload"),
-            t0 + 16000,
-        )
-        val t1 = MockData.NOW - 26 * 3600_000L
-        val c2 = conversation(
-            "seed-mac", ConversationConfig(1u, "kimi-k2.6", emptyList(), AiMode.CONFIRM_ALL, false, null, null),
-            listOf(MockTarget(MockData.DEV_BUILD_MAC, "Build Mac", Platform.MACOS)), noop,
-        )
-        c2.seed(
-            listOf(
-                AgentMessage.User(
-                    tr("看看 Xcode 为什么卡住了", "Why is Xcode stuck?"),
-                    listOf(ContextRef(ContextRefKind.DEVICE, "", MockData.DEV_BUILD_MAC, "Build Mac")),
-                ),
-                AgentMessage.Assistant("a3", tr("Xcode 正在索引，占用 CPU 较高，等它完成即可。", "Xcode is indexing and using a lot of CPU; it should finish shortly."), ""),
-            ),
-            tr("看看 Xcode 为什么卡住了", "Why is Xcode stuck?"),
-            t1 + 30000,
-        )
-        conversations[c1.id()] = c1
-        conversations[c2.id()] = c2
     }
 
     companion object {

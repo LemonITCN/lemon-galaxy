@@ -117,7 +117,7 @@ fun GalaxyApp(container: AppContainer, locked: Boolean, onUnlock: () -> Unit) {
             when {
                 !restored -> Unit
                 !signedIn -> LoginRoute(container.account, CoreProvider.isMock, container::toast)
-                else -> MainRoute(container)
+                else -> MainRoute(container, locked = locked)
             }
             ToastHost(container.messages, Modifier.align(Alignment.TopCenter))
             if (locked) LockScreen(onUnlock)
@@ -190,10 +190,9 @@ fun SecretPromptHost(broker: SecretPromptBroker) {
 
 private data class TabSpec(val tab: Tab, val label: Int, val icon: ImageVector, val selectedIcon: ImageVector)
 
-// 与 iOS 端同一顺序：主机、文件、AI、设置
+// 与 iOS 端同一顺序：主机、设置
 private val TABS = listOf(
     TabSpec(Tab.HOSTS, R.string.nav_hosts, Lucide.Server, Lucide.ServerFill),
-    TabSpec(Tab.AI, R.string.nav_ai, Lucide.Sparkles, Lucide.SparklesFill),
     TabSpec(Tab.SETTINGS, R.string.nav_settings, Lucide.Settings, Lucide.Settings),
 )
 
@@ -224,7 +223,7 @@ private fun pushTransition(from: PhoneScreen, to: PhoneScreen): ContentTransform
 }
 
 @Composable
-fun MainRoute(container: AppContainer, navigator: Navigator = remember { Navigator() }) {
+fun MainRoute(container: AppContainer, navigator: Navigator = remember { Navigator() }, locked: Boolean = false) {
     val nav = navigator
     BackHandler(enabled = nav.stack.isNotEmpty()) { nav.pop() }
     val context = LocalContext.current
@@ -241,7 +240,9 @@ fun MainRoute(container: AppContainer, navigator: Navigator = remember { Navigat
     // 系统相机 / 浏览器打开的扫码登录链接：进确认页（不是登录二维码时提示）
     val pendingLink by container.qr.pendingLink.collectAsState()
     val notLoginCode = stringResource(R.string.qr_scan_not_ours)
-    LaunchedEffect(pendingLink) {
+    // 应用锁没解开前先不取（链接留在队列里），解锁后再进确认页（与 iOS 端一致）
+    LaunchedEffect(pendingLink, locked) {
+        if (locked) return@LaunchedEffect
         val link = pendingLink?.let { container.qr.takeLink() } ?: return@LaunchedEffect
         val code = QrLink.normalized(link)
         if (code == null) {
@@ -262,6 +263,15 @@ fun MainRoute(container: AppContainer, navigator: Navigator = remember { Navigat
     }
     val rdpMissing by container.rdp.missingClient.collectAsState()
     if (rdpMissing) RdpMissingClientDialog(onInstall = { openUrl(RdpLinks.PLAY_STORE) }, onDismiss = container.rdp::dismissMissingClient)
+    val rdpLaunch by container.rdp.launchSheet.collectAsState()
+    rdpLaunch?.let { t ->
+        cn.lemonit.galaxy.ui.hosts.RdpLaunchSheet(
+            t,
+            onOpen = { container.rdp.launchTarget(t) },
+            onStop = { container.rdp.close(t.forwardId) },
+            onDismiss = container.rdp::dismissLaunchSheet,
+        )
+    }
     // 会话：记下最近看的是哪个（胶囊上显示它），打开设备终端时的接续询问
     val activeTerminal by container.terminals.active.collectAsState()
     LaunchedEffect(top, activeTerminal) {
@@ -287,8 +297,6 @@ fun MainRoute(container: AppContainer, navigator: Navigator = remember { Navigat
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     when {
                         top != null -> RouteContent(top, container, nav, showBack = nav.stack.size > 1 || top is Route.EditEntry || top is Route.FileEditor || top is Route.Licenses, openUrl = openUrl)
-                        // AI 页右侧没有打开的对话时就是一个新对话
-                        nav.tab == Tab.AI -> ChatRoute(null, null, container, nav, showBack = false)
                         // 设置：还没选二级页时右栏默认是「账号与安全」
                         nav.tab == Tab.SETTINGS -> SettingsPageRoute(SettingsPage.ACCOUNT, nav, showBack = false)
                         else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -66,18 +66,6 @@ export const router = createRouter({
           meta: { titleKey: 'nav.nodes', groupKey: 'nav.groupManage', menu: '/admin/nodes' },
         },
         {
-          path: 'ai/providers',
-          name: 'ai-providers',
-          component: () => import('@/views/ai/AiProvidersView.vue'),
-          meta: { titleKey: 'nav.aiProviders', groupKey: 'nav.groupAi', menu: '/admin/ai/providers' },
-        },
-        {
-          path: 'ai/usage',
-          name: 'ai-usage',
-          component: () => import('@/views/ai/AiUsageView.vue'),
-          meta: { titleKey: 'nav.aiUsage', groupKey: 'nav.groupAi', menu: '/admin/ai/usage' },
-        },
-        {
           path: 'audit',
           name: 'audit',
           component: () => import('@/views/AuditView.vue'),

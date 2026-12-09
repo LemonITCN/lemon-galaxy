@@ -80,7 +80,6 @@ class AppContainer(
     val updates = UpdateController(client, scope, appContext, currentVersion = {
         appContext?.let { c -> runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull() } ?: "0.0.0"
     }, toast = ::toast, toastError = ::toastError)
-    val agents = AgentController(client, scope, defaultMode = { settings.prefs.value.defaultAiMode })
     /** 扫码登录：手机确认别的设备登录。 */
     val qr = QrLoginController(client, scope)
 
@@ -96,8 +95,6 @@ class AppContainer(
     fun onSignedIn() {
         hosts.reload()
         hosts.refresh()
-        agents.loadModels()
-        agents.refreshList()
     }
 
     fun signOut() {

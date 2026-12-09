@@ -1,24 +1,52 @@
 import SwiftUI
 import GalaxyKit
 
+/// 面板式的编辑：文件夹新建 / 重命名、移动到…（与安卓的对话框对应）。整页编辑器见 EditorPage
 struct EditorSheet: View {
     let target: EditorTarget
     var body: some View {
         NavigationStack {
-            switch target {
-            case .folder(let e, let parent): FolderEditor(entry: e, parent: parent)
-            case .ssh(let e, let folder): SshEditor(entry: e, folder: folder)
-            case .rdp(let e, let folder): RdpEditor(entry: e, folder: folder)
-            case .credential(let e): CredentialEditor(entry: e)
-            case .snippet(let e): SnippetEditor(entry: e)
-            case .device(let d): DeviceEditor(deviceId: d)
-            case .moveItem(let item): MovePicker(title: item.title, current: item.folderId, excluded: []) { f, account in try await account.move(item, to: f) }
-            case .moveFolder(let f):
-                MovePicker(title: { if case .folder(let n, _, _) = f.data { return n }; return "" }(), current: f.folderId, excludedFolder: f.id) { parent, account in
-                    try await account.moveFolder(f, to: parent)
-                }
+            EditorContent(target: target)
+        }
+        .environment(\.editorInSheet, true)
+    }
+}
+
+/// 整页编辑器（SSH / RDP / 凭据 / 片段 / 设备）：压栈打开，iPad 在右栏；左上是返回，右上「保存」，存好后返回（与安卓一致）
+struct EditorPage: View {
+    let target: EditorTarget
+    var body: some View {
+        EditorContent(target: target)
+            .toolbar(.hidden, for: .tabBar)
+    }
+}
+
+private struct EditorContent: View {
+    let target: EditorTarget
+    var body: some View {
+        switch target {
+        case .folder(let e, let parent): FolderEditor(entry: e, parent: parent)
+        case .ssh(let e, let folder): SshEditor(entry: e, folder: folder)
+        case .rdp(let e, let folder): RdpEditor(entry: e, folder: folder)
+        case .credential(let e): CredentialEditor(entry: e)
+        case .snippet(let e): SnippetEditor(entry: e)
+        case .device(let d): DeviceEditor(deviceId: d)
+        case .moveItem(let item): MovePicker(title: item.title, current: item.folderId, excluded: []) { f, account in try await account.move(item, to: f) }
+        case .moveFolder(let f):
+            MovePicker(title: { if case .folder(let n, _, _) = f.data { return n }; return "" }(), current: f.folderId, excludedFolder: f.id) { parent, account in
+                try await account.moveFolder(f, to: parent)
             }
         }
+    }
+}
+
+private struct EditorInSheetKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// 编辑器是弹出的面板（左上「取消」）还是压栈的整页（导航栏自带返回）
+    var editorInSheet: Bool {
+        get { self[EditorInSheetKey.self] }
+        set { self[EditorInSheetKey.self] = newValue }
     }
 }
 
@@ -33,6 +61,7 @@ struct EditorForm<Content: View>: View {
     @EnvironmentObject var app: AppModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.loc) private var loc
+    @Environment(\.editorInSheet) private var inSheet
     @State private var saving = false
     @State private var error: String?
     @State private var confirmDelete = false
@@ -67,7 +96,9 @@ struct EditorForm<Content: View>: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button(loc("common.cancel")) { dismiss() } }
+            if inSheet {
+                ToolbarItem(placement: .cancellationAction) { Button(loc("common.cancel")) { dismiss() } }
+            }
             ToolbarItem(placement: .confirmationAction) {
                 if saving { ProgressView() } else {
                     Button(loc("common.save")) {
@@ -92,6 +123,32 @@ struct EditorForm<Content: View>: View {
 
 private func parseTags(_ s: String) -> [String] {
     s.split(whereSeparator: { $0 == "," || $0 == "，" }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+}
+
+/// 收藏、文件夹（SSH / RDP / 设备共用一组，与安卓一致）
+private struct FavoriteFolderSection: View {
+    @Binding var favorite: Bool
+    @Binding var folder: String?
+    @Environment(\.loc) private var loc
+    var body: some View {
+        Section {
+            Toggle(loc("action.favorite"), isOn: $favorite)
+            FolderPickerRow(folder: $folder)
+        }
+    }
+}
+
+/// 标签、备注一组
+private struct TagsNoteSection: View {
+    @Binding var tags: String
+    @Binding var note: String
+    @Environment(\.loc) private var loc
+    var body: some View {
+        Section {
+            TextField(loc("field.tags"), text: $tags).textInputAutocapitalization(.never)
+            TextField(loc("field.note"), text: $note, axis: .vertical).lineLimit(2...5)
+        }
+    }
 }
 
 struct FolderPickerRow: View {
@@ -168,9 +225,10 @@ struct SshEditor: View {
     @State private var favorite = false
 
     var body: some View {
+        // 分组与安卓一致：①名称、主机、端口、用户名 ②认证（分段：密码 / 密钥 / Agent / 交互）③跳板、终端主题 ④收藏、文件夹 ⑤标签、备注 ⑥删除
         EditorForm(title: loc(entry == nil ? "editor.newSsh" : "editor.editSsh"), canSave: valid, save: save, deleteId: entry?.id) {
             Section {
-                TextField(loc("field.label"), text: $label)
+                TextField(loc("field.label"), text: $label, prompt: Text(loc("field.labelAuto")))
                 TextField(loc("field.host"), text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 TextField(loc("field.port"), text: $port).keyboardType(.numberPad)
                 TextField(loc("field.username"), text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -181,9 +239,12 @@ struct SshEditor: View {
                 Picker(loc("field.auth"), selection: $authKind) {
                     Text(loc("auth.password")).tag("password")
                     Text(loc("auth.key")).tag("key")
-                    Text(loc("auth.interactive")).tag("interactive")
                     Text(loc("auth.agent")).tag("agent")
+                    Text(loc("auth.interactive")).tag("interactive")
                 }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 switch authKind {
                 case "password":
                     SecretField(title: loc("field.passwordOptional"), text: $password)
@@ -197,6 +258,8 @@ struct SshEditor: View {
                 default:
                     EmptyView()
                 }
+            } header: {
+                Text(loc("field.auth"))
             } footer: {
                 HStack { Spacer(); InfoButton(text: loc(authKind == "agent" ? "auth.agentInfo" : "auth.info"), size: 13) }
             }
@@ -210,19 +273,15 @@ struct SshEditor: View {
                         Text(loc("jump.host", account.hosts.sshLabel(h.id))).tag("ssh:" + h.id)
                     }
                 }
-            } footer: {
-                HStack { Spacer(); InfoButton(text: loc("jump.info"), size: 13) }
-            }
-            Section {
-                FolderPickerRow(folder: $folder)
-                TextField(loc("field.tags"), text: $tags).textInputAutocapitalization(.never)
                 Picker(loc("field.terminalTheme"), selection: $theme) {
                     Text(loc("common.useDefault")).tag(String?.none)
                     ForEach(TerminalTheme.all) { t in Text(t.name).tag(String?.some(t.id)) }
                 }
-                Toggle(loc("action.favorite"), isOn: $favorite)
-                TextField(loc("field.note"), text: $note, axis: .vertical).lineLimit(2...5)
+            } footer: {
+                HStack { Spacer(); InfoButton(text: loc("jump.info"), size: 13) }
             }
+            FavoriteFolderSection(favorite: $favorite, folder: $folder)
+            TagsNoteSection(tags: $tags, note: $note)
         }
         .onAppear(perform: load)
     }
@@ -230,11 +289,13 @@ struct SshEditor: View {
     private var valid: Bool {
         !host.trimmingCharacters(in: .whitespaces).isEmpty && !username.trimmingCharacters(in: .whitespaces).isEmpty
             && (UInt16(port) ?? 0) > 0
+            // 选了密钥认证就必须选凭据（与安卓一致）
+            && (authKind != "key" || credentialId != nil)
     }
 
     private func load() {
         guard let entry, case let .sshHost(l, h, pt, u, auth, jd, jh, tg, n, fav, th) = entry.data else { return }
-        label = l; host = h; port = String(pt); username = u; tags = tg.joined(separator: ", "); note = n; favorite = fav; theme = th
+        label = l; host = h; port = String(pt); username = u; tags = tg.joined(separator: ", "); note = n; favorite = fav; theme = TerminalThemeId.migrate(th)
         switch auth {
         case .password(let pw): authKind = "password"; password = pw ?? ""
         case .privateKey(let c): authKind = "key"; credentialId = c
@@ -279,13 +340,19 @@ struct RdpEditor: View {
     @State private var favorite = false
 
     var body: some View {
+        // 分组与安卓一致：①「RDP」+ i：名称、主机、端口 ②用户名、密码、域 ③跳板 ④收藏、文件夹 ⑤标签、备注 ⑥删除
         EditorForm(title: loc(entry == nil ? "editor.newRdp" : "editor.editRdp"), canSave: !host.isEmpty && (UInt16(port) ?? 0) > 0, save: save, deleteId: entry?.id) {
             Section {
-                TextField(loc("field.label"), text: $label)
+                TextField(loc("field.label"), text: $label, prompt: Text(loc("field.labelAuto")))
                 TextField(loc("field.host"), text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 TextField(loc("field.port"), text: $port).keyboardType(.numberPad)
+            } header: {
+                HStack(spacing: 6) {
+                    Text("RDP")
+                    InfoButton(text: loc("rdp.info"), size: 13)
+                }
             } footer: {
-                HStack { Spacer(); InfoButton(text: loc("rdp.info"), size: 13) }
+                if !port.isEmpty, UInt16(port) == nil || UInt16(port) == 0 { Text(loc("field.portInvalid")).foregroundStyle(.red) }
             }
             Section {
                 TextField(loc("field.username"), text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -299,11 +366,9 @@ struct RdpEditor: View {
                         Text(loc("jump.device", account.deviceName(d.id))).tag(String?.some(d.id))
                     }
                 }
-                FolderPickerRow(folder: $folder)
-                TextField(loc("field.tags"), text: $tags).textInputAutocapitalization(.never)
-                Toggle(loc("action.favorite"), isOn: $favorite)
-                TextField(loc("field.note"), text: $note, axis: .vertical).lineLimit(2...5)
             }
+            FavoriteFolderSection(favorite: $favorite, folder: $folder)
+            TagsNoteSection(tags: $tags, note: $note)
         }
         .onAppear {
             guard let entry, case let .rdpHost(l, h, pt, u, pw, dm, jd, tg, n, fav) = entry.data else { return }
@@ -384,9 +449,9 @@ struct SnippetEditor: View {
     var body: some View {
         EditorForm(title: loc(entry == nil ? "editor.newSnippet" : "editor.editSnippet"),
                    canSave: !label.trimmingCharacters(in: .whitespaces).isEmpty && !command.isEmpty, save: save, deleteId: entry?.id) {
+            // 与安卓一致：名称 ｜ 命令 ｜ 标签 ｜ 删除
             Section {
                 TextField(loc("field.label"), text: $label)
-                TextField(loc("field.tags"), text: $tags).textInputAutocapitalization(.never)
             }
             Section(loc("field.command")) {
                 TextEditor(text: $command)
@@ -394,6 +459,9 @@ struct SnippetEditor: View {
                     .frame(minHeight: 120)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+            }
+            Section {
+                TextField(loc("field.tags"), text: $tags).textInputAutocapitalization(.never)
             }
         }
         .onAppear {
@@ -428,6 +496,7 @@ struct DeviceEditor: View {
                 // 与详情面板同一张升级卡片（DeviceDetailSheet.swift）
                 Section { UpgradeCard(device: d) }
             }
+            // 分组与安卓一致：①只读（主机名、系统、架构、版本、状态；iOS 另有类型）②别名 ③收藏、文件夹 ④标签、备注
             if let d = account.device(deviceId) {
                 Section {
                     LabeledContent(loc("device.hostname"), value: d.hostname)
@@ -435,20 +504,23 @@ struct DeviceEditor: View {
                     LabeledContent(loc("device.arch"), value: d.arch)
                     LabeledContent(loc("device.version"), value: d.appVersion)
                     LabeledContent(loc("device.kind"), value: loc("kind." + kindKey(d.kind)))
+                    LabeledContent(loc("device.status"), value: statusText(d))
                 }
             }
             Section {
-                TextField(loc("field.alias"), text: $alias)
-                FolderPickerRow(folder: $folder)
-                TextField(loc("field.tags"), text: $tags).textInputAutocapitalization(.never)
-                Toggle(loc("action.favorite"), isOn: $favorite)
-                TextField(loc("field.note"), text: $note, axis: .vertical).lineLimit(2...5)
+                TextField(loc("field.alias"), text: $alias, prompt: account.device(deviceId).map { Text($0.hostname) })
             }
+            FavoriteFolderSection(favorite: $favorite, folder: $folder)
+            TagsNoteSection(tags: $tags, note: $note)
         }
         .onAppear {
             guard let m = account.hosts.metaFor(deviceId), case let .deviceMeta(_, a, t, n, f) = m.data else { return }
             alias = a ?? ""; tags = t.joined(separator: ", "); note = n; favorite = f; folder = m.folderId
         }
+    }
+
+    private func statusText(_ d: DeviceInfo) -> String {
+        d.online ? loc("status.online") : (d.lanSeen ? loc("status.lan") : loc("status.lastSeen", Fmt.relative(d.lastSeenAt)))
     }
 
     private func kindKey(_ k: DeviceKind) -> String {
@@ -531,29 +603,48 @@ struct MovePicker: View {
 
     var body: some View {
         let skip = excludedFolder.map { HostTree.descendants(account.hosts, of: $0) } ?? excluded
+        // 与安卓一致：按层级缩进的文件夹树；首行「根目录」；当前所在项打勾且不能点；自己和子孙置灰
         List {
-            row(nil, name: loc("move.root"))
-            ForEach(HostTree.moveTargets(account.hosts, excluding: skip), id: \.id) { t in row(t.id, name: t.path) }
+            row(nil, name: loc("move.root"), depth: 0, enabled: true)
+            ForEach(treeRows, id: \.id) { r in row(r.id, name: r.name, depth: r.depth + 1, enabled: !skip.contains(r.id)) }
         }
         .galaxyList()
-        .navigationTitle(loc("move.title", title))
+        .navigationTitle(loc("move.to"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button(loc("common.cancel")) { dismiss() } } }
     }
 
-    private func row(_ id: String?, name: String) -> some View {
-        Button {
+    /// 文件夹按父子关系深度优先排开（同层按排序值）
+    private var treeRows: [(id: String, name: String, depth: Int)] {
+        let folders = account.hosts.folders
+        var out: [(id: String, name: String, depth: Int)] = []
+        func walk(_ parent: String?, _ depth: Int) {
+            for f in folders.filter({ $0.folderId == parent }).sorted(by: { ($0.sort, $0.id) < ($1.sort, $1.id) }) {
+                if case .folder(let n, _, _) = f.data { out.append((f.id, n, depth)) }
+                walk(f.id, depth + 1)
+            }
+        }
+        walk(nil, 0)
+        return out
+    }
+
+    private func row(_ id: String?, name: String, depth: Int, enabled: Bool) -> some View {
+        let selected = id == current
+        return Button {
             Task {
                 do { try await move(id, account); dismiss() } catch { app.showError(error) }
             }
         } label: {
             HStack {
-                Image(systemName: id == nil ? "tray" : "folder").foregroundStyle(p.accent)
+                Image(systemName: id == nil ? "house" : "folder.fill").foregroundStyle(p.accent)
                 Text(name).foregroundStyle(p.text)
                 Spacer()
-                if id == current { Image(systemName: "checkmark").foregroundStyle(p.accent) }
+                if selected { Image(systemName: "checkmark").foregroundStyle(p.accent) }
             }
+            .padding(.leading, CGFloat(depth) * 18)
         }
+        .disabled(!enabled || selected)
+        .opacity(enabled ? 1 : 0.4)
         .galaxyRow()
     }
 }

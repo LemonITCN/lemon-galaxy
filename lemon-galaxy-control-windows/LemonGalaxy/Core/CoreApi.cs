@@ -82,15 +82,6 @@ internal interface ICoreClient
     Task<UpdateInfo?> CheckUpdate(string component, string platform, string arch, string current);
     void DownloadUpdate(UpdateInfo info, string dest, TransferListener listener);
 
-    Task<AiModels> AiModels();
-    /// <summary>新建对话：targets 可以为空（聊天式），引用过的设备用到时才连接</summary>
-    Task<ICoreConversation> NewConversation(ConversationConfig config, AgentListener listener);
-    /// <summary>最近的登录与连接记录（新的在前）</summary>
-    Task<ActivityItem[]> AccountActivity(uint limit);
-    ConversationSummary[] ListConversations();
-    Task<ICoreConversation> OpenConversation(string id, ConversationConfig? config, AgentListener listener);
-    void DeleteConversation(string id);
-
     // ---------- 本机 MCP 服务（docs/mcp.md 第 4 节）----------
 
     /// <summary>默认端口（内核常量，外部客户端的配置不用跟着变）</summary>
@@ -271,25 +262,6 @@ internal interface ICorePortForward
 {
     ushort LocalPort();
     void Stop();
-}
-
-internal interface ICoreConversation
-{
-    string Id();
-    string Title();
-    void Send(string text);
-    /// <summary>带引用发送：设备与主机本对话内可直接使用；文件、目录、片段、端口映射、连接记录展开后随消息给模型</summary>
-    void SendWithRefs(string text, ContextRef[] refs);
-    /// <summary>中途换模型（上下文保留）；模型列表还没加载或未开通该模型时抛错</summary>
-    void SetModel(ulong providerId, string modelId);
-    ConversationModel Model();
-    void Decide(string callId, ApprovalDecision decision);
-    void Answer(string questionId, string answer);
-    void ProvideSecret(string requestId, string secret);
-    void SetMode(AiMode mode, uint? trustMinutes);
-    void Stop();
-    void SetForeground(bool foreground);
-    AgentMessage[] Messages();
 }
 
 /// <summary>终端屏幕模型（线程安全：feed 可在内核线程调用，state 在界面线程调用）</summary>

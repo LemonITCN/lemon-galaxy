@@ -46,7 +46,7 @@ struct QrLoginFlow: View {
             case .looking:
                 loadingPage
             case .confirm(let info):
-                ConfirmPage(info: info, busy: busy, onApprove: approve, onReject: reject)
+                ConfirmPage(info: info, busy: busy, onApprove: approve, onReject: reject, back: backButton(reject))
             case .failed(let message):
                 failedPage(message)
             }
@@ -203,29 +203,42 @@ struct QrLoginFlow: View {
             .background(p.background.ignoresSafeArea())
             .navigationTitle(loc("qr.confirmTitle"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(loc("common.close")) { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .navigationBarLeading) { backButton { dismiss() } } }
         }
     }
 
+    /// 左上返回（与安卓一致）：确认页上等于取消
+    private func backButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: "chevron.left").fontWeight(.semibold) }
+            .disabled(busy != nil)
+            .accessibilityLabel(loc("common.back"))
+    }
+
+    /// 失败页（与安卓一致）：红色感叹号、标题「无法确认登录」、原因；「重新扫码」「返回」
     private func failedPage(_ message: String) -> some View {
         NavigationStack {
             VStack(spacing: 16) {
                 Spacer()
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(p.warning)
-                Text(message)
-                    .font(.body)
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 56))
+                    .foregroundStyle(p.danger)
+                Text(loc("qr.failedTitle"))
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(p.text)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 32)
+                if !message.isEmpty {
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(p.secondaryText)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 32)
+                }
                 Spacer()
                 Button(loc("qr.rescan")) { rescan() }
                     .buttonStyle(PrimaryButtonStyle())
                     .padding(.horizontal, 24)
                     .frame(maxWidth: 440)
-                Button(loc("common.close")) { dismiss() }
+                Button(loc("common.back")) { dismiss() }
                     .font(.body.weight(.medium))
                     .frame(minHeight: 44)
                     .padding(.bottom, 12)
@@ -234,6 +247,7 @@ struct QrLoginFlow: View {
             .background(p.background.ignoresSafeArea())
             .navigationTitle(loc("qr.confirmTitle"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .navigationBarLeading) { backButton { dismiss() } } }
         }
     }
 
@@ -275,11 +289,12 @@ struct QrLoginFlow: View {
 }
 
 /// 确认页：是哪台设备、登录哪个账号、确认后意味着什么
-private struct ConfirmPage: View {
+private struct ConfirmPage<Back: View>: View {
     let info: QrScanInfo
     let busy: QrLoginFlow.Busy?
     let onApprove: () -> Void
     let onReject: () -> Void
+    let back: Back
     @EnvironmentObject var account: GalaxyAccount
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
@@ -297,18 +312,18 @@ private struct ConfirmPage: View {
                             .font(.title2.weight(.semibold))
                             .foregroundStyle(p.text)
                             .multilineTextAlignment(.center)
-                        Text(loc("qr.requestSubtitle"))
+                        // 「主控端 / 被控端 / 手机 · 平台」（与安卓一致）
+                        Text(subtitle)
                             .font(.subheadline)
                             .foregroundStyle(p.secondaryText)
                     }
                     .padding(.top, 12)
 
+                    // 系统、应用版本、IP、登录账号；空值整行不显示（与安卓一致）
+                    let rows = [(loc("device.system"), info.osVersion), (loc("qr.appVersion"), info.appVersion),
+                                (loc("qr.ip"), info.ip), (loc("qr.account"), accountText)].filter { !$0.1.isEmpty }
                     VStack(spacing: 0) {
-                        if let key = LoginQR.kindKey(info.deviceKind) { row(loc("device.kind"), loc(key)) }
-                        row(loc("device.system"), info.osVersion)
-                        row(loc("device.version"), info.appVersion)
-                        row(loc("qr.ip"), info.ip)
-                        row(loc("qr.account"), accountText, last: true)
+                        ForEach(Array(rows.enumerated()), id: \.offset) { i, r in row(r.0, r.1, last: i == rows.count - 1) }
                     }
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(p.card))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(p.border.opacity(0.6), lineWidth: 0.5))
@@ -356,7 +371,26 @@ private struct ConfirmPage: View {
             }
             .navigationTitle(loc("qr.confirmTitle"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .navigationBarLeading) { back } }
         }
+    }
+
+    private var subtitle: String {
+        var parts: [String] = []
+        if let k = LoginQR.kindKey(info.deviceKind) { parts.append(loc("qr." + k)) }
+        let platform: String = {
+            switch LoginQR.platform(info.platform) {
+            case .windows: return "Windows"
+            case .macos: return "macOS"
+            case .linux: return "Linux"
+            case .android: return "Android"
+            case .ios: return "iOS"
+            case .harmonyos: return "HarmonyOS"
+            default: return info.platform
+            }
+        }()
+        if !platform.isEmpty { parts.append(platform) }
+        return parts.joined(separator: " · ")
     }
 
     private var accountText: String {
@@ -382,7 +416,7 @@ private struct ConfirmPage: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(title).foregroundStyle(p.secondaryText)
                 Spacer(minLength: 12)
-                Text(value.isEmpty ? "—" : value)
+                Text(value)
                     .foregroundStyle(p.text)
                     .multilineTextAlignment(.trailing)
                     .textSelection(.enabled)

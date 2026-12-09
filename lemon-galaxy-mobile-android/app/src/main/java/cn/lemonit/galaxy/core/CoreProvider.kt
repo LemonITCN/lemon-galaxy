@@ -46,7 +46,16 @@ object CoreProvider {
             cls.getDeclaredConstructor(Context::class.java).newInstance(context) as GalaxyCore
         }
         instance.coreInit(configFor(context))
+        removeOldConversations(context)
         return instance
+    }
+
+    /**
+     * 自带 AI 对话已移除：删掉老版本存在本机的加密对话记录（内核数据目录下的 conversations/）。
+     * 每次启动都试一次，目录不在就什么也不做；失败忽略。
+     */
+    private fun removeOldConversations(context: Context) {
+        runCatching { context.filesDir.resolve("core/conversations").takeIf { it.exists() }?.deleteRecursively() }
     }
 
     fun configFor(context: Context): CoreConfig {

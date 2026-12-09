@@ -2,7 +2,7 @@ using System.Windows;
 
 namespace LemonGalaxy.UI;
 
-/// <summary>工作区标签（终端、文件、远程桌面、AI 对话）的基类。视图按需创建、换主题时重建；终端、画面等常驻控件放在模型里，重建时挂到新视图上。</summary>
+/// <summary>工作区标签（终端、文件、远程桌面）的基类。视图按需创建、换主题时重建；终端、画面等常驻控件放在模型里，重建时挂到新视图上。</summary>
 internal abstract class TabModel : Observable
 {
     public readonly string Id = Guid.NewGuid().ToString("N");

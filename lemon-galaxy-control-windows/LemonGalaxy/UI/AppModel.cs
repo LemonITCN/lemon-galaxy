@@ -7,9 +7,9 @@ using LemonGalaxy.Core;
 namespace LemonGalaxy.UI;
 
 /// <summary>侧栏分区。文件管理不单独占一个分区：在设备、SSH 主机的「文件」里打开文件标签</summary>
-internal enum NavSection { Hosts, Ai, Mcp, Forwards, Snippets, Local, Settings }
+internal enum NavSection { Hosts, Mcp, Forwards, Snippets, Local, Settings }
 internal enum HostsListTab { Hosts, Credentials, KnownHosts }
-internal enum SettingsPage { Account, General, Appearance, Terminal, Connection, Ai, About }
+internal enum SettingsPage { Account, General, Appearance, Terminal, Connection, About }
 internal enum TabKind { Terminal, Sftp, Remote }
 
 /// <summary>右侧编辑面板的目标</summary>
@@ -82,7 +82,6 @@ internal sealed class AppModel
     public Toast? CurrentToast;
 
     public readonly TransferQueue Transfers = new();
-    public readonly AiHub Ai;
     public readonly McpHub Mcp;
     public readonly WorkerServiceModel Worker;
     /// <summary>「本机被控」页：经本机控制接口连同机的被控服务</summary>
@@ -108,6 +107,7 @@ internal sealed class AppModel
         SelfTest = selfTest;
         foreach (var d in new[] { AppInfo.DataDir, AppInfo.CacheDir })
             try { Directory.CreateDirectory(d); } catch { }
+        if (!selfTest) RemoveOldConversations();
         var adapter = new ClientListenerAdapter(this);
         // 模拟内核不碰系统的安全存储
         SecureStore store = selfTest || forceMock ? new MemoryStore() : new DpapiStore(IOPath.Combine(AppInfo.DataDir, "secure"));
@@ -117,7 +117,6 @@ internal sealed class AppModel
             // 本机被控交给系统服务 LemonGalaxyWorker，内核不在进程内跑被控
             HostEnabled: false);
         (Client, CoreFallbackReason) = CoreProvider.Make(config, store, adapter, forceMock, mockOptions);
-        Ai = new AiHub(this);
         Mcp = new McpHub(this);
         Forwards = new PortForwardHub(this);
         Upgrades = new UpgradeHub(this);
@@ -125,6 +124,22 @@ internal sealed class AppModel
         Local = new LocalHostModel(this);
         Updater = new Updater(this);
         if (!selfTest && Client.Restore()) DidLogin();
+    }
+
+    /// <summary>
+    /// 自带 AI 智能体已移除：删掉旧版存在本机的加密对话（数据目录下的 conversations\，内核按这个路径保存）。
+    /// 新版不再写这个目录，删掉后下次启动目录不存在就什么也不做；删除失败忽略。
+    /// </summary>
+    private static void RemoveOldConversations()
+    {
+        var dir = IOPath.Combine(AppInfo.DataDir, "conversations");
+        try
+        {
+            if (!Directory.Exists(dir)) return;
+            Directory.Delete(dir, true);
+            Log.Info("已删除旧版 AI 对话目录：" + dir);
+        }
+        catch (Exception e) { Log.Error("删除旧版 AI 对话目录失败（忽略）：" + e.Message); }
     }
 
     // ---------- 登录状态 ----------
@@ -138,7 +153,6 @@ internal sealed class AppModel
         Vault = Client.Vault();
         LoggedIn = true;
         DisableBuiltInHost();
-        Ai.ReloadSummaries();
         PhaseChanged.Notify();
         Data.Notify();
         // 本机 MCP 服务：开关开着就开启（退出登录不关服务，再登录时已在运行就不动）
@@ -358,7 +372,7 @@ internal sealed class AppModel
         ShowModal(new ModalSpec { Width = 400, Build = () => Modals.ConfirmCard(this, title, message, button, destructive, action) });
     }
 
-    // ---------- 连接池（同一台设备的终端、文件、桌面、AI 共用一条端到端会话）----------
+    // ---------- 连接池（同一台设备的终端、文件、桌面、MCP 共用一条端到端会话）----------
 
     public Task<PeerConnection> Peer(string deviceId)
     {
@@ -540,15 +554,6 @@ internal sealed class AppModel
         tab.Start();
     }
 
-    /// <summary>设备、主机页的「AI」：切到 AI 页开一个新对话，输入框里先引用这台设备或主机</summary>
-    public void OpenAi(params AgentTarget[] targets)
-    {
-        Section = NavSection.Ai;
-        ActiveTabId = null;
-        Ai.StartWith(targets.Select(t => t.Kind == AgentTargetKind.Device ? AiHub.DeviceRef(this, t.Id) : AiHub.SshRef(this, t.Id)));
-        Nav.Notify();
-    }
-
     /// <summary>切到 MCP 页（新的待批准通知点开时）</summary>
     public void OpenMcp()
     {
@@ -576,7 +581,14 @@ internal sealed class AppModel
         ShowModal(new ModalSpec { Width = 460, Build = () => Modals.ConnectChooser(this, id) });
     }
 
-    public bool AiEnabled => User?.AiEnabled ?? false;
+    /// <summary>MCP 的「本机」目标：ID 固定为 "local"，不用添加设备</summary>
+    public const string LocalId = "local";
+
+    /// <summary>「本机（电脑名）」：有本机设备记录时用它的显示名（可能设了别名），否则用系统里的电脑名</summary>
+    public string LocalLabel => L.T("ai.ref.local", Devices.FirstOrDefault(d => d.IsSelf) is { } self ? DeviceName(self.Id) : AppInfo.Hostname);
+
+    /// <summary>目标 ID（本机、设备或 SSH 主机）的显示名</summary>
+    public string WhereName(string targetId) => targetId == LocalId ? LocalLabel : Device(targetId) != null ? DeviceName(targetId) : SshLabel(targetId);
 
     // ---------- 远程开机 ----------
 

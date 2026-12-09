@@ -112,14 +112,4 @@ impl Api {
             Err(Self::parse::<serde_json::Value>(resp).await.err().unwrap_or(ClientError::Other("请求失败".into())))
         }
     }
-
-    /// 流式 POST（AI 网关 SSE）。返回原始响应，由调用方逐块读取。
-    pub async fn post_stream<B: Serialize>(&self, path: &str, body: &B) -> Result<reqwest::Response> {
-        let resp = self.req(reqwest::Method::POST, path).timeout(Duration::from_secs(900)).json(body).send().await?;
-        if resp.status().is_success() {
-            Ok(resp)
-        } else {
-            Err(Self::parse::<serde_json::Value>(resp).await.err().unwrap_or(ClientError::Other("请求失败".into())))
-        }
-    }
 }

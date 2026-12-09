@@ -20,6 +20,8 @@ struct LoginView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var scanning = false
+    /// 登录请求发出时的服务器与账号：登录成功后才记住
+    @State private var pendingAccount: (String, String)?
     @FocusState private var focus: Field?
     enum Field { case server, username, password, totp, newPassword, confirm }
 
@@ -59,17 +61,16 @@ struct LoginView: View {
         }
         // 系统相机扫到服务器地址码打开 App
         .onChange(of: app.serverPrefill) { _ in applyServerPrefill() }
-        .sheet(isPresented: $scanning) {
-            QRScannerSheet { text in
+        // 全屏扫码（与安卓一致）：只有扫到服务器地址才回来，别的码在扫码页上提示后接着扫
+        .fullScreenCover(isPresented: $scanning) {
+            QRScannerSheet { s in
                 scanning = false
-                if let s = ServerAddress.parseScanned(text) {
-                    server = s
-                    error = nil
-                    focus = .username
-                } else {
-                    error = loc("login.scanInvalid")
-                }
+                server = s
+                error = nil
+                focus = .username
             }
+            .environment(\.loc, loc)
+            .environment(\.palette, p)
         }
     }
 
@@ -87,8 +88,13 @@ struct LoginView: View {
             AppMark(size: 72)
                 .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
             Text("LemonGalaxy").font(.largeTitle.weight(.bold)).foregroundStyle(p.text)
-            Text(loc(step == .credentials ? "login.title" : (step == .totp ? "login.totpTitle" : "login.changeTitle")))
-                .font(.headline).foregroundStyle(p.secondaryText)
+            // 两步验证、设置新密码两步的说明 i 跟在步骤名后面（与安卓一致）
+            HStack(spacing: 6) {
+                Text(loc(step == .credentials ? "login.title" : (step == .totp ? "login.totpTitle" : "login.changeTitle")))
+                    .font(.headline).foregroundStyle(p.secondaryText)
+                if step == .totp { InfoButton(text: loc("login.totpPrompt") + "\n" + loc("login.totpInfo")) }
+                if step == .changePassword { InfoButton(text: loc("login.changePrompt") + "\n" + loc("login.changeInfo")) }
+            }
         }
     }
 
@@ -148,11 +154,6 @@ struct LoginView: View {
     }
 
     @ViewBuilder private var totpStep: some View {
-        HStack {
-            Text(loc("login.totpPrompt")).font(.callout).foregroundStyle(p.secondaryText)
-            Spacer()
-            InfoButton(text: loc("login.totpInfo"))
-        }
         field("number") {
             TextField(loc("login.totpCode"), text: $totp)
                 .keyboardType(.numberPad)
@@ -170,15 +171,14 @@ struct LoginView: View {
     }
 
     @ViewBuilder private var changeStep: some View {
-        HStack {
-            Text(loc("login.changePrompt")).font(.callout).foregroundStyle(p.secondaryText)
-            Spacer()
-            InfoButton(text: loc("login.changeInfo"))
+        // 每个框下面显示自己的错误（与安卓一致）
+        VStack(alignment: .leading, spacing: 6) {
+            field("lock.rotation") { SecretField(title: loc("login.newPassword"), text: $newPassword, contentType: .newPassword).focused($focus, equals: .newPassword) }
+            if !newPassword.isEmpty && newPassword.count < 8 { fieldError(loc("password.tooShort")) }
         }
-        field("lock.rotation") { SecretField(title: loc("login.newPassword"), text: $newPassword, contentType: .newPassword).focused($focus, equals: .newPassword) }
-        field("lock.rotation") { SecretField(title: loc("login.confirmPassword"), text: $confirmPassword, contentType: .newPassword).focused($focus, equals: .confirm) }
-        if let v = passwordValidation {
-            Text(v).font(.caption).foregroundStyle(p.danger).frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 6) {
+            field("lock.rotation") { SecretField(title: loc("login.confirmPassword"), text: $confirmPassword, contentType: .newPassword).focused($focus, equals: .confirm) }
+            if !confirmPassword.isEmpty && confirmPassword != newPassword { fieldError(loc("password.mismatch")) }
         }
         Button(action: completeFirstLogin) {
             if busy { ProgressView().tint(p.accentText) } else { Text(loc("login.changeSubmit")) }
@@ -188,11 +188,18 @@ struct LoginView: View {
         backButton
     }
 
+    private func fieldError(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(p.danger).padding(.leading, 4)
+    }
+
+    /// 返回：清掉验证码、新密码、确认和报错（与安卓一致）
     private var backButton: some View {
         Button(loc("common.back")) {
             step = .credentials
             error = nil
             totp = ""
+            newPassword = ""
+            confirmPassword = ""
         }
         .font(.callout)
         .foregroundStyle(p.secondaryText)
@@ -223,10 +230,12 @@ struct LoginView: View {
         Task {
             do {
                 let r = try await account.login(server: s, username: u, password: password, totp: step == .totp ? totp : nil)
-                settings.lastServer = s
-                settings.lastUsername = u
+                pendingAccount = (s, u)
                 switch r {
-                case .success: password = ""
+                case .success:
+                    // 登录成功后才记住服务器与账号（与安卓一致）
+                    rememberAccount()
+                    password = ""
                 case .needTotp:
                     step = .totp
                     focus = .totp
@@ -235,11 +244,18 @@ struct LoginView: View {
                     focus = .newPassword
                 }
             } catch {
+                // 验证码输错时保留已输入的（与安卓一致）
                 self.error = describeError(error)
-                if step == .totp { totp = "" }
             }
             busy = false
         }
+    }
+
+    private func rememberAccount() {
+        guard let (s, u) = pendingAccount else { return }
+        settings.lastServer = s
+        settings.lastUsername = u
+        pendingAccount = nil
     }
 
     private func completeFirstLogin() {
@@ -248,6 +264,7 @@ struct LoginView: View {
         Task {
             do {
                 try await account.completeFirstLogin(newPassword: newPassword)
+                rememberAccount()
                 password = ""
                 newPassword = ""
                 confirmPassword = ""

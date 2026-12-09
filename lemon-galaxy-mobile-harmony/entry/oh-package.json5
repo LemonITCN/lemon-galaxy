@@ -6,6 +6,8 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "libgalaxy.so": "file:./src/main/cpp/types/libgalaxy"
+    "libgalaxy.so": "file:./src/main/cpp/types/libgalaxy",
+    // 语音输入离线识别（与安卓同一套 sherpa-onnx 模型），见 vendor/sherpa-onnx/README.md
+    "sherpa_onnx": "file:../vendor/sherpa-onnx/sherpa_onnx-v2.0.1.har"
   }
 }

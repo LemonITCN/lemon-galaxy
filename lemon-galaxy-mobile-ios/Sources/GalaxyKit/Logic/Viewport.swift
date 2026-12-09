@@ -15,11 +15,14 @@ public struct Viewport: Equatable {
     public var zoom: CGFloat
     public var panX: CGFloat
     public var panY: CGFloat
+    /// 一个视图点是几个物理像素（屏幕 scale）。「原始像素」按物理像素算（与安卓一致：1 个被控像素 = 1 个物理像素）
+    public var pixelsPerPoint: CGFloat
 
     /// 最大倍数的下限（被控分辨率很高时允许放得更大）
     public static let minMaxZoom: CGFloat = 5
 
-    public init(containerW: CGFloat, containerH: CGFloat, remoteW: Int, remoteH: Int, zoom: CGFloat = 1, panX: CGFloat = 0, panY: CGFloat = 0) {
+    public init(containerW: CGFloat, containerH: CGFloat, remoteW: Int, remoteH: Int, zoom: CGFloat = 1, panX: CGFloat = 0, panY: CGFloat = 0,
+                pixelsPerPoint: CGFloat = 1) {
         self.containerW = containerW
         self.containerH = containerH
         self.remoteW = remoteW
@@ -27,6 +30,7 @@ public struct Viewport: Equatable {
         self.zoom = zoom
         self.panX = panX
         self.panY = panY
+        self.pixelsPerPoint = max(pixelsPerPoint, 1)
     }
 
     /// 适应屏幕时 1 个被控像素占多少视图点
@@ -45,8 +49,8 @@ public struct Viewport: Equatable {
     /// 最大倍数：至少 5 倍，且能放大到 1 个被控像素占 1.5 个视图点
     public var maxZoom: CGFloat { max(Self.minMaxZoom, 1.5 / base) }
 
-    /// 「原始像素」对应的倍数（1 个被控像素 = 1 个视图点），不小于适应屏幕
-    public var actualSizeZoom: CGFloat { min(max(1 / base, 1), maxZoom) }
+    /// 「原始像素」对应的倍数（1 个被控像素 = 1 个物理像素，与安卓一致），不小于适应屏幕
+    public var actualSizeZoom: CGFloat { min(max(1 / (base * pixelsPerPoint), 1), maxZoom) }
 
     public var isZoomed: Bool { zoom > 1.01 }
 
@@ -151,10 +155,12 @@ public struct Viewport: Equatable {
     public func resized(containerW cw: CGFloat, containerH ch: CGFloat, remoteW rw: Int, remoteH rh: Int) -> Viewport {
         let w = max(cw, 1), h = max(ch, 1)
         let nrw = max(rw, 1), nrh = max(rh, 1)
-        if nrw != remoteW || nrh != remoteH { return Viewport(containerW: w, containerH: h, remoteW: nrw, remoteH: nrh) }
+        if nrw != remoteW || nrh != remoteH {
+            return Viewport(containerW: w, containerH: h, remoteW: nrw, remoteH: nrh, pixelsPerPoint: pixelsPerPoint)
+        }
         if abs(w - containerW) < 0.5 && abs(h - containerH) < 0.5 { return self }
         let c = toRemoteF(containerW / 2, containerH / 2)
-        let next = Viewport(containerW: w, containerH: h, remoteW: nrw, remoteH: nrh, zoom: zoom)
+        let next = Viewport(containerW: w, containerH: h, remoteW: nrw, remoteH: nrh, zoom: zoom, pixelsPerPoint: pixelsPerPoint)
         // 新视图里把 c 放到中心
         return next.placed(w / 2 - c.x * next.scale, h / 2 - c.y * next.scale, zoom).clamped()
     }

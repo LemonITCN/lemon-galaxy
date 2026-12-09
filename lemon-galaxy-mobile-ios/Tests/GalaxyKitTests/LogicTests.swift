@@ -69,13 +69,11 @@ final class HostTreeTests: XCTestCase {
     func testNamesAndSubtitles() {
         XCTAssertEqual(data.deviceName("dev-build"), "Build server")
         XCTAssertEqual(data.deviceName("dev-gpu"), "gpu-node-02")
-        XCTAssertEqual(data.targetName(AgentTarget(kind: .sshHost, id: "s-vps")), "vps-tokyo")
+        XCTAssertEqual(data.sshLabel("s-vps"), "vps-tokyo")
         let vps = HostTree.items(data).first { $0.key == "ssh:s-vps" }!
         XCTAssertEqual(vps.subtitle, "root@203.0.113.8:2222")
-        XCTAssertEqual(vps.agentTarget?.kind, .sshHost)
         let rdp = HostTree.items(data).first { $0.key == "rdp:r-win" }!
         XCTAssertEqual(rdp.subtitle, "Administrator@10.0.3.5")
-        XCTAssertNil(rdp.agentTarget)
     }
 }
 
@@ -185,7 +183,6 @@ final class FmtTests: XCTestCase {
         XCTAssertEqual(Fmt.parseOctal("755"), 0o755)
         XCTAssertNil(Fmt.parseOctal("789"))
         XCTAssertNil(Fmt.parseOctal(""))
-        XCTAssertEqual(Fmt.tokens(1530), "1.5K")
     }
 
     func testRelativeTime() {
@@ -222,13 +219,24 @@ final class FmtTests: XCTestCase {
         XCTAssertEqual(FileSort.sorted(list, by: .modified, descending: false, showHidden: false).map(\.name), ["src", "lib", "a.log", "b.txt"])
     }
 
-    func testQualityAndModes() {
+    func testQuality() {
         XCTAssertEqual(VideoQuality.auto.bitrateKbps, 0)
         XCTAssertEqual(VideoQuality.smooth.maxFps, 30)
-        XCTAssertEqual(AiMode.selectable(maxMode: .confirmAll), [.readOnly, .confirmAll])
-        XCTAssertEqual(AiMode.clamp(.fullTrust, to: .confirmDangerous), .confirmDangerous)
-        XCTAssertEqual(AiMode.clamp(.readOnly, to: .fullTrust), .readOnly)
-        XCTAssertEqual(AiMode.fromKey("confirmAll"), .confirmAll)
+    }
+
+    /// 旧版 AI 对话目录启动时整个删掉；目录不存在时不报错
+    func testRemoveLegacyConversations() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("lg-legacy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: dir) }
+        let conv = dir.appendingPathComponent("conversations", isDirectory: true)
+        try fm.createDirectory(at: conv, withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: conv.appendingPathComponent("c1.bin"))
+        try Data([4]).write(to: dir.appendingPathComponent("keep.dat"))
+        CoreEnvironment.removeLegacyConversations(dataDir: dir)
+        XCTAssertFalse(fm.fileExists(atPath: conv.path))
+        XCTAssertTrue(fm.fileExists(atPath: dir.appendingPathComponent("keep.dat").path))
+        CoreEnvironment.removeLegacyConversations(dataDir: dir)
     }
 }
 
@@ -286,7 +294,7 @@ final class LocalizationTests: XCTestCase {
         }
         // 主机页「更多」的三个页面、文件页的「传输」按钮与角标、设置首页的「远程与文件」分组
         for k in ["hosts.more", "hosts.page.credentials", "hosts.page.snippets", "hosts.page.knownHosts",
-                  "files.transfers", "transfers.active", "settings.remoteFiles"] {
+                  "files.transfers", "transfers.active", "settings.privacyFilesAbout"] {
             XCTAssertNotNil(keys[k], "界面没用到 \(k)")
         }
         // 「传输记录」行的标题经 SettingsPage.titleKey 取

@@ -47,7 +47,7 @@ internal class MockFs(val home: String, private val user: String, private val tr
         dir("$h/projects/lemon-galaxy", owner = user)
         file(
             "$h/projects/lemon-galaxy/README.md",
-            "# LemonGalaxy\n\nSelf-hosted remote control.\n\n- Remote desktop\n- Terminal and files\n- AI agent\n",
+            "# LemonGalaxy\n\nSelf-hosted remote control.\n\n- Remote desktop\n- Terminal and files\n",
             t - 2 * HOUR, 0x1A4u,
         )
         file("$h/projects/lemon-galaxy/Cargo.toml", "[workspace]\nmembers = [\"lemon-galaxy-common-rust/*\"]\nresolver = \"2\"\n", t - 5 * HOUR, 0x1A4u)

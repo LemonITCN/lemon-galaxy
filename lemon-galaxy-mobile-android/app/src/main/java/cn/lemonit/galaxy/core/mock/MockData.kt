@@ -1,7 +1,5 @@
 package cn.lemonit.galaxy.core.mock
 
-import cn.lemonit.galaxy.core.bridge.AiMode
-import cn.lemonit.galaxy.core.bridge.AiModel
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
 import cn.lemonit.galaxy.core.bridge.DeviceKind
 import cn.lemonit.galaxy.core.bridge.DeviceUpdateInfo
@@ -200,15 +198,6 @@ object MockData {
         DEV_RENDER to listOf("OFFICE-PC"),
         DEV_DB_01 to listOf(""),
     )
-
-    fun models(): List<AiModel> = listOf(
-        AiModel(1u, "OpenCode Go", "glm-5.2", "GLM-5.2", vision = false, tools = true, contextLength = 200_000u),
-        AiModel(1u, "OpenCode Go", "kimi-k2.6", "Kimi K2.6", vision = true, tools = true, contextLength = 256_000u),
-        AiModel(1u, "OpenCode Go", "qwen3.6-plus", "Qwen3.6 Plus", vision = true, tools = true, contextLength = 1_000_000u),
-        AiModel(1u, "OpenCode Go", "deepseek-v4", "DeepSeek V4", vision = false, tools = true, contextLength = 128_000u),
-    )
-
-    val maxAiMode = AiMode.FULL_TRUST
 
     /** 账号最近的登录与连接记录（新的在前）。 */
     fun activity(): List<cn.lemonit.galaxy.core.bridge.ActivityItem> = listOf(

@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicLong
@@ -85,6 +87,8 @@ class TerminalTab internal constructor(
     }
 
     private var sink: Sink? = null
+    /** 盯着端到端会话：断了（网络切换、被控端下线）就标成已分离（与 iOS 端一致） */
+    private var closeWatch: kotlinx.coroutines.Job? = null
 
     fun bindView(view: TerminalView?) {
         viewRef = WeakReference(view)
@@ -92,12 +96,14 @@ class TerminalTab internal constructor(
 
     fun connect(attachId: String?) {
         _status.value = TabStatus.Connecting
+        closeWatch?.cancel()
         sink?.active = false
         val s = Sink().also { sink = it }
         scope.launch {
             try {
+                var peer: PeerHandle? = null
                 val ch = when (target) {
-                    is TargetRef.Device -> conn.peer(target.deviceId).session.openTerminal(
+                    is TargetRef.Device -> conn.peer(target.deviceId).also { peer = it }.session.openTerminal(
                         TerminalOptions(attachId, null, cols.toUShort(), rows.toUShort(), TERMINAL_ENV), s,
                     )
                     is TargetRef.Ssh -> conn.ssh(target.hostId, targetName).session.openTerminal(
@@ -112,6 +118,18 @@ class TerminalTab internal constructor(
                 // 被控端给的会话标题（shell 名），程序用 OSC 设置标题后会被覆盖
                 runCatching { ch.title() }.getOrNull()?.takeIf { it.isNotBlank() && session.title.isNullOrBlank() }?.let { _title.value = it }
                 _status.value = TabStatus.Connected
+                closeWatch?.cancel()
+                closeWatch = peer?.let { p ->
+                    scope.launch {
+                        val reason = p.closedReason.filterNotNull().first()
+                        if (sink !== s) return@launch
+                        val st = _status.value
+                        if (st != TabStatus.Connected && st != TabStatus.Connecting) return@launch
+                        s.active = false
+                        channel = null
+                        _status.value = if (reason.isEmpty()) TabStatus.Detached else TabStatus.Failed(reason)
+                    }
+                }
             } catch (e: Exception) {
                 _status.value = TabStatus.Failed(e.userMessage())
             }
@@ -129,6 +147,7 @@ class TerminalTab internal constructor(
     }
 
     fun detach() {
+        closeWatch?.cancel()
         sink?.active = false
         channel?.detach()
         channel = null
@@ -136,6 +155,7 @@ class TerminalTab internal constructor(
     }
 
     fun kill() {
+        closeWatch?.cancel()
         channel?.kill()
         channel = null
     }
@@ -172,7 +192,16 @@ class TerminalTab internal constructor(
         this.session.emulator?.paste(text)
     }
 
-    override fun onBell(session: TerminalSession) = Unit
+    private var lastBell = 0L
+
+    /** 响铃轻震一下（与 iOS 端一致）；连串响铃 150 ms 内只震一次 */
+    override fun onBell(session: TerminalSession) {
+        val v = viewRef.get() ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastBell < 150) return
+        lastBell = now
+        v.post { v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP) }
+    }
     override fun onColorsChanged(session: TerminalSession) {
         viewRef.get()?.invalidate()
     }

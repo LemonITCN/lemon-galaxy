@@ -45,7 +45,6 @@ pub struct UserJs {
     pub id: f64,
     pub username: String,
     pub display_name: String,
-    pub ai_enabled: bool,
     pub totp_enabled: bool,
 }
 
@@ -219,7 +218,7 @@ impl g::ClientListener for Listener {
 /// 一个账号的客户端（应用里只建一个）。
 #[napi]
 pub struct Client {
-    inner: Arc<g::GalaxyClient>,
+    pub(crate) inner: Arc<g::GalaxyClient>,
 }
 
 #[napi]
@@ -246,7 +245,7 @@ impl Client {
 
     #[napi]
     pub fn current_user(&self) -> Option<UserJs> {
-        self.inner.current_user().map(|u| UserJs { id: u.id as f64, username: u.username, display_name: u.display_name, ai_enabled: u.ai_enabled, totp_enabled: u.totp_enabled })
+        self.inner.current_user().map(|u| UserJs { id: u.id as f64, username: u.username, display_name: u.display_name, totp_enabled: u.totp_enabled })
     }
 
     #[napi]

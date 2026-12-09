@@ -12,6 +12,8 @@ final class FileBrowserModel: ObservableObject {
     @Published private(set) var error: String?
     @Published var searchResults: [FileEntry]?
     @Published private(set) var searching = false
+    /// 主目录（面包屑的「主目录」按钮回这里）
+    @Published private(set) var home = ""
     private var files: FileClient?
     private weak var app: AppModel?
     private var history: [String] = []
@@ -36,8 +38,9 @@ final class FileBrowserModel: ObservableObject {
         loading = true
         do {
             let f = try await client()
-            let home = try await f.home()
-            await load(home)
+            let h = try await f.home()
+            home = h
+            await load(h)
         } catch {
             self.error = describeError(error)
             loading = false
@@ -69,6 +72,17 @@ final class FileBrowserModel: ObservableObject {
     }
 
     var canGoUp: Bool { path != "/" && !path.isEmpty }
+
+    func goHome() async {
+        guard !home.isEmpty, home != path else { return }
+        await load(home)
+    }
+
+    /// 符号链接点进去的路径（与安卓一致）：按指向解析，相对路径接在链接所在目录后面
+    static func linkDestination(_ e: FileEntry) -> String {
+        guard let t = e.linkTarget, !t.isEmpty else { return e.path }
+        return t.hasPrefix("/") ? t : RemotePath.join(RemotePath.parent(e.path), t)
+    }
 
     func sorted(_ settings: AppSettings) -> [FileEntry] {
         FileSort.sorted(entries, by: settings.fileSort, descending: settings.fileSortDescending, showHidden: settings.showHiddenFiles)

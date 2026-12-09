@@ -1,23 +1,22 @@
 # 本机 MCP 服务
 
 桌面客户端（Mac、Windows 主控端）可以开一个只听本机的 MCP 服务，让这台电脑上的外部智能体
-（Claude Code、Codex、Cursor、Claude Desktop 等）像内置 AI 一样操作账号里的设备、SSH 主机和本机：
+（Claude Code、Codex、Cursor、Claude Desktop 等）操作账号里的设备、SSH 主机和本机：
 远程桌面（截图、键鼠、控件树）、后台操作应用、命令与交互终端、文件读写与传输、远程开机等。
 
 ```
 外部智能体 ──HTTP（127.0.0.1，Bearer 令牌）──> galaxy-mcp（协议） ──> galaxy-agent Agent::call_external
-   或 stdio ──> LemonGalaxy --mcp-stdio（桥接）──┘          │  目标确认 / 风险判定 / 档位 / 确认卡片（同内置 AI）
+   或 stdio ──> LemonGalaxy --mcp-stdio（桥接）──┘          │  目标确认 / 风险判定 / 档位 / 确认卡片
                                                            └──> 端到端会话 ──> 被控端（机主上限 + 绝对禁止，最终判定）
 ```
 
-外部智能体只是代替了内置 AI 的大模型循环：工具、风险判定（docs/ai-agent.md 第 5 节）、确认卡片、被控端的强制检查一模一样。
+LemonGalaxy 不再内置 AI 对话，AI 都经这里接入。工具、风险判定（docs/ai-agent.md 第 5 节）、确认卡片、被控端的强制检查见 docs/ai-agent.md。
 
 ## 1. 用户拍板的口径
 
 - 默认关闭，用户在客户端「MCP」页打开。默认端口 47821（固定，外部配置不用跟着变），可改。
 - 默认档位「危险操作确认」，可在 MCP 页改（只读 / 每步确认 / 危险操作确认 / 完全信任可限时），立即作用于所有外部客户端。
-- **不受服务器管理员的 AI 开关与上限限制**（账号没开通 AI、没开通模型也能用）；被控端机主给账号设的 AI 上限和
-  绝对禁止清单照旧生效（被控端强制执行）。
+- 服务器上没有 AI 开关与上限；被控端机主给账号设的 AI 上限和绝对禁止清单照旧生效（被控端强制执行）。
 - 「本机」可以用，但不预先授权：第一次用时和其他设备一样弹「连接」确认。
 - 批准只在 LemonGalaxy 界面里做，不交给外部客户端（外部客户端可能自动同意）。
 
@@ -46,7 +45,7 @@
 - 防 DNS 重绑定：`Host` 必须是 `127.0.0.1` / `localhost` / `[::1]`；带 `Origin` 的请求只接受本机页面，否则 403。
 - 端点文件：数据目录 `mcp-endpoint.json`（`{url, token, pid}`，Unix 上 0600），stdio 桥接从这里读；关闭服务不删（令牌保留）。
   令牌对同一系统用户的其他程序可见，这与把令牌写进外部智能体配置文件是同一个信任边界。
-- 输出与内置 AI 一样遮蔽私钥、云厂商密钥、令牌等，单次最多 64 KB。
+- 输出遮蔽私钥、云厂商密钥、令牌等，单次最多 64 KB。
 
 ### 2.2 客户端与智能体
 
@@ -57,7 +56,7 @@
 
 ## 3. 工具
 
-与内置 AI 同名同参数（docs/ai-agent.md 第 4 节），外部格式见 `galaxy-mcp/src/tools.rs`（英文说明、`reason` 可选、
+说明见 docs/ai-agent.md 第 4 节，外部格式见 `galaxy-mcp/src/tools.rs`（英文说明、`reason` 可选、
 `readOnlyHint` / `destructiveHint` 标注）。外部智能体的使用说明（initialize / server/discover 的 `instructions`）在同一文件。
 
 账号级：`list_devices`、`wake_device`、`list_snippets`、`list_port_forwards`、`recent_activity`、`wait`。
@@ -66,9 +65,7 @@
 `upload_file` / `download_file`（本机绝对路径 ↔ 目标，单个最多 256 MB）、`list_displays`、`screenshot`、`ui_tree`、
 `mouse`、`keyboard`、`request_secret`、`app_list/app_state/app_click/app_set_value/app_type/app_key/app_scroll/app_action/app_open`。
 
-不开放：`update_plan`、`ask_user`、`web_fetch`（外部智能体有自己的）。
-
-新增给外部智能体的三类（内置 AI 的 handle_tool 也认，但没放进它的工具清单）：
+其中三类的判定：
 - `list_displays`：只读。
 - `upload_file`：按「写入目标路径」判定（已存在算覆盖）；`download_file`：按「读目标路径」判定，本机文件已存在时升为危险。
   本机路径只收绝对路径或 `~` 开头。
@@ -93,7 +90,7 @@ GalaxyClient:
   mcp_history(client_key) -> [AgentMessage]    // 最近 500 条操作记录（界面重开时补齐）
 McpListener:
   on_status(McpStatus { supported, running, url, port, token, endpoint_file, mode, error, clients: [McpClientInfo] })
-  on_event(client_key, AgentEvent)             // 与 AI 对话相同的事件：ToolProposed(needs_approval) / ToolStarted /
+  on_event(client_key, AgentEvent)             // ToolProposed(needs_approval) / ToolStarted /
                                                // ToolOutput / ToolFinished / SecretRequested / Status / ModeChanged
 McpClientInfo { key, name, version, last_active_ms, running, pending_approvals }
 ```
@@ -103,7 +100,7 @@ McpClientInfo { key, name, version, last_active_ms, running, pending_approvals }
 
 ## 5. 界面（Mac、Windows 主控端）
 
-侧栏「MCP」一项（在「AI 智能体」后面），有待批准时显示数字角标。页面自上而下：
+侧栏「MCP」一项，有待批准时显示数字角标。页面自上而下：
 
 1. **服务**：开关、状态（运行中 + 地址 / 未开启 / 错误原因，如端口被占用）、端口（默认 47821，改了点应用即重启）。
 2. **待批准**（有才显示，置顶醒目）：每张卡片显示客户端名、目标设备、操作摘要、详情（完整命令、文件改动对比）、

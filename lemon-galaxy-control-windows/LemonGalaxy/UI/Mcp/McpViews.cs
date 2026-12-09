@@ -191,7 +191,7 @@ internal static class McpViews
     }
 
     private static string TargetIcon(AppModel app, string targetId)
-        => app.Device(targetId) is { } d ? K.PlatformIcon(d.Platform) : targetId == AiHub.LocalId ? "display" : "server";
+        => app.Device(targetId) is { } d ? K.PlatformIcon(d.Platform) : targetId == AppModel.LocalId ? "display" : "server";
 
     /// <summary>
     /// 需要批准：客户端、目标、操作摘要、完整命令 / 改动、风险级别与原因、外部智能体给的理由；
@@ -211,17 +211,17 @@ internal static class McpViews
         }
         else if (c.IsUseApp)
         {
-            col.Add(K.Row(9, K.Icon("appWindow", 16, Th.Text, 1.9), K.Semi(call.Summary.Length > 0 ? call.Summary : AiViews.ToolLabel(call.Tool), 14),
+            col.Add(K.Row(9, K.Icon("appWindow", 16, Th.Text, 1.9), K.Semi(call.Summary.Length > 0 ? call.Summary : ToolUi.ToolLabel(call.Tool), 14),
                 call.TargetName.Length > 0 ? K.Row(4, K.Icon("arrowRight", 11, Th.Tertiary), K.Text(call.TargetName, 13, Th.Secondary)) : null,
                 K.Spacer(), ClientChip(client)));
             if (call.Detail.Length > 0) col.Add(K.Text(call.Detail, 12.5, Th.Secondary, wrap: true));
         }
         else
         {
-            col.Add(K.Row(8, K.Icon(AiViews.ToolIcon(call.Tool), 15, Th.Text, 1.9), K.Semi(AiViews.ToolLabel(call.Tool), 13.5),
+            col.Add(K.Row(8, K.Icon(ToolUi.ToolIcon(call.Tool), 15, Th.Text, 1.9), K.Semi(ToolUi.ToolLabel(call.Tool), 13.5),
                 call.TargetName.Length > 0 ? K.Row(4, K.Icon("arrowRight", 11, Th.Tertiary), K.Text(call.TargetName, 13, Th.Secondary)) : null,
                 K.Spacer(), ClientChip(client), K.Badge(L.T("ai.risk." + Img.RiskKey(call.Risk)), rc, Img.RiskIcon(call.Risk), 11)));
-            col.Add(AiViews.CommandBox(call.Tool, call.Detail.Length > 0 ? call.Detail : call.Summary));
+            col.Add(ToolUi.CommandBox(call.Tool, call.Detail.Length > 0 ? call.Detail : call.Summary));
         }
         if (call.Image != null) col.Add(Thumb(m, call.Image));
         if (call.RiskReasons.Length > 0)
@@ -266,7 +266,7 @@ internal static class McpViews
     private static FrameworkElement SecretCard(AppModel app, McpSecret s)
     {
         var m = app.Mcp;
-        var target = s.TargetId.Length == 0 ? "" : app.Ai.WhereName(s.TargetId);
+        var target = s.TargetId.Length == 0 ? "" : app.WhereName(s.TargetId);
         var head = K.Row(8, K.Top(K.Margin(K.Icon("key", 15, Th.Warning), 0, 1, 0, 0)), K.Grow(K.Text(s.Prompt, 13.5, Th.Text, FontWeights.Medium, wrap: true)),
             ClientChip(m.ClientName(s.ClientKey)), K.Info(L.T("mcp.secret.info")));
         var pwd = K.PasswordField(L.T("ai.secret.placeholder"));
@@ -372,7 +372,7 @@ internal static class McpViews
     private static FrameworkElement Permissions(AppModel app)
     {
         var m = app.Mcp;
-        var rows = new List<UIElement?> { AiViews.ModePicker(m.Mode, AiMode.FullTrust, mode => m.SetMode(mode, m.TrustMinutes)) };
+        var rows = new List<UIElement?> { ToolUi.ModePicker(m.Mode, AiMode.FullTrust, mode => m.SetMode(mode, m.TrustMinutes)) };
         if (m.Mode == AiMode.FullTrust)
         {
             var seg = K.Segmented(new[] { (15, L.T("ai.trust.15m")), (60, L.T("ai.trust.1h")), (0, L.T("mcp.trust.unlimited")) }, m.TrustMinutes, v => m.SetMode(AiMode.FullTrust, v));
@@ -456,7 +456,7 @@ internal static class McpViews
     {
         var call = c.Call;
         if (c.IsUseTarget) return L.T("ai.useTarget.row", call.TargetName);
-        return call.Summary.Length > 0 ? call.Summary.Replace('\n', ' ') : AiViews.ToolLabel(call.Tool);
+        return call.Summary.Length > 0 ? call.Summary.Replace('\n', ' ') : ToolUi.ToolLabel(call.Tool);
     }
 
     private static FrameworkElement Outcome(McpCall c)
@@ -491,11 +491,11 @@ internal static class McpViews
         var head = new Btn
         {
             Padding = new Thickness(14, 8, 12, 8), HoverBrush = Th.Hover, HorizontalAlignment = HorizontalAlignment.Stretch,
-            Child = K.Row(10, time, K.Icon(AiViews.ToolIcon(call.Tool), 13, Th.Tertiary, 1.9), K.Grow(title), target, client, Outcome(c),
+            Child = K.Row(10, time, K.Icon(ToolUi.ToolIcon(call.Tool), 13, Th.Tertiary, 1.9), K.Grow(title), target, client, Outcome(c),
                 K.Icon(c.Expanded ? "chevronDown" : "chevronRight", 10, Th.Tertiary, 2.4)),
         };
         head.UpdateLook();
-        K.Tip(head, AiViews.ToolLabel(call.Tool));
+        K.Tip(head, ToolUi.ToolLabel(call.Tool));
         head.Click += () =>
         {
             c.Expanded = !c.Expanded;
@@ -512,9 +512,9 @@ internal static class McpViews
         var call = c.Call;
         var col = new List<UIElement?>();
         var command = call.Detail.Length > 0 ? call.Detail : call.Summary;
-        if (command.Length > 0 && !c.IsSimpleApproval) col.Add(AiViews.CommandBox(call.Tool, command));
+        if (command.Length > 0 && !c.IsSimpleApproval) col.Add(ToolUi.CommandBox(call.Tool, command));
         if (c.IsSimpleApproval && call.Detail.Length > 0) col.Add(K.Text(call.Detail, 12.5, Th.Secondary, wrap: true));
-        if (call.RiskReasons.Length > 0 || call.Risk is RiskLevel.Dangerous or RiskLevel.Unknown or RiskLevel.Forbidden) col.Add(AiViews.RiskRow(call));
+        if (call.RiskReasons.Length > 0 || call.Risk is RiskLevel.Dangerous or RiskLevel.Unknown or RiskLevel.Forbidden) col.Add(ToolUi.RiskRow(call));
         if (call.ModelReason.Length > 0) col.Add(ReasonRow(call.ModelReason));
         if (call.Image != null) col.Add(Thumb(m, call.Image));
         var outcome = c.Outcome;
@@ -549,7 +549,7 @@ internal static class McpViews
             if (c.Result is { Summary.Length: > 0 } res)
                 col.Add(K.Row(6, K.Icon(res.Ok ? "checkCircle" : "xCircle", 12, res.Ok ? Th.Success : Th.Danger), K.Grow(K.Text(res.Summary, 12, Th.Secondary, wrap: true))));
         }
-        if (col.Count == 0) col.Add(K.Text(AiViews.ToolLabel(call.Tool), 12, Th.Tertiary));
+        if (col.Count == 0) col.Add(K.Text(ToolUi.ToolLabel(call.Tool), 12, Th.Tertiary));
         return K.Col(8, col);
     }
 

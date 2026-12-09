@@ -3,7 +3,7 @@
 //
 //   GalaxyCore   Rust 内核的 Swift 绑定：有内核产物时是 uniffi 生成的 Sources/Generated/galaxy_ffi.swift + Vendor/LemonGalaxyCore.xcframework，
 //                没有时是 Sources/CoreMirror/BridgeMirror.swift（类型逐字相同、对象方法占位，只能配合模拟内核用）。
-//   GalaxyKit    适配层（钥匙串、内核初始化、回调切主线程）、模拟内核、平台无关的逻辑（地址解析、设备树、AI 消息合并、按键编码、画面坐标换算）
+//   GalaxyKit    适配层（钥匙串、内核初始化、回调切主线程）、模拟内核、平台无关的逻辑（地址解析、设备树、按键编码、画面坐标换算）
 //                与界面模型。iOS App（LemonGalaxy.xcodeproj）依赖它；macOS 上可以 swift test。
 //   galaxy-core-smoke  macOS 上跑的真内核冒烟测试：用 xcframework 的 macOS 切片走一遍 GalaxyKit 的适配层。
 //

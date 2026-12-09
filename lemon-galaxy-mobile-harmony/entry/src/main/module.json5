@@ -13,7 +13,17 @@
       { "name": "ohos.permission.GET_NETWORK_INFO" },
       { "name": "ohos.permission.GET_WIFI_INFO" },
       { "name": "ohos.permission.VIBRATE" },
-      { "name": "ohos.permission.ACCESS_BIOMETRIC" }
+      { "name": "ohos.permission.ACCESS_BIOMETRIC" },
+      {
+        "name": "ohos.permission.CAMERA",
+        "reason": "$string:perm_camera_reason",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      },
+      {
+        "name": "ohos.permission.MICROPHONE",
+        "reason": "$string:perm_mic_reason",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      }
     ],
     "abilities": [
       {

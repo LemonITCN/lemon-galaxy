@@ -1,6 +1,6 @@
 [package]
 name = "lemon-galaxy-server"
-description = "LemonGalaxy 服务器：账号、设备、信令、打洞协助、中转、加密库同步、大模型网关、Web 管理后台"
+description = "LemonGalaxy 服务器：账号、设备、信令、打洞协助、中转、加密库同步、Web 管理后台"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

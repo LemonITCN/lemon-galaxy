@@ -48,11 +48,6 @@ pub trait VideoSink: Send + Sync {
     fn on_closed(&self, reason: String);
 }
 
-#[uniffi::export(with_foreign)]
-pub trait AgentListener: Send + Sync {
-    fn on_event(&self, event: AgentEvent);
-}
-
 /// 本机被控的平台能力（macOS Swift / Windows C#）。
 #[uniffi::export(with_foreign)]
 pub trait HostPlatform: Send + Sync {
@@ -68,7 +63,7 @@ pub trait HostPlatform: Send + Sync {
     fn inject(&self, display_id: u32, event: InputEvent);
     fn screenshot(&self, display_id: u32, max_width: u32, max_height: u32) -> Option<ImageData>;
     fn ui_tree(&self, display_id: u32, max_nodes: u32) -> Option<String>;
-    /// AI 应用操作（docs/computer-use.md）：请求 JSON，返回给模型的文字与可选窗口截图；不支持返回 None。
+    /// AI 应用操作（docs/computer-use.md）：请求 JSON，返回给智能体的文字与可选窗口截图；不支持返回 None。
     /// 在后台线程调用，可以阻塞（单次最多约 10 秒）。支持时在 capabilities 里报 "computer_use"。
     fn computer_use(&self, request_json: String) -> Option<ComputerUseReply>;
     fn clipboard_get(&self) -> Option<ClipboardData>;

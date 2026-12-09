@@ -96,7 +96,7 @@ impl g::PeerListener for PeerEvents {
 /// 到一台 LemonGalaxy 设备的会话。
 #[napi]
 pub struct Peer {
-    inner: Arc<g::PeerSession>,
+    pub(crate) inner: Arc<g::PeerSession>,
 }
 
 impl Peer {
@@ -211,6 +211,7 @@ impl Peer {
             last_key_req: Mutex::new(None),
             cursor: Mutex::new((0, 0, true)),
             cursor_pending: AtomicBool::new(false),
+            cursor_shape: Mutex::new(None),
         });
         let mut codecs = vec![g::VideoCodec::H264];
         if crate::decoder::supports_hevc() {
@@ -246,7 +247,7 @@ impl Peer {
 /// SSH 直连会话。
 #[napi]
 pub struct SshPeer {
-    inner: Arc<g::SshSession>,
+    pub(crate) inner: Arc<g::SshSession>,
 }
 
 impl SshPeer {
@@ -463,7 +464,7 @@ struct VideoConfig {
     height: u32,
 }
 
-struct VideoShared {
+pub(crate) struct VideoShared {
     decoder: Arc<Decoder>,
     events: Arc<JsCallback>,
     config: Mutex<Option<VideoConfig>>,
@@ -473,6 +474,8 @@ struct VideoShared {
     cursor: Mutex<(i32, i32, bool)>,
     /// 已通知「光标动了」、ArkTS 还没取：不再重复通知
     cursor_pending: AtomicBool,
+    /// 被控端最新的光标形状（开了 set_cursor_shapes 才有；remote_tools.rs 取）
+    pub(crate) cursor_shape: Mutex<Option<g::CursorShapeInfo>>,
 }
 
 impl VideoShared {
@@ -533,7 +536,11 @@ impl g::VideoSink for VideoEvents {
         }
     }
 
-    fn on_cursor_shape(&self, _shape: g::CursorShapeInfo) {}
+    fn on_cursor_shape(&self, shape: g::CursorShapeInfo) {
+        let id = shape.id;
+        *self.0.cursor_shape.lock() = Some(shape);
+        emit(&self.0.events, serde_json::json!({ "type": "cursorShape", "id": id.to_string() }));
+    }
 
     fn on_closed(&self, reason: String) {
         self.0.decoder.stop();
@@ -551,8 +558,8 @@ pub struct CursorJs {
 /// 一路远程画面与输入。坐标一律是被控屏幕像素。
 #[napi]
 pub struct Display {
-    ch: Arc<g::DisplayChannel>,
-    shared: Arc<VideoShared>,
+    pub(crate) ch: Arc<g::DisplayChannel>,
+    pub(crate) shared: Arc<VideoShared>,
 }
 
 fn button(name: &str) -> g::PointerButton {

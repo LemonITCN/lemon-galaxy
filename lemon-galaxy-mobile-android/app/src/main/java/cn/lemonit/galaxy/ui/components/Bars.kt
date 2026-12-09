@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -410,15 +411,26 @@ val FloatingTabBarInset = TabBarHeight + 10.dp
 
 /** 侧栏里的一项：选中时强调色胶囊底。[compact] 为真时只显示图标和下方小字（横屏手机）。 */
 @Composable
-fun SidebarItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false, selectedIcon: ImageVector = icon) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun SidebarItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    selectedIcon: ImageVector = icon,
+    onLongClick: (() -> Unit)? = null,
+) {
     val c = Galaxy.colors
+    val click = Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick)
     if (compact) {
         Column(
             modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .then(if (selected) Modifier.background(c.accent.copy(alpha = if (c.isDark) 0.24f else 0.14f)) else Modifier)
-                .clickable(onClick = onClick)
+                .then(click)
                 .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -433,7 +445,7 @@ fun SidebarItem(label: String, icon: ImageVector, selected: Boolean, onClick: ()
                 .heightIn(min = 44.dp)
                 .clip(CircleShape)
                 .then(if (selected) Modifier.background(c.accent) else Modifier)
-                .clickable(onClick = onClick)
+                .then(click)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

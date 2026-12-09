@@ -67,7 +67,7 @@ class SshHandle(val hostId: String, val session: SshSessionInterface) {
 }
 
 /**
- * 连接复用：同一台设备的终端、文件、远程桌面、AI 共用一条 PeerSession；SSH 主机同理。
+ * 连接复用：同一台设备的终端、文件、远程桌面共用一条 PeerSession；SSH 主机同理。
  * 连接失败的异常原样抛给调用方显示。
  */
 class ConnectionManager(

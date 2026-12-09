@@ -1,22 +1,10 @@
 package cn.lemonit.galaxy.core.rust
 
 import cn.lemonit.galaxy.core.bridge.ActivityItem
-import cn.lemonit.galaxy.core.bridge.AgentEvent
-import cn.lemonit.galaxy.core.bridge.ContextRef
-import cn.lemonit.galaxy.core.bridge.ContextRefKind
-import cn.lemonit.galaxy.core.bridge.ConversationModel
-import cn.lemonit.galaxy.core.bridge.AgentMessage
-import cn.lemonit.galaxy.core.bridge.AgentTarget
-import cn.lemonit.galaxy.core.bridge.AgentTargetKind
 import cn.lemonit.galaxy.core.bridge.AiMode
-import cn.lemonit.galaxy.core.bridge.AiModel
-import cn.lemonit.galaxy.core.bridge.AiModels
-import cn.lemonit.galaxy.core.bridge.ApprovalDecision
 import cn.lemonit.galaxy.core.bridge.ClientState
 import cn.lemonit.galaxy.core.bridge.ClipboardData
 import cn.lemonit.galaxy.core.bridge.ComboKey
-import cn.lemonit.galaxy.core.bridge.ConversationConfig
-import cn.lemonit.galaxy.core.bridge.ConversationSummary
 import cn.lemonit.galaxy.core.bridge.CoreConfig
 import cn.lemonit.galaxy.core.bridge.CursorShapeInfo
 import cn.lemonit.galaxy.core.bridge.DeviceInfo
@@ -42,15 +30,12 @@ import cn.lemonit.galaxy.core.bridge.Platform
 import cn.lemonit.galaxy.core.bridge.PointerButton
 import cn.lemonit.galaxy.core.bridge.QrScanInfo
 import cn.lemonit.galaxy.core.bridge.RdpTarget
-import cn.lemonit.galaxy.core.bridge.RiskLevel
 import cn.lemonit.galaxy.core.bridge.ServerInfo
 import cn.lemonit.galaxy.core.bridge.SshAuth
 import cn.lemonit.galaxy.core.bridge.RecordingInfo
 import cn.lemonit.galaxy.core.bridge.SshInfo
 import cn.lemonit.galaxy.core.bridge.TerminalOptions
 import cn.lemonit.galaxy.core.bridge.TerminalSessionInfo
-import cn.lemonit.galaxy.core.bridge.ToolCallView
-import cn.lemonit.galaxy.core.bridge.ToolResultView
 import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.TotpSetup
 import cn.lemonit.galaxy.core.bridge.TouchPhase
@@ -60,21 +45,10 @@ import cn.lemonit.galaxy.core.bridge.VaultData
 import cn.lemonit.galaxy.core.bridge.VaultEntry
 import cn.lemonit.galaxy.core.bridge.VideoCodec
 import uniffi.galaxy_ffi.ActivityItem as FActivityItem
-import uniffi.galaxy_ffi.AgentEvent as FAgentEvent
-import uniffi.galaxy_ffi.ContextRef as FContextRef
-import uniffi.galaxy_ffi.ContextRefKind as FContextRefKind
-import uniffi.galaxy_ffi.ConversationModel as FConversationModel
-import uniffi.galaxy_ffi.AgentMessage as FAgentMessage
-import uniffi.galaxy_ffi.AgentTarget as FAgentTarget
-import uniffi.galaxy_ffi.AgentTargetKind as FAgentTargetKind
 import uniffi.galaxy_ffi.AiMode as FAiMode
-import uniffi.galaxy_ffi.AiModels as FAiModels
-import uniffi.galaxy_ffi.ApprovalDecision as FApprovalDecision
 import uniffi.galaxy_ffi.ClientState as FClientState
 import uniffi.galaxy_ffi.ClipboardData as FClipboardData
 import uniffi.galaxy_ffi.ComboKey as FComboKey
-import uniffi.galaxy_ffi.ConversationConfig as FConversationConfig
-import uniffi.galaxy_ffi.ConversationSummary as FConversationSummary
 import uniffi.galaxy_ffi.CoreConfig as FCoreConfig
 import uniffi.galaxy_ffi.CursorShapeInfo as FCursorShapeInfo
 import uniffi.galaxy_ffi.DeviceInfo as FDeviceInfo
@@ -102,14 +76,11 @@ import uniffi.galaxy_ffi.QrScanInfo as FQrScanInfo
 import uniffi.galaxy_ffi.RdpTarget as FRdpTarget
 import uniffi.galaxy_ffi.RecordingInfo as FRecordingInfo
 import uniffi.galaxy_ffi.UpdateInfo as FUpdateInfo
-import uniffi.galaxy_ffi.RiskLevel as FRiskLevel
 import uniffi.galaxy_ffi.ServerInfo as FServerInfo
 import uniffi.galaxy_ffi.SshAuth as FSshAuth
 import uniffi.galaxy_ffi.SshInfo as FSshInfo
 import uniffi.galaxy_ffi.TerminalOptions as FTerminalOptions
 import uniffi.galaxy_ffi.TerminalSessionInfo as FTerminalSessionInfo
-import uniffi.galaxy_ffi.ToolCallView as FToolCallView
-import uniffi.galaxy_ffi.ToolResultView as FToolResultView
 import uniffi.galaxy_ffi.TotpAuthenticator as FTotpAuthenticator
 import uniffi.galaxy_ffi.TotpSetup as FTotpSetup
 import uniffi.galaxy_ffi.TouchPhase as FTouchPhase
@@ -158,8 +129,6 @@ internal fun FVideoCodec.toBridge() = VideoCodec.valueOf(name)
 internal fun VideoCodec.toFfi() = FVideoCodec.valueOf(name)
 internal fun AiMode.toFfi() = FAiMode.valueOf(name)
 internal fun FAiMode.toBridge() = AiMode.valueOf(name)
-internal fun FRiskLevel.toBridge() = RiskLevel.valueOf(name)
-internal fun AgentTargetKind.toFfi() = FAgentTargetKind.valueOf(name)
 internal fun PointerButton.toFfi() = FPointerButton.valueOf(name)
 internal fun TouchPhase.toFfi() = FTouchPhase.valueOf(name)
 internal fun ComboKey.toFfi() = FComboKey.valueOf(name)
@@ -167,7 +136,7 @@ internal fun ComboKey.toFfi() = FComboKey.valueOf(name)
 // ---------- 记录 ----------
 
 internal fun CoreConfig.toFfi() = FCoreConfig(dataDir, cacheDir, logLevel, platform.toFfi(), deviceKind.toFfi(), appVersion, osVersion, hostname, locale)
-internal fun FUserInfo.toBridge() = UserInfo(id, username, displayName, aiEnabled, totpEnabled)
+internal fun FUserInfo.toBridge() = UserInfo(id, username, displayName, totpEnabled)
 internal fun FServerInfo.toBridge() = ServerInfo(address, name, version)
 internal fun FTotpSetup.toBridge() = TotpSetup(secret, otpauthUri)
 internal fun FTotpAuthenticator.toBridge() = TotpAuthenticator(id, name, createdAtMs, lastUsedAtMs)
@@ -261,50 +230,6 @@ internal fun VaultData.toFfi(): FVaultData = when (this) {
 internal fun FVaultEntry.toBridge() = VaultEntry(id, folderId, sort, data.toBridge(), updatedAt)
 internal fun VaultEntry.toFfi() = FVaultEntry(id, folderId, sort, data.toFfi(), updatedAt)
 
-// ---------- AI ----------
+// ---------- 账号活动 ----------
 
-internal fun FAiModels.toBridge() = AiModels(enabled, maxMode.toBridge(), items.map { AiModel(it.providerId, it.providerName, it.id, it.name, it.vision, it.tools, it.contextLength) })
-internal fun AgentTarget.toFfi() = FAgentTarget(kind.toFfi(), id)
-internal fun ConversationConfig.toFfi() = FConversationConfig(providerId, modelId, targets.map { it.toFfi() }, mode.toFfi(), planFirst, trustMinutes, title)
-internal fun FAgentTarget.toBridge() = AgentTarget(AgentTargetKind.valueOf(kind.name), id)
-internal fun FConversationConfig.toBridge() = ConversationConfig(providerId, modelId, targets.map { it.toBridge() }, mode.toBridge(), planFirst, trustMinutes, title)
-internal fun FConversationSummary.toBridge() = ConversationSummary(id, title, modelId, targetNames, updatedAt, config?.toBridge())
-internal fun FConversationModel.toBridge() = ConversationModel(providerId, modelId)
-
-internal fun ContextRefKind.toFfi() = FContextRefKind.valueOf(name)
-internal fun FContextRefKind.toBridge() = ContextRefKind.valueOf(name)
-internal fun ContextRef.toFfi() = FContextRef(kind.toFfi(), targetId, id, label)
-internal fun FContextRef.toBridge() = ContextRef(kind.toBridge(), targetId, id, label)
 internal fun FActivityItem.toBridge() = ActivityItem(at, action, actorName, targetType, targetId, targetName, ip, detail)
-
-internal fun ApprovalDecision.toFfi(): FApprovalDecision = when (this) {
-    ApprovalDecision.AllowOnce -> FApprovalDecision.AllowOnce
-    ApprovalDecision.AllowSimilar -> FApprovalDecision.AllowSimilar
-    is ApprovalDecision.Deny -> FApprovalDecision.Deny(reason)
-    is ApprovalDecision.EditAndRun -> FApprovalDecision.EditAndRun(command)
-}
-
-internal fun FToolCallView.toBridge() = ToolCallView(callId, tool, targetId, targetName, summary, detail, risk.toBridge(), riskReasons, modelReason, image?.toBridge())
-internal fun FToolResultView.toBridge() = ToolResultView(ok, summary, output, image?.toBridge(), denied)
-
-internal fun FAgentEvent.toBridge(): AgentEvent = when (this) {
-    is FAgentEvent.AssistantDelta -> AgentEvent.AssistantDelta(messageId, text)
-    is FAgentEvent.AssistantDone -> AgentEvent.AssistantDone(messageId)
-    is FAgentEvent.Thinking -> AgentEvent.Thinking(messageId, text)
-    is FAgentEvent.ToolProposed -> AgentEvent.ToolProposed(call.toBridge(), needsApproval)
-    is FAgentEvent.ToolStarted -> AgentEvent.ToolStarted(callId)
-    is FAgentEvent.ToolOutput -> AgentEvent.ToolOutput(callId, text)
-    is FAgentEvent.ToolFinished -> AgentEvent.ToolFinished(callId, result.toBridge())
-    is FAgentEvent.AskUser -> AgentEvent.AskUser(questionId, question, options)
-    is FAgentEvent.SecretRequested -> AgentEvent.SecretRequested(requestId, prompt, targetId)
-    is FAgentEvent.Usage -> AgentEvent.Usage(promptTokens, completionTokens)
-    is FAgentEvent.Status -> AgentEvent.Status(running, step)
-    is FAgentEvent.ModeChanged -> AgentEvent.ModeChanged(mode.toBridge(), effective.toBridge(), untilMs)
-    is FAgentEvent.Error -> AgentEvent.Error(message)
-}
-
-internal fun FAgentMessage.toBridge(): AgentMessage = when (this) {
-    is FAgentMessage.User -> AgentMessage.User(text, refs.map { it.toBridge() })
-    is FAgentMessage.Assistant -> AgentMessage.Assistant(id, text, thinking)
-    is FAgentMessage.Tool -> AgentMessage.Tool(call.toBridge(), result?.toBridge())
-}

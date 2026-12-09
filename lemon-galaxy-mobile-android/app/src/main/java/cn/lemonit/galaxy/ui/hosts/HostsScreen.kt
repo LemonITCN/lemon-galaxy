@@ -53,6 +53,7 @@ import cn.lemonit.galaxy.ui.components.ActivityIndicator
 import cn.lemonit.galaxy.ui.components.BarIcon
 import cn.lemonit.galaxy.ui.components.ButtonSize
 import cn.lemonit.galaxy.ui.components.ButtonStyle
+import cn.lemonit.galaxy.ui.components.CircleIconButton
 import cn.lemonit.galaxy.ui.components.EmptyState
 import cn.lemonit.galaxy.ui.components.FilterPill
 import cn.lemonit.galaxy.ui.components.GlassGroup
@@ -124,6 +125,7 @@ interface HostsActions {
 
     /** RDP 转发：停止一条 / 全部停止。 */
     fun onRdpStop(id: String) = Unit
+    fun onRdpReopen(id: String) = Unit
     fun onRdpStopAll() = Unit
 }
 
@@ -207,12 +209,15 @@ private fun VaultMenu(onOpen: (VaultKind) -> Unit) {
  * 点条目、左滑删除与原来设备与主机页里的分段一样。
  */
 @Composable
-fun VaultScreen(kind: VaultKind, data: HostsData, actions: HostsActions, onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
+fun VaultScreen(kind: VaultKind, data: HostsData, actions: HostsActions, onBack: (() -> Unit)?, modifier: Modifier = Modifier, refreshing: Boolean = false) {
     var query by rememberSaveable { mutableStateOf("") }
     LargeTitlePage(
         title = stringResource(kind.title),
         modifier = modifier,
         onBack = onBack,
+        // 下拉刷新（与 iOS 端一致）
+        refreshing = refreshing,
+        onRefresh = actions::onRefresh,
         actions = {
             when (kind) {
                 VaultKind.CREDENTIALS -> GlassGroup { BarIcon(Glyphs.Plus, stringResource(R.string.add_credential), { actions.onAdd(AddKind.CREDENTIAL) }) }
@@ -342,6 +347,9 @@ private fun RdpForwardsSection(forwards: List<RdpForward>, actions: HostsActions
                 subtitleStyle = Galaxy.type.footnote.copy(fontFamily = FontFamily.Monospace),
                 leading = { PlatformBadge(Lucide.ArrowLeftRight, c.blue) },
                 trailing = {
+                    // 重新打开 Windows App（沿用同一个转发端口，与 iOS 端一致）
+                    CircleIconButton(Lucide.ExternalLink, stringResource(R.string.rdp_open_windows_app), { actions.onRdpReopen(f.id) }, size = 32.dp, iconSize = 15.dp, tint = c.accent)
+                    Spacer(Modifier.width(8.dp))
                     IosButton(stringResource(R.string.rdp_bar_stop), { actions.onRdpStop(f.id) }, style = ButtonStyle.DestructiveGray, size = ButtonSize.Small, fullWidth = false)
                 },
             )
@@ -445,7 +453,9 @@ private fun HostRowWithMenu(
                 SwipeAction(stringResource(R.string.edit), Lucide.Pencil, c.accent) { actions.onItemAction(item, HostAction.EDIT) },
             ),
         ) {
-            ItemRow(item, depth, path, selected = selected, upgrade = upgrade, onLongClick = { menu = true }) { actions.onItem(item) }
+            // SSH 行多一行连接路径（直连 / 经设备 X / 经 SSH 主机 Y，与 iOS 端一致）
+            val via = (item as? HostItem.Ssh)?.let { sshViaText(data, it.host, null) }
+            ItemRow(item, depth, path, selected = selected, upgrade = upgrade, via = via, onLongClick = { menu = true }) { actions.onItem(item) }
         }
         IosMenu(menu, onDismissRequest = { menu = false }) {
             ItemMenuItems(item, data) { a ->
@@ -465,7 +475,6 @@ private fun ItemMenuItems(item: HostItem, data: HostsData, onAction: (HostAction
                 if (item.hasDisplay()) IosMenuItem(stringResource(R.string.action_remote_desktop), { onAction(HostAction.REMOTE) }, icon = Lucide.Monitor)
                 IosMenuItem(stringResource(R.string.action_terminal), { onAction(HostAction.TERMINAL) }, icon = Lucide.SquareTerminal)
                 IosMenuItem(stringResource(R.string.action_files), { onAction(HostAction.FILES) }, icon = Lucide.Folder)
-                IosMenuItem(stringResource(R.string.action_ai), { onAction(HostAction.AI) }, icon = Lucide.Sparkles)
             } else if (data.canWake(item.device.id)) {
                 IosMenuItem(stringResource(R.string.action_wake), { onAction(HostAction.WAKE) }, icon = Lucide.Power)
             }
@@ -473,7 +482,6 @@ private fun ItemMenuItems(item: HostItem, data: HostsData, onAction: (HostAction
         is HostItem.Ssh -> {
             IosMenuItem(stringResource(R.string.action_terminal), { onAction(HostAction.TERMINAL) }, icon = Lucide.SquareTerminal)
             IosMenuItem(stringResource(R.string.action_files), { onAction(HostAction.FILES) }, icon = Lucide.Folder)
-            IosMenuItem(stringResource(R.string.action_ai), { onAction(HostAction.AI) }, icon = Lucide.Sparkles)
         }
         is HostItem.Rdp -> IosMenuItem(stringResource(R.string.action_remote_desktop), { onAction(HostAction.REMOTE) }, icon = Lucide.Monitor)
     }
@@ -528,6 +536,7 @@ fun ItemRow(
     path: String?,
     selected: Boolean = false,
     upgrade: DeviceUpgrade? = null,
+    via: String? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -575,6 +584,13 @@ fun ItemRow(
                         overflow = TextOverflow.Ellipsis,
                         fontFamily = if (item is HostItem.Device) null else FontFamily.Monospace,
                     )
+                }
+                if (via != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 1.dp)) {
+                        Icon(Lucide.Route, null, tint = c.tertiaryLabel, modifier = Modifier.size(11.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(via, style = Galaxy.type.caption2, color = c.tertiaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 if (path != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 1.dp)) {
@@ -725,14 +741,19 @@ private fun KnownHostsList(data: HostsData, query: String, actions: HostsActions
         stringResource(R.string.known_hosts_info), stringResource(R.string.known_hosts_forget), actions,
     ) { e, _ ->
         val d = e.data as VaultData.KnownHost
+        // 指纹可以选中复制（与 iOS 端一致）
         ListRow(
             if (d.port.toInt() == 22) d.host else "${d.host}:${d.port}",
-            subtitle = d.keyType + "\n" + d.fingerprint,
+            subtitle = d.keyType,
             subtitleStyle = Galaxy.type.caption1.copy(fontFamily = FontFamily.Monospace),
-            subtitleMaxLines = 3,
             leading = { PlatformBadge(Lucide.ShieldCheck, c.green) },
             leadingWidth = 34.dp,
             minHeight = 60.dp,
+            belowSubtitle = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(d.fingerprint, style = Galaxy.type.caption1.copy(fontFamily = FontFamily.Monospace), color = c.secondaryLabel, maxLines = 3)
+                }
+            },
         )
     }
 }

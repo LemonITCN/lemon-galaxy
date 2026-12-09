@@ -443,7 +443,6 @@ struct HostContextMenu: View {
                 }
                 Button(loc("connect.terminal")) { app.openTerminalAsking(deviceId: id) }
                 Button(loc("connect.files")) { app.openSFTP(deviceId: id) }
-                Button(loc("connect.ai")) { app.openAI(targets: [AgentTarget(kind: .device, id: id)]) }
                 Divider()
             }
             Button(loc("hosts.edit")) { app.selection = node.id; app.editing = .device(node.deviceId ?? "") }
@@ -452,7 +451,6 @@ struct HostContextMenu: View {
         case .ssh:
             Button(loc("connect.terminal")) { app.openTerminal(sshHostId: node.id) }
             Button(loc("connect.sftp")) { app.openSFTP(sshHostId: node.id) }
-            Button(loc("connect.ai")) { app.openAI(targets: [AgentTarget(kind: .sshHost, id: node.id)]) }.disabled(!(app.user?.aiEnabled ?? false))
             Divider()
             Button(loc("hosts.edit")) { app.selection = node.id; app.editing = .vault(node.id) }
             Button(loc("hosts.rename")) { app.renamingId = node.id }

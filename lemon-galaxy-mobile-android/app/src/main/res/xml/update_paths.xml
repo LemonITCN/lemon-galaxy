@@ -8,6 +8,9 @@
     <files-path name="recordings_internal" path="Recordings/" />
     <!-- 文件浏览器「分享」：先下载到缓存目录的 shared/ 再交给系统分享（TransferManager.shareFile） -->
     <cache-path name="shared" path="shared/" />
+    <!-- 文件浏览器「下载」：下到应用专属的 Download/（取不到外部存储时退回内部 Downloads/），传输页导出或分享（TransferManager.download） -->
+    <external-files-path name="downloads" path="Download/" />
+    <files-path name="downloads_internal" path="Downloads/" />
     <!-- 设置 - 关于 - 导出内核日志（CoreProvider 的数据目录 files/core 下 logs/core.log） -->
     <files-path name="core_logs" path="core/logs/" />
 </paths>

@@ -8,7 +8,6 @@ import CredentialModal from '@/components/CredentialModal.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { t } from '@/locales'
 import { dateTime, fromNow, initials } from '@/utils/format'
-import { aiModeLabel, aiModeTone } from '@/utils/labels'
 import UserActionsHost from './UserActionsHost.vue'
 import UserFormModal from './UserFormModal.vue'
 import { userMenuItems, userStatusTags, type UserAction } from './userStatus'
@@ -63,7 +62,6 @@ const columns = computed(() => [
   { title: t('users.colUser'), key: 'user' },
   { title: t('users.colStatus'), key: 'status', width: 200 },
   { title: t('users.colDevices'), key: 'devices', width: 110 },
-  { title: t('users.colAi'), key: 'ai', width: 160 },
   { title: t('users.colLastLogin'), key: 'login', width: 120 },
   { title: t('users.colCreated'), key: 'created', width: 160 },
   { title: '', key: 'actions', width: 84, align: 'right' as const, fixed: 'right' as const },
@@ -152,15 +150,6 @@ function customRow(record: User) {
               <i class="dot" :class="{ on: record.online_device_count > 0 }" />
               {{ t('users.devicesOnline', { online: record.online_device_count, total: record.device_count }) }}
             </span>
-          </template>
-          <template v-else-if="column.key === 'ai'">
-            <StatusBadge
-              v-if="record.ai_enabled"
-              :tone="aiModeTone[record.ai_max_mode as keyof typeof aiModeTone]"
-              :text="aiModeLabel(record.ai_max_mode)"
-              :dot="false"
-            />
-            <span v-else class="muted">{{ t('users.aiOff') }}</span>
           </template>
           <template v-else-if="column.key === 'login'">
             <a-tooltip v-if="record.last_login_at" :title="dateTime(record.last_login_at, true)">

@@ -47,6 +47,13 @@ import cn.lemonit.galaxy.ui.components.IosButton
 import cn.lemonit.galaxy.ui.components.IosSheet
 import cn.lemonit.galaxy.ui.components.ListRow
 import cn.lemonit.galaxy.ui.components.PageMargin
+import cn.lemonit.galaxy.app.userMessage
+import cn.lemonit.galaxy.ui.components.ConfirmDialog
+import cn.lemonit.galaxy.ui.components.InfoButton
+import cn.lemonit.galaxy.ui.components.IconRowInset
+import cn.lemonit.galaxy.ui.components.separatorInset
+import cn.lemonit.galaxy.ui.components.SwipeActionsRow
+import cn.lemonit.galaxy.ui.components.SwipeAction
 import cn.lemonit.galaxy.ui.components.relativeTime
 import cn.lemonit.galaxy.ui.icons.Glyphs
 import cn.lemonit.galaxy.ui.icons.Lucide
@@ -150,6 +157,21 @@ private fun sessionViews(container: AppContainer): List<SessionView> {
     val remotes = hub.remoteOrder.map { id -> SessionView(SessionKey.Remote(id), data.deviceName(id), null, Lucide.Monitor, true) }
     return remotes + terminals
 }
+
+/** 终端顶栏标题菜单的会话列表：点一项就地切到那个会话（替换当前终端页，与 iOS 端一致）。 */
+@Composable
+fun terminalSessionChoices(container: AppContainer, nav: Navigator, currentTabId: Long?): List<cn.lemonit.galaxy.ui.terminal.SessionChoice> =
+    sessionViews(container).map { v ->
+        cn.lemonit.galaxy.ui.terminal.SessionChoice(v.title, v.icon, v.key == currentTabId?.let { SessionKey.Terminal(it) }) {
+            when (val k = v.key) {
+                is SessionKey.Terminal -> openSession(container, nav, k)
+                is SessionKey.Remote -> {
+                    val r = Route.Remote(k.deviceId)
+                    if (nav.top is Route.Terminal) nav.replace(r) else nav.push(r)
+                }
+            }
+        }
+    }
 
 /** 打开某个会话（压栈进终端或远程桌面）。 */
 fun openSession(container: AppContainer, nav: Navigator, key: SessionKey) {
@@ -272,16 +294,24 @@ fun SidebarSessions(container: AppContainer, nav: Navigator, compact: Boolean) {
     } else {
         Spacer(Modifier.size(10.dp))
     }
+    // 右栏正显示的终端会话是选中态（与 iOS 端一致）；长按弹菜单关闭
+    val activeTerminal by container.terminals.active.collectAsState()
+    val shownKey: SessionKey? = when (val t = nav.top) {
+        is Route.Terminal -> activeTerminal?.let { SessionKey.Terminal(it) }
+        is Route.Remote -> SessionKey.Remote(t.deviceId)
+        else -> null
+    }
     views.forEach { v ->
         var menu by androidx.compose.runtime.remember { mutableStateOf(false) }
         Box {
             cn.lemonit.galaxy.ui.components.SidebarItem(
                 label = v.title,
                 icon = v.icon,
-                selected = false,
+                selected = v.key == shownKey,
                 onClick = { openSession(container, nav, v.key) },
                 compact = compact,
                 modifier = Modifier,
+                onLongClick = { menu = true },
             )
             cn.lemonit.galaxy.ui.components.IosMenu(menu, onDismissRequest = { menu = false }) {
                 cn.lemonit.galaxy.ui.components.IosMenuItem(stringResource(R.string.close), {
@@ -293,27 +323,44 @@ fun SidebarSessions(container: AppContainer, nav: Navigator, compact: Boolean) {
     }
 }
 
-/** 接续面板：列出那台设备上保留的终端会话，点一个接续，或新开一个。 */
+/**
+ * 接续面板：列出那台设备上保留的终端会话（副标题带创建时间），点一个接续，或新开一个。
+ * 组头 i 说明会话保留；左滑结束会话（要确认，结束后从列表去掉，与 iOS 端一致）。
+ */
 @Composable
 fun ResumeSheetHost(container: AppContainer, nav: Navigator) {
     val req = container.sessions.resume ?: return
     val c = Galaxy.colors
     val dismiss = { container.sessions.resume = null }
+    var killing by androidx.compose.runtime.remember { mutableStateOf<TerminalSessionInfo?>(null) }
     IosSheet(onDismissRequest = dismiss, title = stringResource(R.string.terminal_resume_title)) {
         Column(Modifier.padding(top = 6.dp, bottom = 8.dp)) {
-            GroupedSection(header = stringResource(R.string.terminal_remote_sessions, container.hosts.data.value.deviceName(req.target.deviceId))) {
+            GroupedSection(
+                header = stringResource(R.string.terminal_remote_sessions, container.hosts.data.value.deviceName(req.target.deviceId)),
+                headerTrailing = { InfoButton(stringResource(R.string.terminal_sessions_info), size = 15.dp) },
+            ) {
+                if (req.sessions.isEmpty()) {
+                    ListRow(stringResource(R.string.terminal_no_remote_sessions), titleColor = c.secondaryLabel)
+                }
                 req.sessions.forEach { s ->
-                    ListRow(
-                        s.title.ifBlank { s.id.take(8) },
-                        subtitle = if (s.attached) stringResource(R.string.terminal_attached_elsewhere) else relativeTime(s.createdAt),
-                        icon = Lucide.SquareTerminal, iconBackground = c.green,
-                        onClick = {
-                            dismiss()
-                            container.terminals.open(req.target, attachId = s.id)
-                            nav.push(Route.Terminal(req.target))
-                        },
-                        trailing = { Text(stringResource(R.string.terminal_attach), style = Galaxy.type.body, color = c.accent) },
-                    )
+                    androidx.compose.runtime.key(s.id) {
+                        SwipeActionsRow(
+                            modifier = Modifier.separatorInset(IconRowInset),
+                            trailing = listOf(SwipeAction(stringResource(R.string.terminal_kill), Lucide.CircleX, c.red) { killing = s }),
+                        ) {
+                            ListRow(
+                                s.title.ifBlank { s.id.take(8) },
+                                subtitle = if (s.attached) stringResource(R.string.terminal_attached_elsewhere) else relativeTime(s.createdAt),
+                                icon = Lucide.SquareTerminal, iconBackground = c.green,
+                                onClick = {
+                                    dismiss()
+                                    container.terminals.open(req.target, attachId = s.id)
+                                    nav.push(Route.Terminal(req.target))
+                                },
+                                trailing = { Text(stringResource(R.string.terminal_attach), style = Galaxy.type.body, color = c.accent) },
+                            )
+                        }
+                    }
                 }
             }
             IosButton(
@@ -328,5 +375,24 @@ fun ResumeSheetHost(container: AppContainer, nav: Navigator) {
                 modifier = Modifier.padding(horizontal = PageMargin).heightIn(min = 50.dp),
             )
         }
+    }
+    killing?.let { s ->
+        ConfirmDialog(
+            title = stringResource(R.string.terminal_kill_title),
+            message = stringResource(R.string.terminal_kill_message),
+            confirmText = stringResource(R.string.terminal_kill),
+            destructive = true,
+            onConfirm = {
+                container.scope.launch {
+                    try {
+                        container.terminals.killRemote(req.target, s.id)
+                    } catch (e: Exception) {
+                        e.userMessage().takeIf { it.isNotEmpty() }?.let(container::toastError)
+                    }
+                    container.sessions.resume?.let { r -> container.sessions.resume = r.copy(sessions = r.sessions.filter { it.id != s.id }) }
+                }
+            },
+            onDismiss = { killing = null },
+        )
     }
 }

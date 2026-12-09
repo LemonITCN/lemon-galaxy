@@ -42,7 +42,7 @@ internal static class Shell
         var middle = new Region(() =>
         {
             if (!ListVisible()) return null;
-            var col = new Grid { Width = app.Section == NavSection.Ai ? AiViews.ListWidth : 284, Background = Th.List };
+            var col = new Grid { Width = 284, Background = Th.List };
             col.Children.Add(MiddleFor(app));
             // 用 DockPanel 让中间列撑满整个高度（Flex 横排会把内容短的列垂直居中）
             var dock = new DockPanel();
@@ -71,7 +71,6 @@ internal static class Shell
     private static FrameworkElement MiddleFor(AppModel app) => app.Section switch
     {
         NavSection.Hosts => HostsViews.Middle(app),
-        NavSection.Ai => AiViews.Middle(app),
         NavSection.Mcp => McpViews.Middle(app),
         NavSection.Forwards => ForwardViews.Middle(app),
         NavSection.Snippets => SnippetViews.Middle(app),
@@ -127,7 +126,6 @@ internal static class Shell
     private static FrameworkElement HomeFor(AppModel app) => app.Section switch
     {
         NavSection.Hosts => HostsViews.Home(app),
-        NavSection.Ai => AiViews.Home(app),
         NavSection.Mcp => McpViews.Home(app),
         NavSection.Forwards => ForwardViews.Home(app),
         NavSection.Snippets => SnippetViews.Home(app),
@@ -138,7 +136,6 @@ internal static class Shell
     public static string SectionIcon(NavSection s) => s switch
     {
         NavSection.Hosts => "server",
-        NavSection.Ai => "sparkles",
         NavSection.Mcp => "plug",
         NavSection.Forwards => "forward",
         NavSection.Snippets => "code",
@@ -149,7 +146,6 @@ internal static class Shell
     public static string SectionKey(NavSection s) => "nav." + s switch
     {
         NavSection.Hosts => "hosts",
-        NavSection.Ai => "ai",
         NavSection.Mcp => "mcp",
         NavSection.Forwards => "forwards",
         NavSection.Snippets => "snippets",

@@ -1,4 +1,5 @@
 import { theme, Density } from '../theme/Theme';
+import { Glyphs } from '../theme/Lucide';
 
 /**
  * Lucide 线描图标（theme/Lucide.ets 的 24×24 路径）。Shape 的视口按 px 换算：路径坐标是 px，
@@ -62,7 +63,7 @@ export struct IconTile {
     }
     .width(this.iconSize)
     .height(this.iconSize)
-    .borderRadius(this.iconSize * 0.27)
+    .borderRadius(this.iconSize * 0.26)
     .backgroundColor(this.color)
   }
 }
@@ -72,6 +73,6 @@ export struct Chevron {
   @Param color: ResourceColor | undefined = undefined;
 
   build() {
-    Icon({ d: 'M9 18l6-6-6-6', iconSize: 15, weight: 2.6, color: this.color ?? theme.c.tertiaryLabel })
+    Icon({ d: Glyphs.chevronRight, iconSize: 14, weight: Glyphs.chevronRightWeight, color: this.color ?? theme.c.tertiaryLabel })
   }
 }

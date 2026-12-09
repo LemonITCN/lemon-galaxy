@@ -1,6 +1,9 @@
 package cn.lemonit.galaxy.ui.qr
 
 import android.Manifest
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -69,6 +73,7 @@ fun QrScanRoute(container: AppContainer, nav: Navigator) {
     // 扫到登录二维码、正在向服务器读取（相机上叠转圈，期间不再处理别的帧）
     var lookingUp by remember { mutableStateOf<String?>(null) }
     val scan = remember { ScanMemory() }
+    val view = LocalView.current
     // 提示显示一会儿就收起，期间接着扫（对着同一个码会再次出现）
     LaunchedEffect(message) {
         if (message != null) {
@@ -86,6 +91,7 @@ fun QrScanRoute(container: AppContainer, nav: Navigator) {
                 nav.replace(Route.QrConfirm)
             }
             is QrConfirmState.Failed -> {
+                qrHaptic(view, success = false)
                 val text = qrProblemText(context.resources, s.problem)
                 // 码本身有问题：记下来不再问；网络等问题过一会儿允许再扫同一个码
                 if (s.problem.badCode) scan.badCodes[code] = text else scan.retryAt[code] = System.currentTimeMillis() + RETRY_MS
@@ -113,10 +119,15 @@ fun QrScanRoute(container: AppContainer, nav: Navigator) {
                     if (lookingUp != null || scan.navigated) return@CameraPreview
                     val code = QrLink.normalized(text)
                     when {
-                        code == null -> if (message == null) message = notOurs
+                        code == null -> {
+                            // 不是登录码：同一个码只震一次（与 iOS 端一致）
+                            if (scan.notOurs.add(text)) qrHaptic(view, success = false)
+                            if (message == null) message = notOurs
+                        }
                         scan.badCodes[code] != null -> if (message == null) message = scan.badCodes[code]
                         (scan.retryAt[code] ?: 0L) > System.currentTimeMillis() -> Unit
                         else -> {
+                            qrHaptic(view, success = true)
                             message = null
                             lookingUp = code
                             scan.token = container.qr.inspect(code)
@@ -132,6 +143,7 @@ fun QrScanRoute(container: AppContainer, nav: Navigator) {
 /** 扫码页记下的码：不能用的（原因文字）、稍后再试的（时间），以及是否已经进了确认页。 */
 private class ScanMemory {
     val badCodes = HashMap<String, String>()
+    val notOurs = HashSet<String>()
     val retryAt = HashMap<String, Long>()
     var navigated = false
 
@@ -141,9 +153,19 @@ private class ScanMemory {
 
 private const val RETRY_MS = 4_000L
 
+/** 扫码成功 / 失败时震一下（与 iOS 端一致）；系统关了触感反馈就不震。 */
+private fun qrHaptic(view: View, success: Boolean) {
+    val type = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> if (success) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT
+        else -> if (success) HapticFeedbackConstants.KEYBOARD_TAP else HapticFeedbackConstants.LONG_PRESS
+    }
+    view.performHapticFeedback(type)
+}
+
 /** 确认页：确认 / 取消后提示并返回；返回键等同取消。 */
 @Composable
 fun QrConfirmRoute(container: AppContainer, nav: Navigator) {
+    val view = LocalView.current
     val state by container.qr.state.collectAsState()
     val user by container.account.user.collectAsState()
     val approved = stringResource(R.string.qr_approved)
@@ -159,6 +181,7 @@ fun QrConfirmRoute(container: AppContainer, nav: Navigator) {
         account = user,
         onApprove = {
             container.qr.approve {
+                qrHaptic(view, success = true)
                 container.toast(approved)
                 if (nav.top == Route.QrConfirm) nav.pop()
             }

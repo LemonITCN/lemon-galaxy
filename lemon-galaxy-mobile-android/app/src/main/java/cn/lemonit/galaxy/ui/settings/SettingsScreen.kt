@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.lemonit.galaxy.R
+import cn.lemonit.galaxy.app.BiometricStatus
 import cn.lemonit.galaxy.app.PermissionState
 import cn.lemonit.galaxy.app.PermissionStatus
 import cn.lemonit.galaxy.app.SettingsPage
@@ -51,7 +52,6 @@ import cn.lemonit.galaxy.core.bridge.TotpAuthenticator
 import cn.lemonit.galaxy.core.bridge.UserInfo
 import cn.lemonit.galaxy.data.AppLanguage
 import cn.lemonit.galaxy.data.Prefs
-import cn.lemonit.galaxy.ui.ai.modeLabel
 import cn.lemonit.galaxy.ui.components.BadgeDot
 import cn.lemonit.galaxy.ui.components.Chevron
 import cn.lemonit.galaxy.ui.components.GroupedSection
@@ -93,6 +93,9 @@ interface SettingsActions {
     /** 系统权限：没授权时申请或跳系统设置。 */
     fun onPermission(permission: PermissionState) = Unit
 
+    /** 系统权限 - 面容 / 指纹未设置：去系统设置录入。 */
+    fun onBiometricSettings() = Unit
+
     /** 关于 - 导出内核日志（交给系统分享）。 */
     fun onExportLog() = Unit
 
@@ -124,6 +127,8 @@ data class SettingsModel(
     val clientState: ClientState = ClientState.ONLINE,
     val update: UpdateState = UpdateState.Idle,
     val permissions: List<PermissionState> = emptyList(),
+    /** 系统权限里「面容 / 指纹」一行的状态 */
+    val biometricStatus: BiometricStatus = BiometricStatus.UNSUPPORTED,
     val canExportLog: Boolean = false,
     val totpList: TotpListState = TotpListState.Loading,
     /** 进行中的传输个数（首页「传输记录」一行显示） */
@@ -156,7 +161,6 @@ fun SettingsPage.titleRes(): Int = when (this) {
     SettingsPage.TERMINAL -> R.string.settings_terminal
     SettingsPage.LANGUAGE -> R.string.settings_language
     SettingsPage.REMOTE -> R.string.settings_remote_desktop
-    SettingsPage.AI -> R.string.settings_ai_assistant
     SettingsPage.PRIVACY -> R.string.settings_privacy_permissions
     SettingsPage.ABOUT -> R.string.settings_about_app
 }
@@ -166,7 +170,7 @@ fun SettingsPage.titleRes(): Int = when (this) {
 private fun graphiteTile(): Color = if (Galaxy.colors.isDark) Galaxy.colors.gray2 else Palette.GRAPHITE.lightAccent
 
 /**
- * 设置首页：三个分区——账号（账号卡 + 账号与安全）、通用（外观 / 终端 / 语言 / 远程桌面 / AI 助手）、
+ * 设置首页：三个分区——账号（账号卡 + 账号与安全）、通用（外观 / 终端 / 语言 / 远程桌面）、
  * 隐私文件与关于（隐私与权限 / 传输记录 / 关于）；每行是彩色图标块 + 标题 + 当前值摘要 + 箭头，点进二级页。
  * [selected] 是平板右栏正在显示的二级页（那一行高亮）；手机上为空。
  */
@@ -186,7 +190,7 @@ fun SettingsHomeScreen(model: SettingsModel, actions: SettingsActions, selected:
                 )
             }
         }
-        // 通用偏好：外观、终端、语言、远程桌面、AI 助手
+        // 通用偏好：外观、终端、语言、远程桌面
         item("group_general") {
             GroupedSection(header = stringResource(R.string.settings_general)) {
                 PageRow(SettingsPage.APPEARANCE, Lucide.Paintbrush, c.indigo, selected, actions) {
@@ -206,7 +210,6 @@ fun SettingsHomeScreen(model: SettingsModel, actions: SettingsActions, selected:
                     SettingsPage.REMOTE, Lucide.Monitor, c.orange, selected, actions,
                     value = stringResource(prefs.defaultQuality.label) + " · " + stringResource(if (prefs.remoteMouseMode) R.string.rd_mode_mouse else R.string.rd_mode_touch),
                 )
-                PageRow(SettingsPage.AI, Lucide.Sparkles, c.purple, selected, actions, value = stringResource(modeLabel(prefs.defaultAiMode)))
             }
         }
         // 隐私与权限、传输记录、关于

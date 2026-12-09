@@ -14,7 +14,7 @@ struct RecordingSavedAlert: ViewModifier {
             .alert(loc("remote.recordSaved"), isPresented: shown, presenting: session.savedRecording) { rec in
                 Button(loc("common.share")) { share = rec }
                 Button(loc("remote.saveToPhotos")) { RecordingExport.saveToPhotos(rec.urls, app: app) }
-                Button(loc("common.ok"), role: .cancel) {}
+                Button(loc("common.done"), role: .cancel) {}
             } message: { rec in
                 Text(message(rec))
             }
@@ -29,7 +29,9 @@ struct RecordingSavedAlert: ViewModifier {
 
     private func message(_ rec: SavedRecording) -> String {
         let length: String = Fmt.elapsed(Int(rec.durationMs / 1000))
-        return loc("remote.recordSavedMessage", length, Fmt.bytes(rec.bytes))
+        let base = loc("remote.recordSavedMessage", length, Fmt.bytes(rec.bytes))
+        // 分了几个文件时说明一句（与安卓一致）
+        return rec.parts > 1 ? base + "\n" + loc("remote.recordParts", rec.parts) : base
     }
 }
 

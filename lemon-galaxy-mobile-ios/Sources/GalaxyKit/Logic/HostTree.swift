@@ -1,6 +1,6 @@
 import Foundation
 
-/// 设备列表 + 加密库：主机页、AI 目标选择、文件页共用的只读视图。
+/// 设备列表 + 加密库：主机页、文件页共用的只读视图。
 public struct HostsData {
     public var devices: [DeviceInfo]
     public var vault: [VaultEntry]
@@ -31,13 +31,6 @@ public struct HostsData {
     public func sshLabel(_ id: String) -> String {
         if let e = entry(id), case .sshHost(let label, _, _, _, _, _, _, _, _, _, _) = e.data { return label }
         return id
-    }
-
-    public func targetName(_ t: AgentTarget) -> String {
-        switch t.kind {
-        case .device: return deviceName(t.id)
-        case .sshHost: return sshLabel(t.id)
-        }
     }
 
     public func folderName(_ id: String) -> String? {
@@ -178,15 +171,6 @@ public enum HostItem: Identifiable {
         switch self {
         case .device(_, let m): return m
         case .ssh(let e), .rdp(let e): return e
-        }
-    }
-
-    /// 列表条目 → AI 对话目标（RDP 主机不行）
-    public var agentTarget: AgentTarget? {
-        switch self {
-        case .device(let d, _): return AgentTarget(kind: .device, id: d.id)
-        case .ssh(let e): return AgentTarget(kind: .sshHost, id: e.id)
-        case .rdp: return nil
         }
     }
 }

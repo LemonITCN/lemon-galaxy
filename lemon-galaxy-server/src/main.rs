@@ -8,7 +8,6 @@
 #[cfg(windows)]
 mod console_utf8;
 mod admin;
-mod ai;
 mod audit;
 mod auth;
 mod client;
@@ -109,11 +108,6 @@ enum Cmd {
         #[command(subcommand)]
         cmd: UserCmd,
     },
-    /// 大模型供应商（通常在 Web 后台管理）
-    Ai {
-        #[command(subcommand)]
-        cmd: AiCmd,
-    },
     /// 作为中转节点（从服务器）加入主服务器：只做中转与打洞的地址探测，账号与设备都在主服务器。
     /// 主服务器地址要带指纹（主服务器上 info 显示的整串），加入码在主服务器后台「中转节点」或 `node invite` 生成。
     /// 加入后运行（或重启系统服务）即以节点身份工作；--public-host 是各端连本节点用的域名或 IP（不填用主服务器看到的来源 IP）
@@ -130,28 +124,6 @@ enum Cmd {
         /// 只检查，不升级
         #[arg(long)]
         check: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum AiCmd {
-    /// 添加供应商，API Key 从文件读取（避免出现在命令历史里）
-    AddProvider {
-        #[arg(long, default_value = "opencode_go")]
-        kind: String,
-        #[arg(long)]
-        name: Option<String>,
-        #[arg(long)]
-        base_url: Option<String>,
-        #[arg(long)]
-        key_file: PathBuf,
-    },
-    /// 给用户开通某供应商的模型（--models 默认 *，表示全部）
-    Grant {
-        username: String,
-        provider_id: i64,
-        #[arg(long, default_value = "*")]
-        models: String,
     },
 }
 
@@ -258,7 +230,7 @@ fn open_data(data_dir: &Path, public_host: Option<&str>) -> anyhow::Result<(db::
     Ok((db, db_path, settings))
 }
 
-/// 管理命令（admin / user / ai / info / status / self-update）用的数据目录与参数：
+/// 管理命令（admin / user / info / status / self-update）用的数据目录与参数：
 /// 命令行给了就用命令行的；当前目录下有 lemon-galaxy-data 就用它（与以前一致）；否则装了系统服务就用服务的数据目录和参数。
 fn manage_ctx(cli: &Cli) -> ServeCtx {
     let (ctx, from_service) = resolve_manage_ctx(cli);
@@ -468,10 +440,6 @@ fn real_main(double_click: bool) -> anyhow::Result<()> {
             }
         },
         Some(Cmd::Admin { cmd }) => admin_cli(&db, cmd),
-        Some(Cmd::Ai { cmd }) => {
-            let keys = keys::Keys::load(&ctx.data_dir, &settings.public_host, &ctx.tls_source())?;
-            ai_cli(&db, &keys, cmd)
-        }
         Some(Cmd::User { cmd }) => {
             let keys = keys::Keys::load(&ctx.data_dir, &settings.public_host, &ctx.tls_source())?;
             user_cli(&db, &keys, cmd)
@@ -600,34 +568,6 @@ fn user_cli(db: &db::Db, keys: &keys::Keys, cmd: &UserCmd) -> anyhow::Result<()>
     Ok(())
 }
 
-fn ai_cli(db: &db::Db, keys: &keys::Keys, cmd: &AiCmd) -> anyhow::Result<()> {
-    match cmd {
-        AiCmd::AddProvider { kind, name, base_url, key_file } => {
-            anyhow::ensure!(kind == "opencode_go" || kind == "openai_compatible", "kind 只能是 opencode_go 或 openai_compatible");
-            let key = std::fs::read_to_string(key_file)?.trim().to_string();
-            let enc = keys.seal(key.as_bytes(), "ai-key");
-            let base = base_url.clone().unwrap_or_else(|| ai::OPENCODE_GO_MODELS.to_string());
-            let name = name.clone().unwrap_or_else(|| if kind == "opencode_go" { "OpenCode Go".into() } else { "OpenAI Compatible".into() });
-            let now = galaxy_proto::now_ms();
-            let id = db.call_sync(|c| {
-                c.execute("INSERT INTO ai_providers(name, kind, base_url, api_key_enc, created_at) VALUES(?1,?2,?3,?4,?5)", params![name, kind, base, enc, now])?;
-                Ok(c.last_insert_rowid())
-            })?;
-            println!("已添加供应商 {id}（{name}）。在后台或客户端首次请求时会拉取模型列表。");
-        }
-        AiCmd::Grant { username, provider_id, models } => {
-            let list: Vec<String> = models.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-            let j = serde_json::to_string(&list)?;
-            let n = db.call_sync(|c| {
-                let uid: i64 = c.query_row("SELECT id FROM users WHERE username = ?1", params![username], |r| r.get(0))?;
-                c.execute("INSERT INTO ai_grants(user_id, provider_id, models_json) VALUES(?1,?2,?3) ON CONFLICT(user_id, provider_id) DO UPDATE SET models_json = excluded.models_json", params![uid, provider_id, j])
-            })?;
-            println!("已为 {username} 开通供应商 {provider_id} 的模型 {models}（{n}）");
-        }
-    }
-    Ok(())
-}
-
 fn bind_dual(bind: &str, port: u16) -> anyhow::Result<(std::net::TcpListener, std::net::UdpSocket)> {
     use socket2::{Domain, Protocol, Socket, Type};
     let ip: std::net::IpAddr = bind.parse()?;
@@ -714,8 +654,6 @@ async fn run(ctx: ServeCtx, db: db::Db, db_path: PathBuf, settings: state::Setti
     let app = Router::new()
         .nest("/api/v1/admin", admin::routes())
         .nest("/api/v1", client::routes())
-        .route("/api/v1/ai/models", get(ai::client_models))
-        .route("/api/v1/ai/chat/completions", post(ai::client_chat))
         .route("/api/v1/ws", get(ws::ws_handler))
         .route("/api/v1/relay", get(ws::relay_handler))
         .route("/api/v1/nodes/join", post(node::join))

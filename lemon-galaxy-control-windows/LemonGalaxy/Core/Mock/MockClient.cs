@@ -34,7 +34,6 @@ internal sealed class MockClient : ICoreClient
     private TotpSetup? pendingTotp;
     /// <summary>selftest 用：读验证器列表时报网络错误</summary>
     public bool TotpListFails;
-    private readonly Dictionary<string, MockConversation> saved = new();
     private readonly SerialQueue queue = new();
     private Timer? liveTimer;
     /// <summary>端口映射占用的本机端口（模拟端口冲突）</summary>
@@ -100,7 +99,7 @@ internal sealed class MockClient : ICoreClient
         var display = username.Length == 0 ? "?" : char.ToUpperInvariant(username[0]) + username.Substring(1);
         lock (lk)
         {
-            user = new UserInfo(3, username, display, true, totps.Count > 0);
+            user = new UserInfo(3, username, display, totps.Count > 0);
             server = new ServerInfo(serverAddr, Z("LemonIT 总部", "LemonIT HQ"), "0.1.0");
             pending = null;
         }
@@ -555,71 +554,6 @@ internal sealed class MockClient : ICoreClient
             try { System.IO.File.WriteAllBytes(dest, new byte[16]); } catch { }
         });
 
-    // ---------- AI ----------
-
-    /// <summary>selftest 用：模拟 AI 不可用的各种情况</summary>
-    public MockAiState AiState = MockAiState.Ready;
-
-    public async Task<AiModels> AiModels()
-    {
-        await Delay(200);
-        switch (AiState)
-        {
-            case MockAiState.Error: throw new GalaxyException.Network(Z("无法连接服务器：连接超时", "Cannot reach the server: connection timed out"));
-            case MockAiState.Disabled: return new AiModels(false, AiMode.Off, Array.Empty<AiModel>());
-            case MockAiState.NoModels: return new AiModels(true, AiMode.ConfirmDangerous, Array.Empty<AiModel>());
-        }
-        return new AiModels(true, AiMode.FullTrust, new[]
-        {
-            new AiModel(1, "OpenCode Go", "kimi-k2", "Kimi K2", false, true, 131_072),
-            new AiModel(1, "OpenCode Go", "qwen3-vl-plus", "Qwen3 VL Plus", true, true, 262_144),
-            new AiModel(1, "OpenCode Go", "glm-4.6", "GLM 4.6", false, true, 200_000),
-            new AiModel(2, Z("公司网关", "Company gateway"), "deepseek-v3.2", "DeepSeek V3.2", false, true, 128_000),
-        });
-    }
-
-    public async Task<ActivityItem[]> AccountActivity(uint limit)
-    {
-        await Delay(150);
-        var t = MockData.Now;
-        var items = new[]
-        {
-            new ActivityItem(t - 600_000, "connection.start", "alice", "device", "dev-build", "build-server-01", "203.0.113.24", Z("终端", "Terminal")),
-            new ActivityItem(t - 3_600_000, "user.login", "alice", "user", "", "", "203.0.113.24", "Windows"),
-            new ActivityItem(t - 7_200_000, "connection.end", "bob", "device", "dev-office", "OFFICE-PC-07", "198.51.100.7", Z("远程桌面", "Remote desktop")),
-        };
-        return items.Take((int)Math.Min(limit, (uint)items.Length)).ToArray();
-    }
-
-    public DeviceInfo[] DevicesSnapshot() { lock (lk) return devices.ToArray(); }
-
-    public async Task<ICoreConversation> NewConversation(ConversationConfig config, AgentListener l)
-    {
-        await Delay(300);
-        var c = new MockConversation(this, config, l);
-        lock (lk) saved[c.Id()] = c;
-        return c;
-    }
-
-    public ConversationSummary[] ListConversations()
-    {
-        List<MockConversation> all;
-        lock (lk) all = saved.Values.ToList();
-        return all.Select(c => c.Summary()).OrderByDescending(s => s.UpdatedAt).ToArray();
-    }
-
-    public async Task<ICoreConversation> OpenConversation(string id, ConversationConfig? config, AgentListener l)
-    {
-        await Delay(150);
-        MockConversation? c;
-        lock (lk) saved.TryGetValue(id, out c);
-        if (c == null) throw new GalaxyException.NotFound(Z("对话不存在", "Conversation not found"));
-        c.Listener = l;
-        return c;
-    }
-
-    public void DeleteConversation(string id) { lock (lk) saved.Remove(id); }
-
     // ---------- 本机 MCP 服务（不监听端口，见 MockMcp）----------
 
     private MockMcp? mcp;
@@ -655,26 +589,7 @@ internal sealed class MockClient : ICoreClient
             listener.OnDevicesChanged();
         }, null, 25_000, 25_000);
     }
-
-    public string TargetName(AgentTarget t)
-    {
-        lock (lk)
-        {
-            if (t.Kind == AgentTargetKind.Device)
-            {
-                var meta = vault.Select(v => v.Data).OfType<VaultData.DeviceMeta>().FirstOrDefault(m => m.DeviceId == t.Id);
-                if (!string.IsNullOrEmpty(meta?.Alias)) return meta!.Alias!;
-                return devices.FirstOrDefault(d => d.Id == t.Id)?.Hostname ?? t.Id;
-            }
-            return vault.FirstOrDefault(v => v.Id == t.Id)?.Data is VaultData.SshHost h ? h.Label : t.Id;
-        }
-    }
-
-    public Platform TargetPlatform(AgentTarget t) => t.Kind == AgentTargetKind.Device ? Device(t.Id)?.Platform ?? Platform.Linux : Platform.Linux;
 }
-
-/// <summary>模拟 AI 模型列表的结果（selftest 截各种不可用状态）</summary>
-internal enum MockAiState { Ready, Error, Disabled, NoModels }
 
 internal sealed class MockPeer : ICorePeer
 {

@@ -414,8 +414,8 @@ final class MockDesktopRenderer {
         }
     }
 
-    /// 截图（AI 的 screenshot 工具、点击标注图用）：PNG
-    func pngSnapshot(maxWidth: Int, mark: CGPoint? = nil) -> ImageData {
+    /// 截图：PNG
+    func pngSnapshot(maxWidth: Int) -> ImageData {
         let w = min(maxWidth > 0 ? maxWidth : Int(size.width), Int(size.width))
         let h = Int(CGFloat(w) * size.height / size.width)
         let empty = ImageData(mime: "image/png", data: Data(), width: 0, height: 0)
@@ -424,12 +424,6 @@ final class MockDesktopRenderer {
         ctx.translateBy(x: 0, y: CGFloat(h))
         ctx.scaleBy(x: CGFloat(w) / size.width, y: -CGFloat(h) / size.height)
         draw(ctx, time: Date(timeIntervalSince1970: TimeInterval(MockData.fixedNow / 1000)))
-        if let mark {
-            let rad = 18 * u
-            ctx.setStrokeColor(color(1, 0.23, 0.19))
-            ctx.setLineWidth(4 * u)
-            ctx.strokeEllipse(in: CGRect(x: mark.x - rad, y: mark.y - rad, width: rad * 2, height: rad * 2))
-        }
         guard let img = ctx.makeImage() else { return empty }
         let out = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, "public.png" as CFString, 1, nil) else { return empty }
@@ -437,9 +431,6 @@ final class MockDesktopRenderer {
         guard CGImageDestinationFinalize(dest) else { return empty }
         return ImageData(mime: "image/png", data: out as Data, width: UInt32(w), height: UInt32(h))
     }
-
-    /// 记事本「保存」按钮在截图里的位置（AI 点击演示用）
-    var saveButtonPoint: CGPoint { CGPoint(x: editorRect.maxX - 39 * u, y: editorRect.minY + 15 * u) }
 }
 
 /// 模拟远端声音：不出声，只记下音量、静音与是否在播（界面开关与单元测试用）。

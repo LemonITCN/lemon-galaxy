@@ -11,7 +11,6 @@ extension SettingsPage {
         case .appearance: return "paintpalette"
         case .terminal: return "terminal"
         case .connection: return "network"
-        case .ai: return "wand.and.stars"
         case .about: return "info.circle"
         }
     }
@@ -63,7 +62,6 @@ struct SettingsPageView: View {
             case .appearance: AppearanceSettings()
             case .terminal: TerminalSettings()
             case .connection: ConnectionSettings()
-            case .ai: AISettings()
             case .about: AboutSettings()
             }
         }
@@ -157,7 +155,6 @@ struct AccountSettings: View {
                 (loc("account.server"), app.server?.name ?? "—"),
                 (loc("account.address"), app.server?.address ?? "—"),
                 (loc("account.serverVersion"), app.server?.version ?? "—"),
-                (loc("account.ai"), app.user?.aiEnabled == true ? loc("common.on") : loc("common.off")),
             ])
             SettingsSection(title: loc("account.changePassword"), info: loc("account.changePassword.info")) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -458,24 +455,6 @@ struct ConnectionSettings: View {
             }
             SettingsSection(title: loc("settings.connection.terminal")) {
                 ToggleRow(label: loc("settings.connection.reattach"), isOn: $settings.reattachTerminals, info: loc("settings.connection.reattach.info"))
-            }
-        }
-    }
-}
-
-// MARK: AI
-
-struct AISettings: View {
-    @EnvironmentObject var settings: AppSettings
-    @Environment(\.loc) var loc
-    var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            PageTitle(text: loc("settings.page.ai"))
-            SettingsSection(title: loc("settings.ai.defaultMode"), info: loc("ai.mode.info")) {
-                ModePicker(mode: Binding(get: { settings.aiMode }, set: { settings.aiMode = $0 }))
-            }
-            SettingsSection(title: loc("settings.ai.behavior")) {
-                ToggleRow(label: loc("ai.planFirst"), isOn: $settings.aiPlanFirst, info: loc("ai.planFirst.info"))
             }
         }
     }

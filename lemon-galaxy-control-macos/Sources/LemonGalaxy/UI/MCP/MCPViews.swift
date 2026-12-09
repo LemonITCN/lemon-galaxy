@@ -261,7 +261,7 @@ struct MCPApprovalCard: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 MCPClientChip(key: call.clientKey)
-                Image(systemName: ToolRow.icon(call.call.tool)).font(.system(size: 13)).foregroundStyle(accent)
+                Image(systemName: ToolUI.icon(call.call.tool)).font(.system(size: 13)).foregroundStyle(accent)
                 Text(heading).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 if !call.isUseTarget && !call.call.targetName.isEmpty {
                     HStack(spacing: 4) {
@@ -281,7 +281,7 @@ struct MCPApprovalCard: View {
                 }
             } else {
                 let command = call.call.detail.isEmpty ? call.call.summary : call.call.detail
-                CommandBlock(text: command, diff: ToolDetails.looksLikeDiff(call.call.tool, command))
+                CommandBlock(text: command, diff: ToolUI.looksLikeDiff(call.call.tool, command))
             }
             if let img = call.call.image { MCPImage(img: img) }
             if !call.call.riskReasons.isEmpty { RiskReasons(risk: call.isSimpleApproval ? .unknown : risk, reasons: call.call.riskReasons) }
@@ -329,7 +329,7 @@ struct MCPApprovalCard: View {
 struct MCPSecretCard: View {
     let req: MCPSecretRequest
     @EnvironmentObject var mcp: MCPModel
-    @EnvironmentObject var ai: AIHubModel
+    @EnvironmentObject var app: AppModel
     @Environment(\.palette) var p
     @Environment(\.loc) var loc
     @State private var secret = ""
@@ -351,7 +351,7 @@ struct MCPSecretCard: View {
             }
             .frame(maxWidth: 480)
             if !req.targetId.isEmpty {
-                Text(loc("ai.secret.target", ai.targetName(req.targetId))).font(.system(size: 11.5)).foregroundStyle(p.tertiaryText)
+                Text(loc("ai.secret.target", app.targetName(req.targetId))).font(.system(size: 11.5)).foregroundStyle(p.tertiaryText)
             }
         }
         .padding(14)
@@ -607,7 +607,7 @@ struct MCPRecordRow: View {
                         .lineLimit(1).frame(width: 92, alignment: .leading)
                     Text(call.call.targetName.isEmpty ? "—" : call.call.targetName).font(.system(size: 12)).foregroundStyle(p.secondaryText)
                         .lineLimit(1).truncationMode(.middle).frame(width: 118, alignment: .leading)
-                    Image(systemName: ToolRow.icon(call.call.tool)).font(.system(size: 11.5)).foregroundStyle(p.secondaryText).frame(width: 16)
+                    Image(systemName: ToolUI.icon(call.call.tool)).font(.system(size: 11.5)).foregroundStyle(p.secondaryText).frame(width: 16)
                     Text(title).font(.system(size: 12.5)).foregroundStyle(p.text).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 6)
                     MCPOutcomeChip(outcome: call.outcome)
@@ -673,7 +673,7 @@ struct MCPCallDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let command = call.decision.editedCommand ?? (call.call.detail.isEmpty ? call.call.summary : call.call.detail)
-            if !command.isEmpty && !call.isSimpleApproval { CommandBlock(text: command, diff: ToolDetails.looksLikeDiff(call.call.tool, command)) }
+            if !command.isEmpty && !call.isSimpleApproval { CommandBlock(text: command, diff: ToolUI.looksLikeDiff(call.call.tool, command)) }
             if call.isSimpleApproval && !call.call.detail.isEmpty {
                 Text(call.call.detail).font(.system(size: 12)).foregroundStyle(p.secondaryText).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)

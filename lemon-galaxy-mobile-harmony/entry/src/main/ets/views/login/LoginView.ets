@@ -1,13 +1,13 @@
-import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { app } from '../../model/AppModel';
 import { prefs } from '../../model/Prefs';
 import { theme, Type } from '../../theme/Theme';
-import { Lucide } from '../../theme/Lucide';
+import { Lucide, Glyphs } from '../../theme/Lucide';
 import { t } from '../../core/I18n';
 import { coreError } from '../../core/Core';
 import { isValidServer, parseScannedServer } from '../../core/Links';
-import { Field, CapsuleButton, ButtonKind, InfoButton } from '../../components/Controls';
+import { Field, InfoButton, IosButton, ButtonStyle, CircleIconButton } from '../../components/Controls';
 import { Icon } from '../../components/Icon';
+import { QrScanner } from '../qr/QrScanScreen';
 
 enum Step {
   FORM = 0,
@@ -15,7 +15,11 @@ enum Step {
   CHANGE = 2
 }
 
-/** 登录：卡片式（与 iOS 一致），输入框前带图标；需要时第二步填两步验证码或首次登录设新密码。 */
+/**
+ * 登录（安卓 ui/login/LoginScreen.kt，两端同一版式）：应用标志 + 名称 + 当前步骤，下面一张卡片放输入框与主按钮。
+ * 步骤：账号密码 → 需要时两步验证（输满 6 位自动提交）→ 首次登录设置新密码。
+ * 扫服务器地址码用应用内的全屏扫码页（与扫一扫同一个界面）。
+ */
 @ComponentV2
 export struct LoginView {
   @Local server: string = prefs.lastServer;
@@ -27,6 +31,10 @@ export struct LoginView {
   @Local step: Step = Step.FORM;
   @Local busy: boolean = false;
   @Local error: string = '';
+  @Local scanning: boolean = false;
+  @Local scanMessage: string = '';
+  private scanDone: boolean = false;
+  private scanTimer: number = -1;
 
   private canSubmit(): boolean {
     if (this.busy) {
@@ -70,138 +78,246 @@ export struct LoginView {
     this.busy = false;
   }
 
-  private scan(): void {
-    const ctx = app.context;
-    if (ctx === null) {
-      return;
-    }
-    const opts: scanBarcode.ScanOptions = { scanTypes: [scanCore.ScanType.QR_CODE], enableMultiMode: false, enableAlbum: true };
-    scanBarcode.startScanForResult(ctx, opts).then((r: scanBarcode.ScanResult) => {
-      const s = parseScannedServer(r.originalValue);
-      if (s !== null) {
-        this.server = s;
-        this.error = '';
-      } else {
-        app.showToast(t('login_scan_invalid'), true);
-      }
-    }).catch(() => {
-      // 用户取消扫码
-    });
+  private back(): void {
+    this.step = Step.FORM;
+    this.error = '';
   }
 
-  private title(): string {
+  private openScan(): void {
+    this.scanDone = false;
+    this.scanMessage = '';
+    this.scanning = true;
+  }
+
+  private scanned(text: string): void {
+    if (this.scanDone) {
+      return;
+    }
+    const s = parseScannedServer(text);
+    if (s !== null) {
+      this.scanDone = true;
+      this.server = s;
+      this.error = '';
+      this.scanning = false;
+    } else if (this.scanMessage.length === 0) {
+      this.scanMessage = t('login_scan_invalid');
+      clearTimeout(this.scanTimer);
+      this.scanTimer = setTimeout(() => { this.scanMessage = ''; }, 2500);
+    }
+  }
+
+  private stepTitle(): string {
     switch (this.step) {
       case Step.TOTP: return t('login_totp_title');
       case Step.CHANGE: return t('login_change_title');
-      default: return 'LemonGalaxy';
+      default: return t('login_title');
     }
+  }
+
+  private serverInvalid(): boolean {
+    return this.server.trim().length > 0 && !isValidServer(this.server);
+  }
+
+  @Builder
+  scanCover() {
+    QrScanner({
+      title: t('login_scan'),
+      hint: t('login_scan_prompt'),
+      message: this.scanMessage,
+      onBack: () => { this.scanning = false; },
+      onDecoded: (text: string) => this.scanned(text)
+    })
+  }
+
+  @Builder
+  smallError(text: string) {
+    Text(text)
+      .fontSize(Type.caption1)
+      .fontColor(theme.c.red)
+      .padding({ left: 4 })
+      .width('100%')
+  }
+
+  /** 服务器地址框：前面服务器图标，后面扫码按钮与 i。 */
+  @Builder
+  serverField() {
+    Row({ space: 10 }) {
+      Icon({ d: Lucide.server, iconSize: 19, color: theme.c.secondaryLabel })
+      TextInput({ text: this.server, placeholder: t('login_server_placeholder') })
+        .type(InputType.URL)
+        .fontSize(Type.callout)
+        .fontFamily('monospace')
+        .fontColor(theme.c.label)
+        .placeholderColor(theme.c.tertiaryLabel)
+        .backgroundColor(Color.Transparent)
+        .caretColor(theme.c.accent)
+        .padding(0)
+        .layoutWeight(1)
+        .height(48)
+        .enterKeyType(EnterKeyType.Next)
+        .onChange((v: string) => { this.server = v.trim(); })
+      Row() {
+        CircleIconButton({
+          icon: Lucide.scanQrCode, buttonSize: 34, glyphSize: 21, tint: theme.c.accent, bgColor: Color.Transparent,
+          onTap: () => this.openScan()
+        })
+          .accessibilityText(t('login_scan'))
+        InfoButton({ text: t('login_server_info') })
+      }
+    }
+    .padding({ left: 14, right: 4 })
+    .height(50)
+    .width('100%')
+    .borderRadius(14)
+    .backgroundColor(theme.c.tertiaryFill)
+    .border({ width: this.serverInvalid() ? 1 : 0, color: theme.c.red, radius: 14 })
+  }
+
+  @Builder
+  credentials() {
+    Column({ space: 6 }) {
+      this.serverField()
+      if (this.serverInvalid()) {
+        this.smallError(t('login_server_invalid'))
+      }
+    }
+    .width('100%')
+    Field({ text: this.username, placeholder: t('login_username'), icon: Lucide.user, onChange: (v: string) => { this.username = v; } })
+    Field({
+      text: this.password,
+      placeholder: t('login_password'),
+      icon: Lucide.lock,
+      secure: true,
+      onChange: (v: string) => { this.password = v; },
+      onSubmit: () => { this.submit(); }
+    })
+    IosButton({ text: t('login_sign_in'), active: this.canSubmit() || this.busy, loading: this.busy, onTap: () => { this.submit(); } })
+      .margin({ top: 4 })
+  }
+
+  @Builder
+  totpStep() {
+    Row({ space: 10 }) {
+      Icon({ d: Lucide.shieldCheck, iconSize: 19, color: theme.c.secondaryLabel })
+      TextInput({ text: this.totp, placeholder: t('login_totp_code') })
+        .type(InputType.Number)
+        .maxLength(6)
+        .fontSize(Type.title2)
+        .fontFamily('monospace')
+        .letterSpacing(6)
+        .textAlign(TextAlign.Center)
+        .fontColor(theme.c.label)
+        .placeholderColor(theme.c.tertiaryLabel)
+        .placeholderFont({ size: Type.body })
+        .backgroundColor(Color.Transparent)
+        .caretColor(theme.c.accent)
+        .padding(0)
+        .layoutWeight(1)
+        .height(48)
+        .defaultFocus(true)
+        .onChange((v: string) => {
+          this.totp = v.replace(new RegExp('[^0-9]', 'g'), '').substring(0, 6);
+          // 输满 6 位自动提交
+          if (this.totp.length === 6 && !this.busy) {
+            this.submit();
+          }
+        })
+        .onSubmit(() => { this.submit(); })
+      Blank().width(19)
+    }
+    .padding({ left: 14, right: 10 })
+    .height(50)
+    .width('100%')
+    .borderRadius(14)
+    .backgroundColor(theme.c.tertiaryFill)
+    IosButton({ text: t('login_totp_verify'), active: this.canSubmit() || this.busy, loading: this.busy, onTap: () => { this.submit(); } })
+      .margin({ top: 4 })
+    this.backLink()
+  }
+
+  @Builder
+  changeStep() {
+    Column({ space: 6 }) {
+      Field({ text: this.newPassword, placeholder: t('login_change_new'), icon: Lucide.lock, secure: true, onChange: (v: string) => { this.newPassword = v; } })
+      if (this.newPassword.length > 0 && this.newPassword.length < 8) {
+        this.smallError(t('password_too_short'))
+      }
+    }
+    .width('100%')
+    Column({ space: 6 }) {
+      Field({
+        text: this.confirm, placeholder: t('login_change_confirm'), icon: Lucide.lock, secure: true,
+        onChange: (v: string) => { this.confirm = v; },
+        onSubmit: () => { this.submit(); }
+      })
+      if (this.confirm.length > 0 && this.confirm !== this.newPassword) {
+        this.smallError(t('password_mismatch'))
+      }
+    }
+    .width('100%')
+    IosButton({ text: t('login_change_submit'), active: this.canSubmit() || this.busy, loading: this.busy, onTap: () => { this.submit(); } })
+      .margin({ top: 4 })
+    this.backLink()
+  }
+
+  @Builder
+  backLink() {
+    IosButton({
+      text: t('back'), buttonStyle: ButtonStyle.PLAIN, icon: Glyphs.chevronLeft, fullWidth: 1,
+      onTap: () => this.back()
+    })
   }
 
   build() {
     Scroll() {
       Column() {
-      Column() {
-        Column({ space: 14 }) {
-          Image($r('app.media.app_icon')).width(76).height(76).borderRadius(18)
-          Text(this.title()).fontSize(Type.title1).fontWeight(FontWeight.Bold).fontColor(theme.c.label)
-          if (this.step === Step.TOTP) {
-            Row({ space: 4 }) {
-              Text(t('login_totp_code')).fontSize(Type.subheadline).fontColor(theme.c.secondaryLabel)
-              InfoButton({ text: t('login_totp_info'), iconSize: 14 })
+        Column() {
+          Image($r('app.media.app_icon'))
+            .width(76)
+            .height(76)
+            .borderRadius(20)
+            .shadow({ radius: 14, color: '#40000000', offsetY: 4 })
+          Text(t('app_name'))
+            .fontSize(Type.largeTitle)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(theme.c.label)
+            .margin({ top: 14 })
+          Row() {
+            Text(this.stepTitle()).fontSize(Type.headline).fontWeight(FontWeight.Medium).fontColor(theme.c.secondaryLabel)
+            if (this.step === Step.TOTP) {
+              InfoButton({ text: t('login_totp_info') })
+            } else if (this.step === Step.CHANGE) {
+              InfoButton({ text: t('login_change_info') })
             }
-          } else if (this.step === Step.CHANGE) {
-            Text(t('login_change_info')).fontSize(Type.subheadline).fontColor(theme.c.secondaryLabel).textAlign(TextAlign.Center)
           }
-        }
-        .margin({ bottom: 26 })
+          .margin({ top: 4 })
 
-        Column({ space: 12 }) {
-          if (this.step === Step.FORM) {
-            Row({ space: 8 }) {
-              Field({
-                text: this.server,
-                placeholder: t('login_server_placeholder'),
-                icon: Lucide.server,
-                mono: true,
-                onChange: (v: string) => { this.server = v; }
-              }).layoutWeight(1)
-              Stack() {
-                Icon({ d: Lucide.scanQrCode, iconSize: 22, color: theme.c.accent })
-              }
-              .width(50).height(50).borderRadius(14).backgroundColor(theme.c.tertiaryFill)
-              .onClick(() => this.scan())
+          Column({ space: 12 }) {
+            if (this.step === Step.FORM) {
+              this.credentials()
+            } else if (this.step === Step.TOTP) {
+              this.totpStep()
+            } else {
+              this.changeStep()
             }
-            Row({ space: 4 }) {
-              Text(this.server.length > 0 && !isValidServer(this.server) ? t('login_server_invalid') : t('login_server'))
-                .fontSize(Type.footnote)
-                .fontColor(this.server.length > 0 && !isValidServer(this.server) ? theme.c.red : theme.c.secondaryLabel)
-              InfoButton({ text: t('login_server_info'), iconSize: 13 })
-            }
-            .padding({ left: 6 })
-            .width('100%')
-            Field({ text: this.username, placeholder: t('login_username'), icon: Lucide.userRound, onChange: (v: string) => { this.username = v; } })
-            Field({
-              text: this.password,
-              placeholder: t('login_password'),
-              icon: Lucide.lock,
-              secure: true,
-              onChange: (v: string) => { this.password = v; },
-              onSubmit: () => { this.submit(); }
-            })
-          } else if (this.step === Step.TOTP) {
-            Field({
-              text: this.totp,
-              placeholder: t('login_totp_code'),
-              icon: Lucide.shieldCheck,
-              numeric: true,
-              mono: true,
-              maxLength: 6,
-              onChange: (v: string) => {
-                this.totp = v.replace(new RegExp('[^0-9]', 'g'), '');
-                // 输满 6 位自动提交
-                if (this.totp.length === 6) {
-                  this.submit();
-                }
+            if (this.error.length > 0) {
+              Row({ space: 8 }) {
+                Icon({ d: Lucide.triangleAlert, iconSize: 17, color: theme.c.red })
+                  .margin({ top: 1 })
+                Text(this.error).fontSize(Type.callout).fontColor(theme.c.red).layoutWeight(1)
               }
-            })
-          } else {
-            Field({ text: this.newPassword, placeholder: t('login_change_new'), icon: Lucide.keyRound, secure: true, onChange: (v: string) => { this.newPassword = v; } })
-            Field({ text: this.confirm, placeholder: t('login_change_confirm'), icon: Lucide.keyRound, secure: true, onChange: (v: string) => { this.confirm = v; } })
-          }
-          if (this.error.length > 0) {
-            Row({ space: 6 }) {
-              Icon({ d: Lucide.circleAlert, iconSize: 16, color: theme.c.red })
-              Text(this.error).fontSize(Type.footnote).fontColor(theme.c.red).layoutWeight(1)
+              .alignItems(VerticalAlign.Top)
+              .width('100%')
             }
-            .width('100%')
-            .padding({ left: 4, right: 4 })
           }
-          CapsuleButton({
-            label: this.step === Step.FORM ? t('login_sign_in') : (this.step === Step.TOTP ? t('login_totp_verify') : t('login_change_submit')),
-            kind: ButtonKind.FILLED,
-            loading: this.busy,
-            active: this.canSubmit(),
-            onTap: () => { this.submit(); }
-          })
-            .margin({ top: 8 })
-          if (this.step !== Step.FORM) {
-            CapsuleButton({
-              label: t('cancel'),
-              kind: ButtonKind.PLAIN,
-              onTap: () => {
-                this.step = Step.FORM;
-                this.error = '';
-              }
-            })
-          }
+          .padding(20)
+          .borderRadius(26)
+          .backgroundColor(theme.c.cell)
+          .margin({ top: 26 })
         }
-        .padding(20)
-        .borderRadius(28)
-        .backgroundColor(theme.c.cell)
-      }
-      .width('100%')
-      .constraintSize({ maxWidth: 440 })
-      .padding({ left: 20, right: 20, top: 60, bottom: 40 })
+        .width('100%')
+        .constraintSize({ maxWidth: 440 })
+        .padding({ left: 22, right: 22, top: 40, bottom: 40 })
       }
       .width('100%')
       .alignItems(HorizontalAlign.Center)
@@ -211,5 +327,10 @@ export struct LoginView {
     .align(Alignment.Top)
     .scrollBar(BarState.Off)
     .backgroundColor(theme.c.groupedBackground)
+    .bindContentCover(this.scanning, this.scanCover(), {
+      modalTransition: ModalTransition.DEFAULT,
+      backgroundColor: Color.Black,
+      onDisappear: () => { this.scanning = false; }
+    })
   }
 }

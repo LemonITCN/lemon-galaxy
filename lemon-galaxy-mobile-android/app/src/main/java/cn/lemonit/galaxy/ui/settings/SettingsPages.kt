@@ -51,15 +51,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.lemonit.galaxy.R
 import cn.lemonit.galaxy.app.AppPermission
+import cn.lemonit.galaxy.app.BiometricStatus
 import cn.lemonit.galaxy.app.PermissionState
 import cn.lemonit.galaxy.app.PermissionStatus
-import cn.lemonit.galaxy.app.SELECTABLE_MODES
 import cn.lemonit.galaxy.app.SettingsPage
 import cn.lemonit.galaxy.app.UpdateState
 import cn.lemonit.galaxy.data.AppLanguage
 import cn.lemonit.galaxy.data.AppSettings
 import cn.lemonit.galaxy.data.VideoQuality
-import cn.lemonit.galaxy.ui.ai.modeLabel
 import cn.lemonit.galaxy.ui.components.ActivityIndicator
 import cn.lemonit.galaxy.ui.components.BadgeDot
 import cn.lemonit.galaxy.ui.components.ButtonSize
@@ -85,7 +84,7 @@ import cn.lemonit.galaxy.ui.theme.ThemeMode
 import cn.lemonit.galaxy.ui.theme.galaxyColors
 
 /*
- * 设置的二级页（与 iOS 端同一份规范）：账号与安全、外观、终端、语言、远程桌面、AI 助手、隐私与权限、关于。
+ * 设置的二级页（与 iOS 端同一份规范）：账号与安全、外观、终端、语言、远程桌面、隐私与权限、关于。
  * 行内小标题 + 返回；平板右栏里没有返回。所有面板与确认框由宿主（ui/app/SettingsHost.kt）统一弹出。
  */
 
@@ -103,7 +102,6 @@ fun SettingsPageScreen(page: SettingsPage, model: SettingsModel, actions: Settin
                 SettingsPage.TERMINAL -> terminalPage(model, actions)
                 SettingsPage.LANGUAGE -> languagePage(model, actions)
                 SettingsPage.REMOTE -> remotePage(model, actions)
-                SettingsPage.AI -> aiPage(model, actions)
                 SettingsPage.PRIVACY -> privacyPage(model, actions)
                 SettingsPage.ABOUT -> aboutPage(model, actions)
             }
@@ -429,23 +427,6 @@ private fun qualityDetail(q: VideoQuality): String {
     return "$mbps Mbps · $fps"
 }
 
-// ---------------- AI 助手 ----------------
-
-private fun LazyListScope.aiPage(model: SettingsModel, actions: SettingsActions) {
-    item("ai_mode") {
-        GroupedSection(
-            header = stringResource(R.string.settings_group_default_ai_mode),
-            headerTrailing = { InfoButton(stringResource(R.string.ai_mode_info), size = 15.dp) },
-        ) {
-            SELECTABLE_MODES.forEach { m ->
-                CheckRow(stringResource(modeLabel(m)), selected = model.prefs.defaultAiMode == m) {
-                    actions.onPrefs { it.copy(defaultAiMode = m) }
-                }
-            }
-        }
-    }
-}
-
 // ---------------- 隐私与权限 ----------------
 
 private fun LazyListScope.privacyPage(model: SettingsModel, actions: SettingsActions) {
@@ -462,13 +443,37 @@ private fun LazyListScope.privacyPage(model: SettingsModel, actions: SettingsAct
             )
         }
     }
-    if (model.permissions.isNotEmpty()) {
-        item("permissions") {
-            GroupedSection(header = stringResource(R.string.settings_permissions)) {
-                model.permissions.forEach { p -> PermissionRow(p) { actions.onPermission(p) } }
-            }
+    // 面容 / 指纹一行总在（设备不支持也列出，显示「不支持」，三端一致）
+    item("permissions") {
+        GroupedSection(header = stringResource(R.string.settings_permissions)) {
+            model.permissions.forEach { p -> PermissionRow(p) { actions.onPermission(p) } }
+            BiometricRow(model.biometricStatus, actions::onBiometricSettings)
         }
     }
+}
+
+/** 面容 / 指纹一行：不用申请，显示可用 / 未设置 / 不支持；未设置时点了去系统设置录入（与 iOS、鸿蒙一致）。 */
+@Composable
+private fun BiometricRow(status: BiometricStatus, onEnroll: () -> Unit) {
+    val c = Galaxy.colors
+    ListRow(
+        stringResource(R.string.perm_biometric),
+        icon = Lucide.Fingerprint,
+        iconBackground = c.green,
+        titleAccessory = { InfoButton(stringResource(R.string.perm_biometric_info)) },
+        onClick = if (status == BiometricStatus.NOT_ENROLLED) onEnroll else null,
+        trailing = {
+            when (status) {
+                BiometricStatus.AVAILABLE -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircleGlyph(Glyphs.Checkmark, c.green, size = 18.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.perm_available), style = Galaxy.type.body, color = c.secondaryLabel)
+                }
+                BiometricStatus.NOT_ENROLLED -> Text(stringResource(R.string.perm_not_enrolled), style = Galaxy.type.body, color = c.tertiaryLabel)
+                BiometricStatus.UNSUPPORTED -> Text(stringResource(R.string.perm_unavailable), style = Galaxy.type.body, color = c.tertiaryLabel)
+            }
+        },
+    )
 }
 
 /** 系统权限的一行：图标、名称、i（用途），右侧是状态或按钮（申请 / 去系统设置）。 */

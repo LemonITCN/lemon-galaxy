@@ -1,6 +1,6 @@
 //! 客户端 HTTP 接口（docs/api.md 第二部分）的请求与响应。
 
-use crate::{AiMode, DeviceId, DeviceKind, Platform};
+use crate::{DeviceId, DeviceKind, Platform};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -77,6 +77,8 @@ pub struct UserSelf {
     pub id: u64,
     pub username: String,
     pub display_name: String,
+    /// 已不再使用（内置 AI 已移除）。服务器固定下发 false，只为兼容把它当必填字段的老客户端，过几个版本再删
+    #[serde(default)]
     pub ai_enabled: bool,
     #[serde(default)]
     pub totp_enabled: bool,
@@ -352,24 +354,6 @@ pub struct VaultPutReq {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VersionResp {
     pub version: i64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AiModelInfo {
-    pub provider_id: u64,
-    pub provider_name: String,
-    pub id: String,
-    pub name: String,
-    pub vision: bool,
-    pub tools: bool,
-    pub context_length: u32,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct AiModelsResp {
-    pub enabled: bool,
-    pub max_mode: AiMode,
-    pub items: Vec<AiModelInfo>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

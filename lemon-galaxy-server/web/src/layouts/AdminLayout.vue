@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   ApiOutlined,
   AuditOutlined,
-  BarChartOutlined,
   CheckOutlined,
   CloudDownloadOutlined,
   DashboardOutlined,
@@ -14,7 +13,6 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   MoonOutlined,
-  RobotOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
   SunOutlined,
@@ -50,15 +48,6 @@ const menuItems = computed(() => [
       { key: '/admin/devices', icon: icon(DesktopOutlined), label: t('nav.devices') },
       { key: '/admin/connections', icon: icon(ApiOutlined), label: t('nav.connections') },
       { key: '/admin/nodes', icon: icon(ClusterOutlined), label: t('nav.nodes') },
-    ],
-  },
-  {
-    type: 'group' as const,
-    key: 'g-ai',
-    label: t('nav.groupAi'),
-    children: [
-      { key: '/admin/ai/providers', icon: icon(RobotOutlined), label: t('nav.aiProviders') },
-      { key: '/admin/ai/usage', icon: icon(BarChartOutlined), label: t('nav.aiUsage') },
     ],
   },
   {

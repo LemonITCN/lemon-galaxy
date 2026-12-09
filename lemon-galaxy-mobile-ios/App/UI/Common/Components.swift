@@ -124,7 +124,7 @@ enum Icons {
     }
 }
 
-/// 平台图标放在圆角方块里（主机列表、AI 目标）
+/// 平台图标放在圆角方块里（主机列表等）
 struct PlatformBadge: View {
     let symbol: String
     var tint: Color
@@ -417,39 +417,6 @@ extension View {
             }
             .overlay(shape.stroke(dark ? Color.white.opacity(0.16) : Color.primary.opacity(0.08), lineWidth: 0.6))
             .shadow(color: .black.opacity(dark ? 0.3 : 0.12), radius: 10, y: 3)
-        }
-    }
-}
-
-/// 风险级别标签
-struct RiskBadge: View {
-    let risk: RiskLevel
-    @Environment(\.palette) private var p
-    @Environment(\.loc) private var loc
-    var body: some View {
-        Text(loc("risk." + key))
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(color.opacity(0.15)))
-            .foregroundStyle(color)
-    }
-    var key: String {
-        switch risk {
-        case .read: return "read"
-        case .normal: return "normal"
-        case .dangerous: return "dangerous"
-        case .unknown: return "unknown"
-        case .forbidden: return "forbidden"
-        }
-    }
-    var color: Color {
-        switch risk {
-        case .read: return p.success
-        case .normal: return p.info
-        case .dangerous: return p.danger
-        case .unknown: return p.warning
-        case .forbidden: return p.danger
         }
     }
 }

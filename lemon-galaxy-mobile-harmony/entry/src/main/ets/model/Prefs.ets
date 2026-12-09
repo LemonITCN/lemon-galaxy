@@ -33,9 +33,6 @@ export function qualityOf(key: string): Quality {
   return QUALITIES[0];
 }
 
-/** AI 权限档位（与安卓 SELECTABLE_MODES 一致）。 */
-export const AI_MODES: string[] = ['readOnly', 'confirmAll', 'confirmDangerous', 'fullTrust'];
-
 /**
  * 界面偏好（本机）。改了立即写盘；主题、语言由 AppModel 应用到系统。
  * 键名与安卓 AppSettings 相同，方便以后做偏好同步。
@@ -51,16 +48,18 @@ export class Prefs {
   @Trace appLock: boolean = false;
   @Trace defaultQuality: string = 'auto';
   @Trace remoteMouseMode: boolean = true;
-  @Trace defaultAiMode: string = 'confirmDangerous';
   /** '' 跟随系统、zh-Hans、en */
   @Trace language: string = '';
   @Trace lastServer: string = '';
   @Trace lastUsername: string = '';
+  /** 申请过相机 / 麦克风权限（之后仍没授权，只能去系统设置里开；安卓 cameraAsked / micAsked） */
+  @Trace cameraAsked: boolean = false;
+  @Trace micAsked: boolean = false;
 
   private store: preferences.Preferences | null = null;
 
-  static readonly FONT_MIN: number = 9;
-  static readonly FONT_MAX: number = 24;
+  static readonly FONT_MIN: number = 8;
+  static readonly FONT_MAX: number = 28;
 
   load(context: common.Context): void {
     this.store = preferences.getPreferencesSync(context, { name: 'prefs' } as preferences.Options);
@@ -74,10 +73,11 @@ export class Prefs {
     this.appLock = s.getSync('app_lock', false) as boolean;
     this.defaultQuality = s.getSync('default_quality', 'auto') as string;
     this.remoteMouseMode = (s.getSync('remote_input_mode', 'mouse') as string) !== 'touch';
-    this.defaultAiMode = s.getSync('default_ai_mode', 'confirmDangerous') as string;
     this.language = s.getSync('language', '') as string;
     this.lastServer = s.getSync('last_server', '') as string;
     this.lastUsername = s.getSync('last_username', '') as string;
+    this.cameraAsked = s.getSync('camera_asked', false) as boolean;
+    this.micAsked = s.getSync('mic_asked', false) as boolean;
   }
 
   private put(key: string, value: preferences.ValueType): void {
@@ -101,8 +101,9 @@ export class Prefs {
   setAppLock(v: boolean): void { this.appLock = v; this.put('app_lock', v); }
   setDefaultQuality(v: string): void { this.defaultQuality = v; this.put('default_quality', v); }
   setRemoteMouseMode(v: boolean): void { this.remoteMouseMode = v; this.put('remote_input_mode', v ? 'mouse' : 'touch'); }
-  setDefaultAiMode(v: string): void { this.defaultAiMode = v; this.put('default_ai_mode', v); }
   setLanguage(v: string): void { this.language = v; this.put('language', v); }
+  setCameraAsked(v: boolean): void { this.cameraAsked = v; this.put('camera_asked', v); }
+  setMicAsked(v: boolean): void { this.micAsked = v; this.put('mic_asked', v); }
   setLastLogin(server: string, username: string): void {
     this.lastServer = server;
     this.lastUsername = username;

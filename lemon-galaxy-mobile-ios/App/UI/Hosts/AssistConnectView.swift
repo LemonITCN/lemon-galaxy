@@ -22,7 +22,10 @@ struct AssistConnectView: View {
                         Label(loc("assist.connected", app.account.deviceName(id)), systemImage: "checkmark.circle.fill").foregroundStyle(p.success)
                     }
                     Section {
-                        Button { dismiss(); app.openRemoteDesktop(id) } label: { Label(loc("action.remoteDesktop"), systemImage: "display") }
+                        // 有图形界面（Windows / macOS / Linux）才显示远程桌面（与安卓一致）
+                        if hasDisplay(id) {
+                            Button { dismiss(); app.openRemoteDesktop(id) } label: { Label(loc("action.remoteDesktop"), systemImage: "display") }
+                        }
                         Button { dismiss(); app.openTerminal(.device(id), ask: false) } label: { Label(loc("action.terminal"), systemImage: "terminal") }
                         Button { dismiss(); app.openFiles(.device(id)) } label: { Label(loc("action.files"), systemImage: "folder") }
                     }
@@ -31,6 +34,11 @@ struct AssistConnectView: View {
                     Section {
                         TextField(loc("assist.deviceCode"), text: $deviceCode)
                             .keyboardType(.numberPad)
+                            // 只留数字和空格（允许按 3-3-3 分组），最多 11 个字（与安卓一致）
+                            .onChange(of: deviceCode) { v in
+                                let f = String(v.filter { $0.isNumber || $0 == " " }.prefix(11))
+                                if f != v { deviceCode = f }
+                            }
                             .font(.title3.monospacedDigit())
                         TextField(loc("assist.verification"), text: $code)
                             .textInputAutocapitalization(.never)
@@ -73,6 +81,11 @@ struct AssistConnectView: View {
                 }
             }
         }
+    }
+
+    private func hasDisplay(_ id: String) -> Bool {
+        guard let p = app.account.device(id)?.platform ?? app.account.assistPlatform(id) else { return true }
+        return p == .windows || p == .macos || p == .linux
     }
 
     private func connect() {
@@ -129,7 +142,7 @@ struct SecretPromptSheet: View {
                         }
                         LabeledContent(loc("field.host"), value: port == 22 ? host : "\(host):\(port)")
                         LabeledContent(loc("hostKey.type"), value: type)
-                        Text(fp).font(.footnote.monospaced()).foregroundStyle(p.secondaryText).textSelection(.enabled)
+                        Text(fp.hasPrefix("SHA256:") ? String(fp.dropFirst(7)) : fp).font(.footnote.monospaced()).foregroundStyle(p.secondaryText).textSelection(.enabled)
                     } footer: {
                         HStack { Spacer(); InfoButton(text: loc(changed ? "hostKey.changedInfo" : "hostKey.info"), size: 13) }
                     }

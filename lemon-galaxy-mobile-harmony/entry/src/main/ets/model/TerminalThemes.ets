@@ -32,30 +32,42 @@ export function terminalThemes(): TerminalTheme[] {
       }
       const bytes = rm.getRawFileContentSync('terminal-themes/' + f);
       const text = new util.TextDecoder().decodeToString(bytes);
-      list.push(JSON.parse(text) as TerminalTheme);
+      const th = JSON.parse(text) as TerminalTheme;
+      if (th.colors !== undefined && th.colors.length >= 16) {
+        list.push(th);
+      }
     }
   } catch (e) {
     // 没有配色文件：用内置默认
   }
-  list.sort((a: TerminalTheme, b: TerminalTheme) => a.order - b.order);
+  list.sort((a: TerminalTheme, b: TerminalTheme) => a.order !== b.order ? a.order - b.order : a.name.localeCompare(b.name));
   cache = list;
   return list;
 }
 
+/** 默认配色（与安卓 TerminalThemes.DEFAULT_DARK / DEFAULT_LIGHT 一致）。 */
+export const TERMINAL_THEME_DEFAULT_DARK: string = 'lemon-dark';
+export const TERMINAL_THEME_DEFAULT_LIGHT: string = 'lemon-light';
+
+/** 按 id 找配色；找不到用默认深色，配色文件都读不到时用内置的（同安卓 FALLBACK）。 */
 export function terminalThemeOf(id: string): TerminalTheme {
   const all = terminalThemes();
+  let fallback: TerminalTheme | null = null;
   for (const th of all) {
     if (th.id === id) {
       return th;
     }
+    if (th.id === TERMINAL_THEME_DEFAULT_DARK) {
+      fallback = th;
+    }
   }
-  if (all.length > 0) {
-    return all[0];
+  if (fallback !== null) {
+    return fallback;
   }
   return {
-    id: 'default', name: 'Default', dark: true, order: 0, foreground: '#D4D4D4', background: '#1E1E1E', cursor: '#FFFFFF',
-    colors: ['#000000', '#CD3131', '#0DBC79', '#E5E510', '#2472C8', '#BC3FBC', '#11A8CD', '#E5E5E5',
-      '#666666', '#F14C4C', '#23D18B', '#F5F543', '#3B8EEA', '#D670D6', '#29B8DB', '#FFFFFF']
+    id: TERMINAL_THEME_DEFAULT_DARK, name: 'LemonGalaxy Dark', dark: true, order: 0, foreground: '#D7DAE5', background: '#141622', cursor: '#C6E35A',
+    colors: ['#1E2130', '#F2777A', '#99CC99', '#FFCC66', '#6699CC', '#CC99CC', '#66CCCC', '#D3D0C8',
+      '#747369', '#F99157', '#B5E08C', '#FFD98A', '#8AB4E8', '#E2B5E2', '#8AE0E0', '#F2F0EC']
   };
 }
 

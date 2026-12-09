@@ -59,9 +59,3 @@ public final class TransferListenerAdapter: TransferListener, @unchecked Sendabl
     public func onProgress(done: UInt64, total: UInt64) { progress?(done, total) }
     public func onFinished(error: String?) { finished?(error) }
 }
-
-public final class AgentListenerAdapter: AgentListener, @unchecked Sendable {
-    public var handler: ((AgentEvent) -> Void)?
-    public init() {}
-    public func onEvent(event: AgentEvent) { handler?(event) }
-}

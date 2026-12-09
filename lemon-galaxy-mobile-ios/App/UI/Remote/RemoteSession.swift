@@ -27,7 +27,13 @@ final class RemoteSession: ObservableObject, Identifiable {
     let deviceId: String
     let title: String
     let platform: Platform
-    @Published private(set) var status: Status = .connecting { didSet { canvas.streaming = status == .streaming } }
+    @Published private(set) var status: Status = .connecting {
+        didSet {
+            canvas.streaming = status == .streaming
+            // 断开（重连中、失败）：按着或锁定的鼠标键抬起（与安卓一致）
+            if oldValue == .streaming && status != .streaming { mouseKeys.cancel() }
+        }
+    }
     @Published private(set) var displays: [DisplayInfo] = []
     @Published private(set) var displayId: UInt32?
     @Published private(set) var quality: VideoQuality
@@ -73,11 +79,18 @@ final class RemoteSession: ObservableObject, Identifiable {
     @Published private(set) var viewFlags = ViewportFlags()
     let canvas = RemoteCanvasView()
     /// 内置悬浮键盘的输入逻辑（上屏文字、功能键都走 canvas，和系统键盘一样受快捷键条的修饰键影响）
-    private(set) lazy var ime = ImeController(
-        settings: app?.settings ?? AppSettings(),
-        sendText: { [weak self] text in self?.canvas.insertText(text) },
-        sendKey: { [weak self] id in self?.canvas.pressKey(id) }
-    )
+    private(set) lazy var ime: ImeController = {
+        let c = ImeController(
+            settings: app?.settings ?? AppSettings(),
+            sendText: { [weak self] text in self?.canvas.insertText(text) },
+            sendKey: { [weak self] id in self?.canvas.pressKey(id) }
+        )
+        // 特殊键条上按着修饰键时，字母等直接发组合键（Ctrl+C 之类），不进输入法
+        c.modifiersActive = { [weak self] in self?.canvas.hasActiveMods ?? false }
+        return c
+    }()
+    /// 粘滞修饰键（ctrl alt gui shift）的开关状态：内置键盘的特殊键条按它高亮
+    @Published private(set) var keyMods: [String: Bool] = [:]
     /// 画面上方的短暂提示（缩放倍数、切换显示器、操作方式）
     let hud = RemoteHud()
     weak var app: AppModel?
@@ -137,6 +150,7 @@ final class RemoteSession: ObservableObject, Identifiable {
         canvas.beforePointerMove = { [weak keys] in keys?.beforeMove() }
         canvas.platform = platform
         canvas.send = { [weak self] events in self?.send(events) }
+        canvas.onModsChanged = { [weak self] m in self?.keyMods = m }
         canvas.onViewportChange = { [weak self] v, reason in
             guard let self else { return }
             let flags = ViewportFlags(v)
@@ -689,13 +703,16 @@ final class RemoteSession: ObservableObject, Identifiable {
     // MARK: 录像
 
     enum RecordingStop {
-        /// 用户点停止、换屏幕或画质重开画面、断线、切后台：界面还在（或回来时还在），弹「已保存」
-        case user, reopen, dropped, background
-        /// 离开画面、关闭会话：界面已经不在了，只给个提示条
-        case left, closed
+        /// 用户点停止、换屏幕或画质重开画面、断线、切后台、离开画面：界面还在（或回来时还在），弹「已保存」
+        case user, reopen, dropped, background, left
+        /// 关闭会话：界面已经不在了，只给个提示条
+        case closed
     }
 
     var isRecording: Bool { recordingStartedAt != nil }
+
+    /// 「只能查看」已经提示过（出画面后提示一次；与安卓一致）
+    var viewOnlyNoticeShown = false
 
     func toggleRecording() {
         if isRecording { stopRecording(.user) } else { startRecording() }
@@ -755,9 +772,10 @@ final class RemoteSession: ObservableObject, Identifiable {
             return
         }
         switch reason {
-        case .left, .closed:
+        case .closed:
             app?.showToast(L("remote.recordAutoSaved"))
-        case .user, .reopen, .dropped, .background:
+        case .user, .reopen, .dropped, .background, .left:
+            // 离开画面（收起、切到别的会话）时也存下来，回到画面再弹「已保存」（与安卓一致）
             savedRecording = SavedRecording(urls: urls, durationMs: info.durationMs, bytes: info.bytes)
         }
     }
@@ -901,4 +919,6 @@ struct SavedRecording: Identifiable {
     let urls: [URL]
     let durationMs: UInt64
     let bytes: UInt64
+    /// 分成了几个文件
+    var parts: Int { urls.count }
 }

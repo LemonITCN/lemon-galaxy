@@ -75,7 +75,7 @@
   "db_size_bytes": 1048576
 }
 ```
-- `GET /admin/stats/timeline?days=7` → `{ "items": [{ "day": "2026-11-21", "connections": 10, "relay_bytes": 0, "ai_tokens": 0, "logins": 3 }] }`
+- `GET /admin/stats/timeline?days=7` → `{ "items": [{ "day": "2026-11-21", "connections": 10, "relay_bytes": 0, "logins": 3 }] }`
 
 ### 5. 用户
 
@@ -87,29 +87,21 @@
   "totp_enabled": false, "require_totp": false,
   "account_initialized": false,      // 是否已在客户端完成首次登录（生成账号密钥）
   "account_epoch": 1,
-  "ai_enabled": true,
-  "ai_max_mode": "confirm_dangerous", // off | read_only | confirm_all | confirm_dangerous | full_trust
-  "ai_daily_token_limit": 0,          // 0 = 不限
-  "ai_monthly_token_limit": 0,
   "device_count": 2, "online_device_count": 1,
   "created_at": 0, "last_login_at": 0
 }
 ```
 
 - `GET /admin/users?q=&page=&page_size=` → `{ "items": [User], "total": n }`
-- `POST /admin/users` `{ "username", "display_name"?, "initial_password", "note"?, "require_totp"?, "ai_enabled"?, "ai_max_mode"? }` → `User`
+- `POST /admin/users` `{ "username", "display_name"?, "initial_password", "note"?, "require_totp"? }` → `User`
   - 用户名：3–32 位，字母数字和 `._-`，不区分大小写唯一。
 - `GET /admin/users/{id}` → `User`
-- `PATCH /admin/users/{id}` 任意可改字段：`display_name`、`note`、`disabled`、`require_totp`、`ai_enabled`、`ai_max_mode`、`ai_daily_token_limit`、`ai_monthly_token_limit` → `User`
+- `PATCH /admin/users/{id}` 任意可改字段：`display_name`、`note`、`disabled`、`require_totp` → `User`
 - `POST /admin/users/{id}/reset-password` `{ "new_password" }` → `User`
   - 后台要明确提示：重置后该用户必须在所有设备上重新登录，被控端也要重新登录该账号。
 - `POST /admin/users/{id}/reset-totp` → `{ "ok": true }`
 - `POST /admin/users/{id}/revoke-sessions` → `{ "ok": true }`（注销该用户所有设备的登录会话）
 - `DELETE /admin/users/{id}` → `{ "ok": true }`
-- `GET /admin/users/{id}/ai-grants` → `{ "items": [AiGrant] }`
-- `PUT /admin/users/{id}/ai-grants` `{ "items": [AiGrant] }` → `{ "items": [AiGrant] }`
-
-`AiGrant`：`{ "provider_id": 1, "models": ["*"] }`（`"*"` 表示该供应商全部模型）
 
 ### 6. 设备
 
@@ -150,34 +142,7 @@
 - `GET /admin/connections` → `{ "items": [Connection] }`
 - `POST /admin/connections/{id}/terminate` → `{ "ok": true }`
 
-### 8. 大模型供应商
-
-`AiProvider`：
-```json
-{
-  "id": 1, "name": "OpenCode Go", "kind": "opencode_go",   // opencode_go | openai_compatible
-  "base_url": "https://opencode.ai/zen/go/v1",
-  "has_api_key": true, "enabled": true,
-  "models": [ { "id": "glm-5.2", "name": "GLM-5.2", "vision": false, "tools": true, "context_length": 200000, "enabled": true } ],
-  "models_updated_at": 0, "created_at": 0
-}
-```
-- `GET /admin/ai/providers` → `{ "items": [AiProvider] }`
-- `POST /admin/ai/providers` `{ "name", "kind", "base_url"?, "api_key", "enabled"? }` → `AiProvider`（创建后自动拉一次模型列表）
-- `PATCH /admin/ai/providers/{id}` `{ "name"?, "base_url"?, "api_key"?, "enabled"? }` → `AiProvider`（`api_key` 只写不读）
-- `PUT /admin/ai/providers/{id}/models` `{ "items": [{ "id": "...", "enabled": true }] }` → `AiProvider`（单独停用某些模型）
-- `POST /admin/ai/providers/{id}/refresh-models` → `AiProvider`
-- `POST /admin/ai/providers/{id}/test` `{ "model": "..." }` → `{ "ok": true, "latency_ms": 1234, "reply": "..." }`
-- `DELETE /admin/ai/providers/{id}` → `{ "ok": true }`
-
-### 9. AI 用量
-
-- `GET /admin/ai/usage?from=&to=&user_id=&group_by=user|model|day` →
-```json
-{ "items": [ { "key": "alice", "requests": 10, "prompt_tokens": 1000, "completion_tokens": 200, "total_tokens": 1200 } ] }
-```
-
-### 10. 审计日志
+### 8. 审计日志
 
 `AuditEntry`：
 ```json
@@ -192,11 +157,12 @@
 ```
 action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.create`、`admin.delete`、`admin.password`、`admin.totp_bind`、`admin.totp_add`、`admin.totp_remove`、
 `user.create`、`user.update`、`user.delete`、`user.reset_password`、`user.reset_totp`、`user.totp_enable`、`user.totp_add`、`user.totp_remove`、`user.totp_disable`、`user.revoke_sessions`、`user.login`、`user.login_failed`、`user.locked`、`user.password_change`、
-`device.register`、`device.revoke`、`device.delete`、`connection.start`、`connection.end`、`ai.provider_create`、`ai.provider_update`、`ai.provider_delete`、`ai.grants_update`、`settings.update`、`update.upload`。
+`device.register`、`device.revoke`、`device.delete`、`connection.start`、`connection.end`、`settings.update`、`update.upload`。
+旧版本留下的 `ai.provider_create`、`ai.provider_update`、`ai.provider_delete`、`ai.grants_update`（自带 AI 已移除，不再产生）照常保留和显示。
 
 - `GET /admin/audit?from=&to=&actor_type=&action=&q=&page=&page_size=` → `{ "items": [AuditEntry], "total": n }`
 
-### 11. 系统设置
+### 9. 系统设置
 
 `Settings`：
 ```json
@@ -219,7 +185,7 @@ action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.c
 - `GET /admin/settings` → `Settings`
 - `PATCH /admin/settings` 任意字段 → `Settings`
 
-### 12. 更新包
+### 10. 更新包
 
 `UpdatePackage`：
 ```json
@@ -239,7 +205,7 @@ action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.c
 
 ### 1. 服务器信息
 
-- `GET /api/v1/info` → `{ "server_name", "version", "server_sign_pubkey": "b64", "min_client_version": "0.1.0", "features": ["ai","relay","assist"] }`
+- `GET /api/v1/info` → `{ "server_name", "version", "server_sign_pubkey": "b64", "min_client_version": "0.1.0", "features": ["relay","assist"] }`
 
 ### 2. 登录（OPAQUE）
 
@@ -253,11 +219,12 @@ action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.c
   ```
   → 成功：
   ```json
-  { "session_token": "...", "user": { "id": 3, "username": "alice", "display_name": "Alice", "ai_enabled": true },
+  { "session_token": "...", "user": { "id": 3, "username": "alice", "display_name": "Alice", "ai_enabled": false },
     "must_change_password": false,
     "account": { "epoch": 1, "pubkey": "b64" | null, "wrapped_secrets": "b64" | null, "nonce": "b64" | null } }
   ```
   `account.wrapped_secrets` 为空表示账号还没初始化（首次登录），客户端必须走改密码流程并初始化账号密钥。
+  `user.ai_enabled` 固定 `false`：自带 AI 已移除，留着只为兼容把它当必填字段的老客户端（扫码登录的 `user` 同样）。
   失败：`401 invalid_credentials` / `401 need_totp` / `423 locked` / `403 disabled`。
 - `POST /api/v1/auth/password/start`（Bearer）`{ "registration_request": "b64" }` → `{ "registration_response": "b64" }`
 - `POST /api/v1/auth/password/finish`（Bearer）
@@ -327,15 +294,7 @@ action 取值：`admin.login`、`admin.login_failed`、`admin.logout`、`admin.c
 `VaultItem`：`{ "id": "uuid", "kind": "...", "ciphertext": "b64", "nonce": "b64", "version": 13, "deleted": false, "updated_at": 0 }`
 kind：`folder`、`device_meta`、`ssh_host`、`rdp_host`、`credential`、`snippet`、`known_host`、`preferences`。明文结构见 ffi.md。
 
-### 5. AI 网关
-
-- `GET /api/v1/ai/models`（Bearer）→ `{ "enabled": true, "max_mode": "confirm_dangerous", "items": [{ "provider_id": 1, "provider_name": "OpenCode Go", "id": "glm-5.2", "name": "GLM-5.2", "vision": false, "tools": true, "context_length": 200000 }] }`
-- `POST /api/v1/ai/chat/completions`（Bearer）OpenAI Chat Completions 兼容请求体，额外字段：
-  `"lg_provider_id": 1`、`"lg_conversation_id": "ascii-id"`、`"lg_device_ids": ["..."]`（用于用量统计）。
-  服务器校验授权与额度、注入 API Key 与供应商要求的请求头后原样转发；`stream: true` 时以 SSE 原样回传，并在流里读取 usage 计量。
-  超额：`429 { "error": { "code": "quota_exceeded" } }`；未开通：`403 ai_disabled` / `403 model_not_granted`。
-
-### 6. 自动更新
+### 5. 自动更新
 
 - `GET /api/v1/updates/latest?component=&platform=&arch=&current=` → `{ "available": true, "version": "...", "url": "/api/v1/updates/files/{id}", "size": 0, "sha256": "...", "signature": "b64" }`
   另有 `notes`：应用里「更新说明」显示的纯文字——取发布页的「更新内容」一节（下载表格、快速开始等不要），列表项换成「• 」、去掉链接与格式标记；
@@ -343,17 +302,17 @@ kind：`folder`、`device_meta`、`ssh_host`、`rdp_host`、`credential`、`snip
   组件：`control`、`worker`（被控服务单文件）、`worker-desktop`（被控端桌面端：Windows 压缩包平台 `windows` / `windows7` / `windowsxp`，Linux 安装包平台 `linux-deb` / `linux-rpm`，见 [auto-update.md](auto-update.md)）、`mobile`、`server`。
 - `GET /api/v1/updates/files/{id}` → 文件。支持断点续传：带 `Range: bytes=起点-`（只认一段）回 206 与 `Content-Range`，起点超出文件回 416；不带 Range 回整个文件
 
-### 6.1 语音输入模型
+### 5.1 语音输入模型
 
 - `GET /api/v1/voice-models/{model}/{file}`（要登录）→ 手机端语音输入用的 sherpa-onnx 模型文件，Range 续传同上。
   只发 galaxy-proto `voice.rs` 清单里的模型与文件（清单里写死每个文件的大小与 SHA-256，客户端下完自己核对）。
   文件在服务器数据目录 `voice-models/<model>/`；没有（或大小不对）时回 `404 not_found`，同时在后台从官网补齐，见 [voice-input.md](voice-input.md)。
 
-### 7. WebSocket 信令 `GET /api/v1/ws`
+### 6. WebSocket 信令 `GET /api/v1/ws`
 
 请求头 `Authorization: Bearer <session_token>`；临时协助模式（未登录）用 `?assist=1&device_id=...`。
 消息为 JSON 文本帧，字段 `t` 表示类型，细节见 protocol.md。
 
-### 8. TCP 中转 `GET /api/v1/relay?token=<relay_token>`
+### 7. TCP 中转 `GET /api/v1/relay?token=<relay_token>`
 
 WebSocket 二进制帧，每帧一个 UDP 数据报的内容。详见 protocol.md。

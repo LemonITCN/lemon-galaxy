@@ -90,6 +90,8 @@ struct RemoteScreen: View {
             RemoteDock(session: session, actions: dockActions, expanded: $expanded, panel: $panel)
         }
         .background(Color.black.ignoresSafeArea())
+        // 外壳把会话放进导航栈（从远程桌面进文件就地压栈）时不显示导航栏
+        .toolbar(.hidden, for: .navigationBar)
         .environment(\.palette, Palettes.make(app.settings.palette, dark: true))
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
@@ -103,11 +105,22 @@ struct RemoteScreen: View {
             DockColors.onAccent = a.text
         }
         .onDisappear {
-            // 离开画面（收起、切到别的会话）就停止录像，并解除方向锁定
+            // 离开画面（收起、切到别的会话）就停止录像（存下来，回到画面再弹「已保存」），并解除方向锁定
             session.stopRecording(.left)
+            // 按着的鼠标键抬起（与安卓一致）
+            session.mouseKeys.cancel()
             OrientationLock.release()
         }
+        .onChange(of: session.status) { _ in noticeViewOnly() }
+        .onAppear { noticeViewOnly() }
         .modifier(RecordingSavedAlert(session: session))
+    }
+
+    /// 没有控制权限：出画面后提示一次「只能查看」（与安卓一致）
+    private func noticeViewOnly() {
+        guard session.status == .streaming, session.viewOnly, !session.viewOnlyNoticeShown else { return }
+        session.viewOnlyNoticeShown = true
+        session.hud.show(loc("remote.viewOnly"), "")
     }
 
     private func setKeyboard(_ on: Bool) {

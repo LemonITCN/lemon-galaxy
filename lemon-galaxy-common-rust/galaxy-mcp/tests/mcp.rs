@@ -1,7 +1,5 @@
 //! 端到端：起真的本机 HTTP 服务（假执行器 + 假账号目录），按两代协议发请求，验证鉴权、批准、SSE、取消与 stdio 桥接。
 
-use bytes::Bytes;
-use futures::stream::BoxStream;
 use galaxy_agent::agent::*;
 use galaxy_mcp::{ClientIdent, Host, ServerConfig};
 use galaxy_proto::peer::{DisplayInfo, FileEntry, ImageData, InputEvent, Origin};
@@ -15,13 +13,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, watch};
 
 const TOKEN: &str = "test-token-0123456789abcdef";
-
-struct NoLlm;
-impl Llm for NoLlm {
-    fn stream(&self, _body: Value) -> BoxFut<'_, anyhow::Result<BoxStream<'static, anyhow::Result<Bytes>>>> {
-        Box::pin(async { anyhow::bail!("外部调用不走模型") })
-    }
-}
 
 #[derive(Default)]
 struct FakeExec {
@@ -144,19 +135,11 @@ impl Host for TestHost {
         self.execs.lock().insert(client.key.clone(), exec.clone());
         let cfg = AgentConfig {
             conversation_id: format!("mcp-{}", client.key),
-            provider_id: 0,
-            model_id: String::new(),
-            vision: true,
-            context_length: 128_000,
             mode: AiMode::ConfirmDangerous,
-            admin_cap: AiMode::FullTrust,
-            plan_first: false,
-            max_steps: 100,
-            locale: "zh-CN".into(),
             trust_minutes: None,
         };
         let ui = Arc::new(Ui { key: client.key.clone(), approvals: self.approvals.clone(), events: self.events.clone() });
-        let agent = Agent::new(cfg, Arc::new(NoLlm), exec.clone(), Some(Arc::new(FakeWs { exec }) as Arc<dyn Workspace>), ui);
+        let agent = Agent::new(cfg, exec.clone(), Some(Arc::new(FakeWs { exec }) as Arc<dyn Workspace>), ui);
         a.insert(client.key.clone(), agent.clone());
         Ok(agent)
     }

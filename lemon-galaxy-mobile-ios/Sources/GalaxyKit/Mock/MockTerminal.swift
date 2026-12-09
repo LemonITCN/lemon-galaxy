@@ -264,7 +264,7 @@ final class MockTerminalChannel: TerminalChannel, @unchecked Sendable {
     }
 }
 
-/// 假命令输出，终端和 AI 的 run_command 共用。
+/// 假命令输出（模拟终端用）。
 enum MockShell {
     static let syslogLines = [
         "Nov 21 09:40:01 build-server-01 CRON[48211]: (root) CMD (command -v debian-sa1 > /dev/null && debian-sa1 1 1)",

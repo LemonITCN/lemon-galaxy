@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import GalaxyIme
+import GalaxyKit
 
 /// 远程桌面的内置悬浮键盘（iOS 不允许第三方键盘悬浮，所以画在 App 里）。
 /// 整屏可拖（左上把手）、可调大小（右上把手）；中文全拼 / 九宫格 / 双拼，英文，日文罗马字 / 12 键假名；
@@ -136,16 +137,26 @@ struct FloatingKeyboard: View {
             }
     }
 
+    /// 不在输入时的顶部工具条：收起、切到系统键盘（内置键盘自己的），后面是特殊键条——
+    /// 键与顺序同系统键盘上方的键条 / 安卓远程键盘：esc tab ctrl alt win ⇧ 方向 del 退格 回车 ｜ home end pgup pgdn F1–F12。
+    /// 修饰键是粘滞的（按一次高亮，下一个键带上它后松开），和系统键盘上方那份共用状态
     private var toolbar: some View {
         HStack(spacing: 0) {
             tool("keyboard.chevron.compact.down", loc("ime.hide"), onHide)
             tool("keyboard", loc("ime.systemKeyboard"), onSystemKeyboard)
-            tool("escape", "Esc") { session.canvas.pressKey("esc") }
-            tool("arrow.right.to.line", "Tab") { session.canvas.pressKey("tab") }
-            tool("arrow.left", loc("ime.left")) { session.canvas.pressKey("left") }
-            tool("arrow.up", loc("ime.up")) { session.canvas.pressKey("up") }
-            tool("arrow.down", loc("ime.down")) { session.canvas.pressKey("down") }
-            tool("arrow.right", loc("ime.right")) { session.canvas.pressKey("right") }
+            Rectangle().fill(Color.white.opacity(0.18)).frame(width: 1, height: 20 * scale).padding(.horizontal, 2 * scale)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 3 * scale) {
+                    ForEach(Self.specialKeys(mac: session.platform == .macos), id: \.id) { k in
+                        if k.id == "|" {
+                            Rectangle().fill(Color.white.opacity(0.18)).frame(width: 1, height: 20 * scale).padding(.horizontal, 2 * scale)
+                        } else {
+                            specialKey(k)
+                        }
+                    }
+                }
+                .padding(.trailing, 4 * scale)
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -155,11 +166,85 @@ struct FloatingKeyboard: View {
             Image(systemName: symbol)
                 .font(.system(size: 15 * scale, weight: .medium))
                 .foregroundStyle(.white.opacity(0.85))
-                .frame(maxWidth: .infinity, minHeight: headerH)
+                .frame(width: 34 * scale, height: headerH)
                 .contentShape(Rectangle())
         }
         .buttonStyle(KeyPressStyle(corner: 8 * scale))
         .accessibilityLabel(label)
+    }
+
+    /// 特殊键条的一个键：title 或 symbol；modifier 为真时是粘滞修饰键
+    struct SpecialKey {
+        let id: String
+        var title: String?
+        var symbol: String?
+        var modifier = false
+    }
+
+    static func specialKeys(mac: Bool) -> [SpecialKey] {
+        var keys: [SpecialKey] = [
+            SpecialKey(id: "esc", title: "esc"),
+            SpecialKey(id: "tab", title: "tab"),
+            SpecialKey(id: "ctrl", title: mac ? "⌃" : "ctrl", modifier: true),
+            SpecialKey(id: "alt", title: mac ? "⌥" : "alt", modifier: true),
+            SpecialKey(id: "gui", title: mac ? "⌘" : "win", modifier: true),
+            SpecialKey(id: "shift", title: "⇧", modifier: true),
+            SpecialKey(id: "left", symbol: "arrow.left"),
+            SpecialKey(id: "up", symbol: "arrow.up"),
+            SpecialKey(id: "down", symbol: "arrow.down"),
+            SpecialKey(id: "right", symbol: "arrow.right"),
+            SpecialKey(id: "delete", title: "del"),
+            SpecialKey(id: "backspace", symbol: "delete.left"),
+            SpecialKey(id: "enter", symbol: "return"),
+            SpecialKey(id: "|"),
+            SpecialKey(id: "home", title: "home"),
+            SpecialKey(id: "end", title: "end"),
+            SpecialKey(id: "pageUp", title: "pgup"),
+            SpecialKey(id: "pageDown", title: "pgdn"),
+        ]
+        for n in 1...12 { keys.append(SpecialKey(id: "f\(n)", title: "F\(n)")) }
+        return keys
+    }
+
+    private func specialKey(_ k: SpecialKey) -> some View {
+        let on = k.modifier && (session.keyMods[k.id] ?? false)
+        return Button {
+            if k.modifier {
+                session.canvas.toggleModifier(k.id)
+            } else {
+                // 工具条只在没有正在输入的拼音 / 假名时显示，直接发功能键（带上按着的修饰键）
+                session.canvas.pressKey(k.id)
+            }
+        } label: {
+            Group {
+                if let symbol = k.symbol {
+                    Image(systemName: symbol).font(.system(size: 13 * scale, weight: .medium))
+                } else {
+                    Text(k.title ?? "").font(.system(size: 13 * scale, weight: .medium, design: .monospaced))
+                }
+            }
+            .foregroundStyle(on ? DockColors.onAccent : .white.opacity(0.9))
+            .padding(.horizontal, 7 * scale)
+            .frame(minWidth: 32 * scale, minHeight: headerH - 10 * scale)
+            .background(RoundedRectangle(cornerRadius: 7 * scale, style: .continuous)
+                .fill(on ? DockColors.accent : Color.white.opacity(0.1)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KeyPressStyle(corner: 7 * scale))
+        .accessibilityLabel(k.title ?? Self.symbolLabel(k.id, loc))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private static func symbolLabel(_ id: String, _ loc: Strings) -> String {
+        switch id {
+        case "left": return loc("ime.left")
+        case "up": return loc("ime.up")
+        case "down": return loc("ime.down")
+        case "right": return loc("ime.right")
+        case "enter": return loc("ime.enter")
+        case "backspace": return loc("ime.backspace")
+        default: return id
+        }
     }
 
     private var voiceLine: some View {

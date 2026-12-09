@@ -27,7 +27,6 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
     /// 两步验证的验证器（一台手机一个）；有验证器 = 开着两步验证
     private var _totpAuths: [TotpAuthenticator] = []
     private var totpNextId: Int64 = 1
-    private var savedConversations: [String: MockAgentConversation] = [:]
     var timers: [DispatchSourceTimer] = []
     let queue = DispatchQueue(label: "mock.core.callbacks")
 
@@ -91,7 +90,7 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
     private func finishLogin(server: String, username: String) {
         let display = username.prefix(1).uppercased() + username.dropFirst()
         lock.lock()
-        _user = UserInfo(id: 3, username: username, displayName: display, aiEnabled: true, totpEnabled: !_totpAuths.isEmpty)
+        _user = UserInfo(id: 3, username: username, displayName: display, totpEnabled: !_totpAuths.isEmpty)
         _server = ServerInfo(address: server, name: zh ? "LemonIT 总部" : "LemonIT HQ", version: "0.1.0")
         pendingLogin = nil
         lock.unlock()
@@ -349,25 +348,6 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
         try await mockConnectSsh(hostId: hostId, prompt: prompt)
     }
 
-    // MARK: AI
-
-    override func aiModels() async throws -> AiModels {
-        await delay(200)
-        return AiModels(enabled: true, maxMode: .fullTrust, items: [
-            AiModel(providerId: 1, providerName: "OpenCode Go", id: "kimi-k2", name: "Kimi K2", vision: false, tools: true, contextLength: 131_072),
-            AiModel(providerId: 1, providerName: "OpenCode Go", id: "qwen3-vl-plus", name: "Qwen3 VL Plus", vision: true, tools: true, contextLength: 262_144),
-            AiModel(providerId: 1, providerName: "OpenCode Go", id: "glm-4.6", name: "GLM 4.6", vision: false, tools: true, contextLength: 200_000),
-            AiModel(providerId: 2, providerName: zh ? "公司网关" : "Company gateway", id: "deepseek-v3.2", name: "DeepSeek V3.2", vision: false, tools: true, contextLength: 128_000),
-        ])
-    }
-
-    override func newConversation(config: ConversationConfig, listener: AgentListener) async throws -> AgentConversation {
-        await delay(300)
-        let c = MockAgentConversation(client: self, config: config, listener: listener)
-        lock.locked { savedConversations[c.id()] = c }
-        return c
-    }
-
     override func accountActivity(limit: UInt32) async throws -> [ActivityItem] {
         await delay(150)
         let now = MockData.now
@@ -388,7 +368,7 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
     override func deviceId() -> String { "dev-self" }
     override func setLanDiscovery(active: Bool) {}
 
-    // MARK: 两步验证、历史对话
+    // MARK: 两步验证
 
     override func totpSetup() async throws -> TotpSetup {
         await delay(200)
@@ -449,22 +429,6 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
             totpNextId = 3
         }
     }
-    override func listConversations() -> [ConversationSummary] {
-        let all = lock.locked { Array(savedConversations.values) }
-        // 与内核一致：有了消息才落盘，还没发消息的新对话不在列表里
-        return all.filter { !$0.messages().isEmpty }.map { $0.summary() }.sorted { $0.updatedAt > $1.updatedAt }
-    }
-    override func openConversation(id: String, config: ConversationConfig?, listener: AgentListener) async throws -> AgentConversation {
-        await delay(150)
-        let c = lock.locked { savedConversations[id] }
-        guard let c else { throw GalaxyError.NotFound(detail: zh ? "对话不存在" : "Conversation not found") }
-        c.listener = listener
-        return c
-    }
-    override func deleteConversation(id: String) {
-        lock.locked { savedConversations[id] = nil }
-    }
-
     // MARK: 扫码登录（手机确认别的设备）
 
     private var qrPending: QrScanInfo?
@@ -539,23 +503,6 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
         timers.append(t)
     }
 
-    func targetName(_ t: AgentTarget) -> String {
-        switch t.kind {
-        case .device:
-            let d = device(t.id)
-            if let meta = vault().first(where: { if case .deviceMeta(let id, _, _, _, _) = $0.data { return id == t.id }; return false }),
-               case .deviceMeta(_, let alias?, _, _, _) = meta.data { return alias }
-            return d?.hostname ?? t.id
-        case .sshHost:
-            if let e = vault().first(where: { $0.id == t.id }), case .sshHost(let label, _, _, _, _, _, _, _, _, _, _) = e.data { return label }
-            return t.id
-        }
-    }
-
-    func targetPlatform(_ t: AgentTarget) -> Platform {
-        if t.kind == .device, let d = device(t.id) { return d.platform }
-        return .linux
-    }
 }
 
 // MARK: - PeerSession

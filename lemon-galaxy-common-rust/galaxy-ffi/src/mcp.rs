@@ -3,8 +3,7 @@
 //! （绑定各端一致），手机上调用返回「不支持」。
 //!
 //! - 每个外部客户端（按客户端名）一个智能体：确认过的设备、应用在它后续的调用里继续有效；空闲 2 小时回收。
-//! - 档位默认「危险操作确认」；不受服务器管理员的 AI 开关与上限限制（用户拍板），被控端机主给账号设的
-//!   AI 上限与绝对禁止清单照旧生效（被控端强制执行）。
+//! - 档位默认「危险操作确认」；被控端机主给账号设的 AI 上限与绝对禁止清单照旧生效（被控端强制执行）。
 //! - 「本机」在设备目录里，第一次用时和其他设备一样先请用户同意。
 //! - 令牌与地址写在数据目录的 mcp-endpoint.json（只有本机用户可读），stdio 桥接从这里读。
 
@@ -58,7 +57,7 @@ pub struct McpStatus {
 pub trait McpListener: Send + Sync {
     /// 服务状态、客户端列表、待批准数变化
     fn on_status(&self, status: McpStatus);
-    /// 某个客户端的智能体事件：工具卡片、需要批准、输出、结果、请求输入密码等（与 AI 对话的事件相同）
+    /// 某个客户端的智能体事件：工具卡片、需要批准、输出、结果、请求输入密码等
     fn on_event(&self, client_key: String, event: AgentEvent);
 }
 
@@ -210,13 +209,6 @@ mod imp {
         format!("lgm_{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(galaxy_crypto::random_bytes::<32>()))
     }
 
-    struct NoLlm;
-    impl ga::Llm for NoLlm {
-        fn stream(&self, _body: serde_json::Value) -> ga::BoxFut<'_, anyhow::Result<futures::stream::BoxStream<'static, anyhow::Result<bytes::Bytes>>>> {
-            Box::pin(async { anyhow::bail!("外部智能体调用不经过大模型") })
-        }
-    }
-
     /// 智能体事件 → 界面；顺手维护「正在执行 / 待批准」。
     struct Ui {
         key: String,
@@ -279,21 +271,12 @@ mod imp {
             let (mode, trust) = *self.mode.lock();
             let cfg = ga::AgentConfig {
                 conversation_id: format!("mcp-{}-{}", ident.key, &uuid::Uuid::new_v4().simple().to_string()[..8]),
-                provider_id: 0,
-                model_id: String::new(),
-                vision: true,
-                context_length: 0,
                 mode,
-                // 用户拍板：MCP 不受服务器管理员的 AI 开关与上限限制；被控端机主的上限照旧（被控端强制）
-                admin_cap: galaxy_proto::AiMode::FullTrust,
-                plan_first: false,
-                max_steps: 0,
-                locale: crate::locale(),
                 trust_minutes: trust,
             };
             let ui = Arc::new(Ui { key: ident.key.clone(), shared: Arc::downgrade(self) });
             // 「本机」不预先加入、也不预先授权：它在设备目录里，第一次用时和其他设备一样先请用户同意
-            Ok(ga::Agent::new(cfg, Arc::new(NoLlm), exec, Some(ws as Arc<dyn ga::Workspace>), ui))
+            Ok(ga::Agent::new(cfg, exec, Some(ws as Arc<dyn ga::Workspace>), ui))
         }
     }
 

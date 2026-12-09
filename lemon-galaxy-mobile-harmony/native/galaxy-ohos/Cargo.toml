@@ -22,6 +22,11 @@ chacha20poly1305 = "0.10"
 rand = "0.8"
 hex = "0.4"
 
+[features]
+# 内核 PeerSession::start_audio_with 把解码后的声音交给宿主，Peer.startAudio 用 OHAudio 播放（见 src/audio.rs）
+default = ["host-audio"]
+host-audio = []
+
 [build-dependencies]
 napi-build-ohos = "1.2"
 

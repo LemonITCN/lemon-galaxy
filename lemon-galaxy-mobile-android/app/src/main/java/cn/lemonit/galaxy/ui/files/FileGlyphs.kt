@@ -37,7 +37,19 @@ internal val ShareGlyph: ImageVector by lazy {
     )
 }
 
-/** 文件类型 → 图标。 */
+/** PDF 文件（Lucide file-type），与 iOS 端单独一类图标对应 */
+internal val FilePdfGlyph: ImageVector by lazy {
+    GlyphBuilder.build(
+        "file-type",
+        P("M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"),
+        P("M14 2v5a1 1 0 0 0 1 1h5"),
+        P("M11 18h2"),
+        P("M12 12v6"),
+        P("M9 13v-1h6v1"),
+    )
+}
+
+/** 文件类型 → 图标（分类与 iOS 端一致：多出 PDF、纯文本两类，其余文件是空白文档）。 */
 fun fileIcon(e: FileEntry): ImageVector = when (e.kind) {
     FileKind.DIR -> Lucide.FolderFill
     FileKind.SYMLINK -> Lucide.FileSymlink
@@ -48,7 +60,9 @@ fun fileIcon(e: FileEntry): ImageVector = when (e.kind) {
         "mp3", "wav", "flac", "aac", "m4a", "ogg" -> Lucide.FileAudio
         "zip", "gz", "tgz", "xz", "bz2", "7z", "rar", "iso", "tar", "dmg", "zst" -> Lucide.FileArchive
         "sh", "bash", "zsh", "ps1", "bat", "py", "rb", "js", "ts", "go", "rs", "kt", "java", "c", "h", "cpp", "swift", "json", "yaml", "yml", "toml", "xml", "html", "css" -> Lucide.FileCode
-        else -> Lucide.FileText
+        "pdf" -> FilePdfGlyph
+        "log", "txt", "md", "conf", "ini", "cfg", "env" -> Lucide.FileText
+        else -> Lucide.File
     }
 }
 
@@ -69,6 +83,7 @@ private fun fileTint(e: FileEntry): Color {
             Lucide.FileAudio -> c.purple
             Lucide.FileArchive -> c.brown
             Lucide.FileCode -> c.green
+            FilePdfGlyph -> c.red
             else -> c.gray
         }
     }

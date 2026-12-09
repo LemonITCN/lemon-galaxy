@@ -1,13 +1,7 @@
 // 管理后台接口，一个函数对应 docs/api.md 第一部分的一个接口。
-import { del, get, patch, post, put, upload } from './http'
+import { del, get, patch, post, upload } from './http'
 import type {
   AdminUser,
-  AiGrant,
-  AiModel,
-  AiProvider,
-  AiProviderCreate,
-  AiProviderPatch,
-  AiTestResult,
   AuditEntry,
   AuditQuery,
   Connection,
@@ -28,8 +22,6 @@ import type {
   TotpSetupResult,
   UpdateList,
   UpdatePackage,
-  UsageQuery,
-  UsageRow,
   User,
   UserCreate,
   UserPatch,
@@ -79,8 +71,6 @@ export const resetUserPassword = (id: number, new_password: string) => post<User
 export const resetUserTotp = (id: number) => post<OkResult>(`/users/${id}/reset-totp`)
 export const revokeUserSessions = (id: number) => post<OkResult>(`/users/${id}/revoke-sessions`)
 export const deleteUser = (id: number) => del<OkResult>(`/users/${id}`)
-export const getUserGrants = (id: number) => get<ItemsOf<AiGrant>>(`/users/${id}/ai-grants`)
-export const putUserGrants = (id: number, items: AiGrant[]) => put<ItemsOf<AiGrant>>(`/users/${id}/ai-grants`, { items })
 
 // 6. 设备
 export const listDevices = (q: DeviceQuery) => get<Page<Device>>('/devices', q as Record<string, unknown>)
@@ -100,28 +90,14 @@ export const deleteNode = (id: number) => del<OkResult>(`/nodes/${id}`)
 export const listConnections = (silent = false) => get<ItemsOf<Connection>>('/connections', undefined, { silent })
 export const terminateConnection = (id: string) => post<OkResult>(`/connections/${id}/terminate`)
 
-// 8. 大模型供应商
-export const listProviders = () => get<ItemsOf<AiProvider>>('/ai/providers')
-export const createProvider = (body: AiProviderCreate) => post<AiProvider>('/ai/providers', body)
-export const updateProvider = (id: number, body: AiProviderPatch) => patch<AiProvider>(`/ai/providers/${id}`, body)
-export const setProviderModels = (id: number, items: Pick<AiModel, 'id' | 'enabled'>[]) =>
-  put<AiProvider>(`/ai/providers/${id}/models`, { items })
-export const refreshProviderModels = (id: number) => post<AiProvider>(`/ai/providers/${id}/refresh-models`)
-export const testProvider = (id: number, model: string) =>
-  post<AiTestResult>(`/ai/providers/${id}/test`, { model }, { silent: true })
-export const deleteProvider = (id: number) => del<OkResult>(`/ai/providers/${id}`)
-
-// 9. AI 用量
-export const aiUsage = (q: UsageQuery) => get<ItemsOf<UsageRow>>('/ai/usage', q as unknown as Record<string, unknown>)
-
-// 10. 审计日志
+// 8. 审计日志
 export const listAudit = (q: AuditQuery) => get<Page<AuditEntry>>('/audit', q as Record<string, unknown>)
 
-// 11. 系统设置
+// 9. 系统设置
 export const getSettings = () => get<Settings>('/settings')
 export const updateSettings = (body: Partial<Settings>) => patch<Settings>('/settings', body)
 
-// 12. 更新包
+// 10. 更新包
 export const listUpdates = () => get<UpdateList>('/updates')
 export const checkUpdates = () => post<UpdateList>('/updates/check')
 export const uploadUpdate = (file: File, sums: File, signature: File, onProgress?: (p: number) => void) =>

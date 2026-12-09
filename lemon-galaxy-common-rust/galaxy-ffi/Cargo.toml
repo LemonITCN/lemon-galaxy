@@ -25,7 +25,6 @@ galaxy-crypto.workspace = true
 galaxy-net.workspace = true
 galaxy-client = { workspace = true, features = ["playback"] }
 galaxy-host.workspace = true
-reqwest.workspace = true
 galaxy-agent.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
@@ -37,7 +36,6 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 parking_lot.workspace = true
 vt100 = "0.18"
-bytes.workspace = true
 uuid.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 uniffi = { version = "=0.32.0" }

@@ -88,6 +88,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -339,11 +344,24 @@ private fun DockHandle(
     val swipe by rememberUpdatedState(onSwipe)
     val move by rememberUpdatedState(onMove)
     val expandText = stringResource(R.string.rd_menu_expand)
+    val nextText = stringResource(R.string.rd_next_display)
+    val prevText = stringResource(R.string.rd_prev_display)
     Box(
         modifier
             .size(HandleW + 14.dp, HandleTouchH)
             .testTag("remote-dock-handle")
-            .semantics { contentDescription = expandText }
+            // 读屏（TalkBack）：点按展开；多块屏时自定义操作切换上一块 / 下一块（对应 iOS 的上下调节）
+            .semantics {
+                contentDescription = expandText
+                role = Role.Button
+                onClick { tap(); true }
+                if (canSwitch) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(nextText) { swipe(1); true },
+                        CustomAccessibilityAction(prevText) { swipe(-1); true },
+                    )
+                }
+            }
             // 右边缘是系统返回手势区：把手这一段让给应用
             .systemGestureExclusion()
             .pointerInput(canSwitch) {
@@ -847,7 +865,8 @@ private fun unbreakable(text: String): String = text.replace(' ', '\u00A0').toLi
 /** 屏幕卡片横排最后的虚线框卡片：加号 +「加虚拟屏」+ 已加块数 n / N，加满时置灰。 */
 @Composable
 private fun AddDisplayCard(ui: RemoteUi, modifier: Modifier, onClick: () -> Unit) {
-    val enabled = !ui.virtualFull
+    // 正在加屏时也置灰（与 iOS 端一致）
+    val enabled = !ui.virtualFull && !ui.virtualAdding
     val fg = if (enabled) Color.White else Color.White.copy(alpha = 0.35f)
     val line = if (enabled) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.16f)
     Row(
@@ -1233,7 +1252,8 @@ private fun ToolsPanel(ui: RemoteUi, elapsed: String?, actions: RemoteActions) {
                 if (ui.recording) Glyphs.StopSquare else Lucide.CircleDot,
                 elapsed ?: stringResource(R.string.rd_record),
                 danger = ui.recording,
-                enabled = ui.status == RemoteStatus.STREAMING && !ui.recordingBusy,
+                // 录像中即使还没出画面也能点来停止（与 iOS 端一致）
+                enabled = (ui.recording || ui.status == RemoteStatus.STREAMING) && !ui.recordingBusy,
                 description = stringResource(if (ui.recording) R.string.rd_record_stop else R.string.rd_record),
             ) { actions.onRecord() },
         )

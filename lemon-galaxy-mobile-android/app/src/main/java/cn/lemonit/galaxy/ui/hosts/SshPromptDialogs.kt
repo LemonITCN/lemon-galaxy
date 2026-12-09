@@ -2,69 +2,89 @@ package cn.lemonit.galaxy.ui.hosts
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cn.lemonit.galaxy.R
-import cn.lemonit.galaxy.ui.components.AlertAction
-import cn.lemonit.galaxy.ui.components.AlertRole
-import cn.lemonit.galaxy.ui.components.IconTile
-import cn.lemonit.galaxy.ui.components.IosAlert
-import cn.lemonit.galaxy.ui.components.IosTextField
+import cn.lemonit.galaxy.ui.components.ButtonStyle
+import cn.lemonit.galaxy.ui.components.FieldRow
+import cn.lemonit.galaxy.ui.components.GroupedSection
+import cn.lemonit.galaxy.ui.components.InfoButton
+import cn.lemonit.galaxy.ui.components.IosButton
+import cn.lemonit.galaxy.ui.components.IosSheet
+import cn.lemonit.galaxy.ui.components.PageMargin
 import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
 
 /**
- * SSH 连接时内核要的输入：密码、私钥口令、键盘交互问题。[echo] 为 false 时遮挡输入。
+ * SSH 连接时内核要的输入：密码、私钥口令、键盘交互问题（半屏面板，与 iOS 端一致）。
+ * 左上取消、右上确认，键盘上的「完成」也能提交；打开即弹键盘。[echo] 为 false 时遮挡输入。
  * [key] 每个新问题不同，输入框随之清空。
  */
 @Composable
 fun SecretAskDialog(key: Long, title: String?, prompt: String, echo: Boolean, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
     var value by remember(key) { mutableStateOf("") }
-    IosAlert(
+    val focus = remember(key) { FocusRequester() }
+    IosSheet(
         onDismissRequest = onCancel,
-        title = title ?: stringResource(R.string.secret_prompt_title),
-        message = prompt.trim(),
-        icon = { IconTile(Lucide.KeyRound, Galaxy.colors.accent, size = 40.dp) },
-        actions = listOf(
-            AlertAction(stringResource(R.string.cancel), AlertRole.Cancel, onClick = onCancel),
-            AlertAction(stringResource(R.string.ok), AlertRole.Preferred) { onSubmit(value) },
-        ),
+        title = stringResource(R.string.secret_prompt_title),
+        onConfirm = { onSubmit(value) },
     ) {
-        IosTextField(
-            value, { value = it },
-            secure = !echo,
-            keyboardOptions = KeyboardOptions(keyboardType = if (echo) KeyboardType.Ascii else KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
+            GroupedSection(header = title?.takeIf { it.isNotBlank() }) {
+                Text(
+                    prompt.trim(),
+                    style = Galaxy.type.callout,
+                    color = Galaxy.colors.label,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = PageMargin, vertical = 12.dp),
+                )
+                FieldRow(
+                    value, { value = it },
+                    stringResource(if (echo) R.string.secret_answer else R.string.secret_password_hint),
+                    secure = !echo,
+                    keyboardOptions = KeyboardOptions(keyboardType = if (echo) KeyboardType.Ascii else KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onSubmit(value) }),
+                    fieldModifier = Modifier.focusRequester(focus),
+                )
+            }
+            InfoRow(stringResource(R.string.ssh_secret_info))
+        }
     }
+    LaunchedEffect(key) { runCatching { focus.requestFocus() } }
 }
 
 /**
- * 主机密钥确认：显示密钥类型与 SHA256 指纹。
- * 首次连接是普通确认；[changed] 为 true（与加密库记录不一致）时用警告样式，默认动作是不信任，
- * 点空白处或返回键也按不信任处理。
+ * 主机密钥确认（半屏面板，与 iOS 端一致）：主机、密钥类型、SHA256 指纹（可选中复制），说明在 i 里。
+ * 首次连接是普通确认；[changed] 为 true（与加密库记录不一致）时醒目警告，信任降为红色的次要按钮，
+ * 左上关闭、下拉或返回键都按不信任处理。
  */
 @Composable
 fun HostKeyDialog(
@@ -78,47 +98,52 @@ fun HostKeyDialog(
 ) {
     val c = Galaxy.colors
     val address = if (port == 22) host else "$host:$port"
-    IosAlert(
+    IosSheet(
         onDismissRequest = onReject,
-        dismissOnOutside = !changed,
         title = stringResource(if (changed) R.string.host_key_changed_title else R.string.host_key_new_title),
-        message = stringResource(if (changed) R.string.host_key_changed_message else R.string.host_key_new_message, address),
-        icon = { IconTile(if (changed) Lucide.TriangleAlert else Lucide.KeyRound, if (changed) c.red else c.accent, size = 40.dp) },
-        // 变化时「取消」是主按钮，信任降为红字的次要按钮
-        actions = if (changed) {
-            listOf(
-                AlertAction(stringResource(R.string.host_key_trust_anyway), AlertRole.Destructive, onClick = onTrust),
-                AlertAction(stringResource(R.string.cancel), AlertRole.Preferred, onClick = onReject),
-            )
-        } else {
-            listOf(
-                AlertAction(stringResource(R.string.cancel), AlertRole.Cancel, onClick = onReject),
-                AlertAction(stringResource(R.string.host_key_trust), AlertRole.Preferred, onClick = onTrust),
-            )
-        },
     ) {
-        val shape = RoundedCornerShape(16.dp)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(c.tertiaryFill, shape)
-                .then(if (changed) Modifier.border(1.dp, c.red.copy(alpha = 0.6f), shape) else Modifier)
-                .padding(14.dp),
-        ) {
-            FieldLine(stringResource(R.string.host_key_host), address)
-            Spacer(Modifier.height(10.dp))
-            FieldLine(stringResource(R.string.host_key_type), keyType)
-            Spacer(Modifier.height(10.dp))
-            FieldLine(stringResource(R.string.host_key_fingerprint), fingerprint.removePrefix("SHA256:"))
-        }
-        if (changed) {
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Lucide.TriangleAlert, null, tint = c.red, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.host_key_changed_hint), style = Galaxy.type.footnote, color = c.red)
+        Column(Modifier.padding(top = 8.dp, bottom = 8.dp)) {
+            if (changed) {
+                Row(Modifier.padding(horizontal = PageMargin + 4.dp).padding(bottom = 12.dp), verticalAlignment = Alignment.Top) {
+                    Icon(Lucide.TriangleAlert, null, tint = c.red, modifier = Modifier.size(18.dp).padding(top = 1.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.host_key_changed_message, address), style = Galaxy.type.callout, color = c.red)
+                }
+            }
+            val shape = RoundedCornerShape(16.dp)
+            Column(
+                Modifier
+                    .padding(horizontal = PageMargin)
+                    .fillMaxWidth()
+                    .background(c.cell, shape)
+                    .then(if (changed) Modifier.border(1.dp, c.red.copy(alpha = 0.6f), shape) else Modifier)
+                    .padding(14.dp),
+            ) {
+                FieldLine(stringResource(R.string.host_key_host), address)
+                Spacer(Modifier.height(10.dp))
+                FieldLine(stringResource(R.string.host_key_type), keyType)
+                Spacer(Modifier.height(10.dp))
+                FieldLine(stringResource(R.string.host_key_fingerprint), fingerprint.removePrefix("SHA256:"))
+            }
+            InfoRow(if (changed) stringResource(R.string.host_key_changed_hint) else stringResource(R.string.host_key_new_message, address))
+            Column(Modifier.padding(horizontal = PageMargin), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (changed) {
+                    // 密钥变了：默认动作是不信任（主按钮是取消），信任降为红色的次要按钮
+                    IosButton(stringResource(R.string.cancel), onReject, Modifier.heightIn(min = 50.dp), style = ButtonStyle.Filled)
+                    IosButton(stringResource(R.string.host_key_trust_anyway), onTrust, Modifier.heightIn(min = 50.dp), style = ButtonStyle.DestructiveGray)
+                } else {
+                    IosButton(stringResource(R.string.host_key_trust), onTrust, Modifier.heightIn(min = 50.dp), style = ButtonStyle.Filled)
+                }
             }
         }
+    }
+}
+
+/** 分组下方靠右的说明 i。 */
+@Composable
+private fun InfoRow(text: String) {
+    Row(Modifier.fillMaxWidth().padding(end = PageMargin + 4.dp, top = 2.dp, bottom = 10.dp), horizontalArrangement = Arrangement.End) {
+        InfoButton(text, size = 15.dp)
     }
 }
 

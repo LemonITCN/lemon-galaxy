@@ -23,9 +23,9 @@ extension SelfTest {
         if settings.mcpEnabled || mcp.running { problems.append("MCP 服务默认应关闭") }
         if mcpDefaultPort() != 47821 || settings.mcpPort != 47821 { problems.append("MCP 默认端口应为 47821：\(settings.mcpPort)") }
         if mcp.mode != .confirmDangerous { problems.append("MCP 默认档位应为危险操作确认：\(mcp.mode)") }
-        // 侧栏没有单独的 SFTP 分区（文件在设备、主机的「文件」里打开）；「MCP」在「AI 智能体」后面
-        if !NavSection.allCases.elementsEqual([.hosts, .forwards, .ai, .mcp, .snippets, .local, .settings]) {
-            problems.append("侧栏分区不对（应为 设备与主机、端口映射、AI 智能体、MCP、片段、本机被控、设置）：\(NavSection.allCases.map(\.rawValue))")
+        // 侧栏没有单独的 SFTP 分区（文件在设备、主机的「文件」里打开）；「MCP」在「端口映射」后面
+        if !NavSection.allCases.elementsEqual([.hosts, .forwards, .mcp, .snippets, .local, .settings]) {
+            problems.append("侧栏分区不对（应为 设备与主机、端口映射、MCP、片段、本机被控、设置）：\(NavSection.allCases.map(\.rawValue))")
         }
         app.selectHome(.mcp)
         shot("\(prefix)-59a-mcp-off", app, window: window, host: host)

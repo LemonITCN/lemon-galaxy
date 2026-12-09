@@ -1,6 +1,8 @@
 package cn.lemonit.galaxy.ui.terminal
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -47,6 +49,8 @@ object TerminalColorsApplier {
     }
 }
 
+private val LINK_RE = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+
 private class GalaxyTerminalViewClient(
     private val view: () -> TerminalView?,
     private val mods: ModifierKeys,
@@ -62,8 +66,22 @@ private class GalaxyTerminalViewClient(
 
     override fun onSingleTapUp(e: MotionEvent?) {
         val v = view() ?: return
+        // 点到 http / https 链接就用浏览器打开（与 iOS 端一致），否则弹键盘
+        if (e != null && openLinkAt(v, e)) return
         v.requestFocus()
         (v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.showSoftInput(v, 0)
+    }
+
+    private fun openLinkAt(v: TerminalView, e: MotionEvent): Boolean {
+        val screen = v.mEmulator?.screen ?: return false
+        val (col, row) = v.getColumnAndRow(e, true).let { it[0] to it[1] }
+        val word = runCatching { screen.getWordAtLocation(col, row) }.getOrNull() ?: return false
+        val url = LINK_RE.find(word)?.value?.trimEnd('.', ',', ';', ':', ')', ']', '}', '>', '\'', '"') ?: return false
+        return runCatching {
+            v.context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }.isSuccess
     }
 
     override fun shouldBackButtonBeMappedToEscape() = false
@@ -118,6 +136,11 @@ class TerminalViewRef {
         val v = view ?: return
         v.requestFocus()
         (v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.showSoftInput(v, 0)
+    }
+
+    fun hideKeyboard() {
+        val v = view ?: return
+        (v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(v.windowToken, 0)
     }
 }
 

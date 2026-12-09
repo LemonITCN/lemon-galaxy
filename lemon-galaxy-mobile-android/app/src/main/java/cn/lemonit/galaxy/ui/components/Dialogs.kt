@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -241,6 +243,8 @@ fun IosSheet(
     onConfirm: (() -> Unit)? = null,
     confirmEnabled: Boolean = true,
     confirmBusy: Boolean = false,
+    /** 确认是删除这类危险操作时，确认勾用红色 */
+    confirmDestructive: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -259,7 +263,8 @@ fun IosSheet(
         CompositionLocalProvider(LocalGalaxyColors provides outer.elevatedVariant()) {
             val c = Galaxy.colors
             val shape = RoundedCornerShape(34.dp)
-            val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            // 面板里有输入框时键盘弹起把面板顶上去（取导航栏与键盘中较高的那个）
+            val nav = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
             Column(
                 modifier
                     .padding(start = 8.dp, end = 8.dp, bottom = 8.dp + nav)
@@ -284,16 +289,17 @@ fun IosSheet(
                                 modifier = Modifier.align(Alignment.CenterStart), size = 36.dp, iconSize = 14.dp,
                             )
                             Box(Modifier.align(Alignment.CenterEnd), contentAlignment = Alignment.Center) {
+                                val confirmColor = if (confirmDestructive) c.red else c.accent
                                 if (confirmBusy) {
-                                    Box(Modifier.size(36.dp).clip(CircleShape).background(c.accent), contentAlignment = Alignment.Center) {
+                                    Box(Modifier.size(36.dp).clip(CircleShape).background(confirmColor), contentAlignment = Alignment.Center) {
                                         ActivityIndicator(size = 16.dp, color = c.onAccent)
                                     }
                                 } else {
                                     CircleIconButton(
                                         Glyphs.Checkmark, stringResource(R.string.done), onConfirm,
                                         size = 36.dp, iconSize = 16.dp,
-                                        tint = if (confirmEnabled) c.onAccent else c.tertiaryLabel,
-                                        background = if (confirmEnabled) c.accent else c.tertiaryFill,
+                                        tint = if (confirmEnabled) (if (confirmDestructive) Color.White else c.onAccent) else c.tertiaryLabel,
+                                        background = if (confirmEnabled) confirmColor else c.tertiaryFill,
                                         enabled = confirmEnabled,
                                     )
                                 }

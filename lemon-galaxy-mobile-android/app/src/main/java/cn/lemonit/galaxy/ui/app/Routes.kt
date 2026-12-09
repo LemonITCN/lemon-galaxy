@@ -14,7 +14,11 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -33,22 +37,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import cn.lemonit.galaxy.R
-import cn.lemonit.galaxy.app.AiModelsState
 import cn.lemonit.galaxy.app.AppContainer
-import cn.lemonit.galaxy.app.MentionCandidate
-import cn.lemonit.galaxy.app.Refs
-import cn.lemonit.galaxy.app.Tab
-import cn.lemonit.galaxy.app.aiAvailability
-import cn.lemonit.galaxy.app.canSend
-import cn.lemonit.galaxy.app.capMode
-import cn.lemonit.galaxy.app.mentionCandidates
-import cn.lemonit.galaxy.app.pickDefaultModel
-import cn.lemonit.galaxy.core.bridge.AiModel
-import cn.lemonit.galaxy.ui.ai.ChatActions
-import cn.lemonit.galaxy.ui.ai.ChatScreen
-import cn.lemonit.galaxy.ui.ai.ChatSettings
-import cn.lemonit.galaxy.ui.ai.ComposerState
-import cn.lemonit.galaxy.ui.ai.RefSources
 import cn.lemonit.galaxy.app.EntryKind
 import cn.lemonit.galaxy.app.HostItem
 import cn.lemonit.galaxy.app.HostTree
@@ -57,9 +46,6 @@ import cn.lemonit.galaxy.app.Route
 import cn.lemonit.galaxy.app.TabStatus
 import cn.lemonit.galaxy.app.TargetRef
 import cn.lemonit.galaxy.app.userMessage
-import cn.lemonit.galaxy.core.bridge.AiMode
-import cn.lemonit.galaxy.core.bridge.ApprovalDecision
-import cn.lemonit.galaxy.core.bridge.ConversationConfig
 import cn.lemonit.galaxy.core.bridge.FileEntry
 import cn.lemonit.galaxy.core.bridge.FileKind
 import cn.lemonit.galaxy.core.bridge.InputEvent
@@ -110,8 +96,6 @@ fun RouteContent(route: Route, container: AppContainer, nav: Navigator, showBack
         is Route.Files -> FilesRoute(route.target, container, nav, showBack)
         is Route.FileEditor -> FileEditorRoute(route, container, nav)
         is Route.Remote -> RemoteRoute(route.deviceId, container, nav)
-        is Route.Conversation -> ChatRoute(route.id, null, container, nav, showBack)
-        is Route.NewConversation -> ChatRoute(null, route.target, container, nav, showBack)
         is Route.EditEntry -> EditorRoute(route, container, nav)
         Route.Licenses -> LicensesScreen(onBack = { nav.pop() }, onOpen = openUrl)
         is Route.Vault -> VaultRoute(route.kind, container, nav, showBack || !isWideLayout())
@@ -177,6 +161,7 @@ fun TerminalRoute(container: AppContainer, nav: Navigator, showBack: Boolean) {
         snippets = data.snippets.mapNotNull { it.data as? VaultData.Snippet },
         voiceAvailable = voiceAvailable,
         showBack = showBack || !isWideLayout(),
+        sessionChoices = terminalSessionChoices(container, nav, active.id),
         actions = object : TerminalActions {
             override fun onBack() {
                 nav.pop()
@@ -232,7 +217,6 @@ fun TerminalRoute(container: AppContainer, nav: Navigator, showBack: Boolean) {
             override fun onPaste() = active.onPasteTextFromClipboard(null)
             override fun onSnippetInsert(snippet: VaultData.Snippet) = active.sendText(snippet.command)
             override fun onOpenFiles() = nav.push(Route.Files(active.target))
-            override fun onOpenAi() = nav.push(Route.NewConversation(active.target))
         },
     )
 
@@ -272,6 +256,12 @@ fun TerminalRoute(container: AppContainer, nav: Navigator, showBack: Boolean) {
 
 // ---------------- 文件 ----------------
 
+private val fileBrowserMaps = java.util.WeakHashMap<AppContainer, MutableMap<TargetRef, FileBrowserController>>()
+
+/** 每个 AppContainer 按目标留着打开中的文件浏览器（只在主线程用）。 */
+val AppContainer.fileBrowsers: MutableMap<TargetRef, FileBrowserController>
+    get() = synchronized(fileBrowserMaps) { fileBrowserMaps.getOrPut(this) { mutableMapOf() } }
+
 @Composable
 fun FilesRoute(target: TargetRef, container: AppContainer, nav: Navigator, showBack: Boolean) {
     // 连接期间持有组播锁，内核的局域网发现才收得到回应
@@ -280,12 +270,21 @@ fun FilesRoute(target: TargetRef, container: AppContainer, nav: Navigator, showB
     val data by container.hosts.data.collectAsState()
     val title = data.targetName(target)
     val controller = remember(target) {
-        // 排序与显示隐藏文件沿用上次的选择
-        val p = container.settings.prefs.value
-        FileBrowserController(
-            target, container.connections, container.scope, container::toast,
-            SortKey.of(p.fileSort), p.fileSortDescending, p.showHiddenFiles,
-        ).also { it.start() }
+        // 文件页压着编辑器时会被移出组合：浏览器按目标留在 container 里，回来时还在原目录（编辑器存完也靠它刷新）
+        container.fileBrowsers.getOrPut(target) {
+            // 排序与显示隐藏文件沿用上次的选择
+            val p = container.settings.prefs.value
+            FileBrowserController(
+                target, container.connections, container.scope, container::toast,
+                SortKey.of(p.fileSort), p.fileSortDescending, p.showHiddenFiles,
+            ).also { it.start() }
+        }
+    }
+    // 文件页真正出栈后才丢掉浏览器，下次打开回到主目录
+    DisposableEffect(target) {
+        onDispose {
+            if (nav.stack.none { it == Route.Files(target) }) container.fileBrowsers.remove(target)
+        }
     }
     val state by controller.state.collectAsState()
     LaunchedEffect(state.sort, state.descending, state.showHidden) {
@@ -299,21 +298,12 @@ fun FilesRoute(target: TargetRef, container: AppContainer, nav: Navigator, showB
     var chmodFor by remember { mutableStateOf<FileEntry?>(null) }
     var deleteFor by remember { mutableStateOf<FileEntry?>(null) }
     var newFolder by remember { mutableStateOf(false) }
-    var pendingDownload by remember { mutableStateOf<FileEntry?>(null) }
     val started = stringResource(R.string.files_download_started)
     val upStarted = stringResource(R.string.files_upload_started)
     val copied = stringResource(R.string.copied)
     val preparing = stringResource(R.string.files_share_preparing)
     val shareTitle = stringResource(R.string.files_share)
 
-    val createDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val e = pendingDownload
-        pendingDownload = null
-        if (uri != null && e != null) {
-            container.transfers.download(target, title, e.path, e.size.toLong(), uri)
-            container.toast(started)
-        }
-    }
     val upload = { uris: List<android.net.Uri> ->
         uris.forEach { container.transfers.upload(target, title, it, state.path) { controller.refresh() } }
         if (uris.isNotEmpty()) container.toast(upStarted)
@@ -321,9 +311,32 @@ fun FilesRoute(target: TargetRef, container: AppContainer, nav: Navigator, showB
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { upload(it) }
     // 上传照片：系统照片选择器（不需要存储权限）
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { upload(it) }
+    // 下载：先下到应用里（私有目录的 Downloads，同名自动编号），下完接着弹「另存为」让用户选存到哪里；
+    // 取消或离开了本页也没关系，传输页还能再导出（与 iOS 端一致）
+    val saved = stringResource(R.string.transfer_saved)
+    var saveAsId by remember { mutableStateOf<Long?>(null) }
+    val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val id = saveAsId
+        saveAsId = null
+        if (uri != null && id != null) {
+            container.scope.launch {
+                try {
+                    container.transfers.export(id, uri)
+                    container.toast(saved)
+                } catch (ex: Exception) {
+                    container.toastError(ex.userMessage())
+                }
+            }
+        }
+    }
     val download = { e: FileEntry ->
-        pendingDownload = e
-        createDoc.launch(e.name)
+        container.transfers.download(target, title, e.path, e.size.toLong()) { id, name ->
+            if (saveAsId == null) {
+                saveAsId = id
+                runCatching { saveAs.launch(name) }.onFailure { saveAsId = null }
+            }
+        }
+        container.toast(started)
     }
     // 分享：先下载到缓存（传输列表里能看到进度），完成后交给系统分享
     val share = { e: FileEntry ->
@@ -472,6 +485,8 @@ fun FileEditorRoute(route: Route.FileEditor, container: AppContainer, nav: Navig
                     controller.writeText(route.path, t)
                     original = t
                     container.toast(saved)
+                    // 存完刷新底下的文件列表（大小、修改时间，与 iOS 端一致）
+                    container.fileBrowsers[route.target]?.refresh()
                 } catch (e: Exception) {
                     container.toast(e.userMessage())
                 }
@@ -580,6 +595,8 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
             override fun onVoicePad(on: Boolean) {
                 container.settings.update { it.copy(remoteVoicePad = on) }
                 controller.setVoicePad(on)
+                // 关掉悬浮话筒时顺带取消正在进行的识别（与 iOS 端一致）
+                if (!on) container.voice.cancel()
             }
             override fun onVoicePadMoved(x: Float, y: Float) {
                 container.settings.update { it.copy(voicePadX = x, voicePadY = y) }
@@ -710,202 +727,6 @@ fun RemoteRoute(deviceId: String, container: AppContainer, nav: Navigator) {
     }
 }
 
-// ---------------- AI ----------------
-
-/**
- * AI 对话页（docs/ai-chat-ui.md）。[conversationId] 为空是还没发消息的新对话：发第一条消息时才创建对话。
- * [initialTarget] 从设备与主机页点「AI」进来时预先放入的引用。
- */
-@Composable
-fun ChatRoute(conversationId: String?, initialTarget: TargetRef?, container: AppContainer, nav: Navigator, showBack: Boolean) {
-    val agents = container.agents
-    val modelsState by agents.state.collectAsState()
-    val user by container.account.user.collectAsState()
-    val prefs by container.settings.prefs.collectAsState()
-    val data by container.hosts.data.collectAsState()
-    val scope = rememberCoroutineScope()
-    val wide = isWideLayout()
-    // 进入 AI 页面就调用 ai_models()
-    LaunchedEffect(Unit) { agents.loadModels() }
-    val availability = aiAvailability(modelsState, user?.aiEnabled)
-    val models = (modelsState as? AiModelsState.Loaded)?.models
-    val modelItems = models?.items.orEmpty()
-    val maxMode = models?.maxMode ?: AiMode.FULL_TRUST
-
-    // 已打开的直接用；历史对话要向内核重新打开（异步）
-    val controller by androidx.compose.runtime.produceState(conversationId?.let { agents.opened(it) }, conversationId) {
-        if (conversationId != null && value == null) {
-            value = try {
-                agents.open(conversationId)
-            } catch (e: Exception) {
-                container.toast(e.userMessage())
-                null
-            }
-            if (value == null) nav.pop()
-        }
-    }
-    if (conversationId != null && controller == null) {
-        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-            androidx.compose.material3.CircularProgressIndicator()
-        }
-        return
-    }
-    val c = controller
-    val ui = c?.ui?.collectAsState()?.value
-    val composer = remember(conversationId) {
-        ComposerState(refs = initialTarget?.let { listOf(targetRef(data, it)) }.orEmpty())
-    }
-    val settings = if (ui == null) {
-        ChatSettings(
-            modelItems,
-            pickDefaultModel(modelItems, prefs.aiProviderId, prefs.aiModelId),
-            capMode(prefs.defaultAiMode, maxMode),
-            maxMode,
-            prefs.aiPlanFirst,
-        )
-    } else {
-        ChatSettings(
-            modelItems,
-            modelItems.firstOrNull { it.providerId == ui.providerId && it.id == ui.modelId }
-                ?: cn.lemonit.galaxy.core.bridge.AiModel(ui.providerId, "", ui.modelId, ui.modelId, false, false, 0u),
-            ui.mode,
-            maxMode,
-            ui.planFirst,
-        )
-    }
-    val sources = remember(data) {
-        RefSources(
-            targets = mentionCandidates(data),
-            snippets = data.snippets.mapNotNull { e ->
-                (e.data as? VaultData.Snippet)?.let { MentionCandidate(Refs.snippet(e.id, it.label), null, true, it.command) }
-            },
-            forwards = data.vault.mapNotNull { e ->
-                (e.data as? VaultData.PortForward)?.let { f ->
-                    val via = f.viaDeviceId?.let { data.deviceName(it) } ?: f.viaSshHostId?.let { (data.entry(it)?.data as? VaultData.SshHost)?.label }.orEmpty()
-                    MentionCandidate(Refs.portForward(e.id, f.label), null, true, "${f.localPort} → ${f.remoteHost}:${f.remotePort}" + if (via.isNotEmpty()) "  ·  $via" else "")
-                }
-            },
-            placeName = { Refs.placeName(data, it) },
-            browser = { t -> FileBrowserController(t, container.connections, scope, container::toast) },
-        )
-    }
-    var deleting by remember { mutableStateOf(false) }
-    ChatScreen(
-        conversationId = conversationId,
-        title = ui?.title.orEmpty(),
-        availability = availability,
-        loadError = (modelsState as? AiModelsState.Failed)?.message,
-        settings = settings,
-        items = ui?.items.orEmpty(),
-        running = ui?.running == true,
-        composer = composer,
-        sources = sources,
-        showBack = showBack || !wide,
-        actions = object : ChatActions {
-            override fun onBack() {
-                nav.pop()
-            }
-
-            override fun onNewChat() {
-                if (wide && nav.tab == Tab.AI) nav.selectTab(Tab.AI) else nav.replace(Route.NewConversation(null))
-            }
-
-            override fun onDelete() {
-                deleting = true
-            }
-
-            override fun onRetry() = agents.loadModels()
-
-            override fun onSend() {
-                val text = composer.value.text
-                val refs = composer.refs
-                if (!canSend(text, refs)) return
-                if (c != null) {
-                    c.send(text, refs)
-                    composer.clear()
-                    return
-                }
-                val m = settings.model ?: return
-                if (composer.busy) return
-                composer.busy = true
-                composer.error = null
-                scope.launch {
-                    try {
-                        val created = agents.create(
-                            ConversationConfig(
-                                m.providerId, m.id, emptyList(), settings.mode, settings.planFirst,
-                                trustMinutes = if (settings.mode == AiMode.FULL_TRUST) prefs.aiTrustMinutes.takeIf { it > 0 }?.toUInt() else null,
-                                title = null,
-                            ),
-                        )
-                        created.send(text, refs)
-                        composer.clear()
-                        val route = Route.Conversation(created.ui.value.id)
-                        if (nav.top is Route.NewConversation) nav.replace(route) else nav.push(route)
-                    } catch (e: Exception) {
-                        // 创建失败：消息留在输入框里，错误显示在输入框上方
-                        composer.error = e.userMessage()
-                    }
-                    composer.busy = false
-                }
-            }
-
-            override fun onQuickReply(text: String) {
-                c?.send(text)
-            }
-
-            override fun onStop() {
-                c?.stop()
-            }
-
-            override fun onModel(model: AiModel) {
-                container.settings.update { it.copy(aiProviderId = model.providerId.toLong(), aiModelId = model.id) }
-                c?.setModel(model.providerId, model.id)?.let(container::toast)
-            }
-
-            override fun onMode(mode: AiMode, trustMinutes: UInt?) {
-                container.settings.update { it.copy(defaultAiMode = mode, aiTrustMinutes = trustMinutes?.toInt() ?: -1) }
-                c?.setMode(mode, trustMinutes)
-            }
-
-            override fun onPlanFirst(on: Boolean) {
-                if (c == null) container.settings.update { it.copy(aiPlanFirst = on) }
-            }
-
-            override fun onDecide(callId: String, decision: ApprovalDecision) {
-                c?.decide(callId, decision)
-            }
-
-            override fun onAnswer(questionId: String, answer: String) {
-                c?.answer(questionId, answer)
-            }
-
-            override fun onSecret(requestId: String, secret: CharArray) {
-                c?.provideSecret(requestId, secret)
-            }
-        },
-    )
-    if (deleting && conversationId != null) {
-        ConfirmDialog(
-            title = stringResource(R.string.ai_delete),
-            message = stringResource(R.string.ai_delete_message),
-            confirmText = stringResource(R.string.delete),
-            destructive = true,
-            onConfirm = {
-                agents.delete(conversationId)
-                nav.pop()
-            },
-            onDismiss = { deleting = false },
-        )
-    }
-}
-
-/** 设备或主机 → 引用标签。 */
-private fun targetRef(data: cn.lemonit.galaxy.app.HostsData, t: TargetRef) = when (t) {
-    is TargetRef.Device -> Refs.device(t.deviceId, data.deviceName(t.deviceId))
-    is TargetRef.Ssh -> Refs.sshHost(t.hostId, data.targetName(t))
-}
-
 // ---------------- 编辑条目 ----------------
 
 @Composable
@@ -926,13 +747,32 @@ fun EditorRoute(route: Route.EditEntry, container: AppContainer, nav: Navigator)
         themes = TerminalThemes.all(context),
         onSave = { d, folder ->
             if (route.kind == EntryKind.DEVICE) {
-                val meta = d as VaultData.DeviceMeta
                 // 编辑页里能直接改收藏（与 iOS 端一致），表单给出的就是完整的新值
-                container.hosts.updateDeviceMeta(meta.deviceId, folder, moveFolder = true) { meta }
+                container.hosts.saveDeviceMetaAwait(d as VaultData.DeviceMeta, folder)
             } else {
-                container.hosts.saveData(entry?.id, folder, d)
+                container.hosts.saveDataAwait(entry?.id, folder, d)
             }
         },
+        // 设备编辑页顶部：离线可唤醒时的远程开机、升级卡片（与详情面板同一套，与 iOS 端一致）
+        deviceHeader = if (route.kind == EntryKind.DEVICE && route.id != null) ({
+            val id = route.id
+            val upgrades by container.upgrades.states.collectAsState()
+            val d = data.device(id)
+            val upgrade = upgrades[id]
+            DisposableEffect(id) { onDispose { container.wakes.results.remove(id) } }
+            if (d != null && data.canWake(id) && cn.lemonit.galaxy.app.RemoteUpgrade.shown(d, upgrade)?.running != true) {
+                Box(Modifier.padding(bottom = 20.dp)) {
+                    cn.lemonit.galaxy.ui.hosts.DeviceWakeRow(id in container.wakes.busy, container.wakes.results[id]) {
+                        wakeDevice(container, id, context.resources)
+                    }
+                }
+            }
+            if (d != null && cn.lemonit.galaxy.ui.hosts.showUpgradeCard(d, upgrade)) {
+                Box(Modifier.padding(bottom = 28.dp)) {
+                    cn.lemonit.galaxy.ui.hosts.UpgradeCard(d, upgrade, onUpgrade = { container.upgrades.upgrade(d) })
+                }
+            }
+        }) else null,
         onDelete = if (route.kind != EntryKind.DEVICE && entry != null) ({ confirmDelete = true }) else null,
         onBack = { nav.pop() },
     )

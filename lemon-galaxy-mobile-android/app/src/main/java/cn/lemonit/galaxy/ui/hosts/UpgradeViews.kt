@@ -37,6 +37,7 @@ import cn.lemonit.galaxy.ui.components.ButtonSize
 import cn.lemonit.galaxy.ui.components.ButtonStyle
 import cn.lemonit.galaxy.ui.components.CircleGlyph
 import cn.lemonit.galaxy.ui.components.IconTile
+import cn.lemonit.galaxy.ui.components.InfoButton
 import cn.lemonit.galaxy.ui.components.IosButton
 import cn.lemonit.galaxy.ui.components.Pill
 import cn.lemonit.galaxy.ui.components.ProgressBar
@@ -121,7 +122,9 @@ fun UpgradeCard(device: DeviceInfo, upgrade: DeviceUpgrade?, onUpgrade: () -> Un
                 }
             }
             run {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(4.dp))
+                InfoButton(stringResource(R.string.upgrade_info))
+                Spacer(Modifier.width(4.dp))
                 IosButton(
                     stringResource(if (failed) R.string.retry else R.string.upgrade_action),
                     onUpgrade,

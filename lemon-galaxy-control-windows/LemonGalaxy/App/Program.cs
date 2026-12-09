@@ -8,7 +8,7 @@ namespace LemonGalaxy;
 /// <summary>
 /// 入口。
 ///   LemonGalaxy.exe                       正常运行（exe 同目录有 galaxy_ffi.dll 时用 Rust 内核，否则退回模拟内核）
-///   LemonGalaxy.exe --mock                用模拟内核（假设备、假文件、假 AI），用于界面开发与演示
+///   LemonGalaxy.exe --mock                用模拟内核（假设备、假文件），用于界面开发与演示
 ///   LemonGalaxy.exe --autostart           开机自动启动（App/AutoStart.cs 写进注册表的）：只在托盘运行，不打开主窗口
 ///   同一会话里只开一个；已经在运行时再打开，会让那个显示主窗口后自己退出（SingleInstance）
 ///   LemonGalaxy.exe --selftest &lt;目录&gt;   用模拟内核把主要界面离屏渲染成 PNG，跑完退出；退出码 0 成功

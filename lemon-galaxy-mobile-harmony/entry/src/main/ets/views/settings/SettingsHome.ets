@@ -8,6 +8,7 @@ import { Icon, IconTile, Chevron } from '../../components/Icon';
 import { Card, Row1 } from '../../components/Lists';
 import { LargeTitlePage } from '../../components/Bars';
 import { StatusDot } from '../../components/Controls';
+import { permissions } from './Permissions';
 
 export function themeLabel(mode: string): string {
   return mode === 'dark' ? t('theme_dark') : (mode === 'light' ? t('theme_light') : t('theme_system'));
@@ -15,15 +16,6 @@ export function themeLabel(mode: string): string {
 
 export function languageLabel(lang: string): string {
   return lang === 'zh-Hans' ? t('lang_zh') : (lang === 'en' ? t('lang_en') : t('lang_system'));
-}
-
-export function aiModeLabel(m: string): string {
-  switch (m) {
-    case 'readOnly': return t('mode_read_only');
-    case 'confirmAll': return t('mode_confirm_all');
-    case 'fullTrust': return t('mode_full_trust');
-    default: return t('mode_confirm_dangerous');
-  }
 }
 
 /**
@@ -35,6 +27,10 @@ export struct SettingsHome {
   @Param selected: string = '';
   @Param bottomInset: number = 0;
   @Event onOpen: (page: string) => void = (page: string) => {};
+
+  aboutToAppear(): void {
+    permissions.refresh();
+  }
 
   private stateText(): string {
     switch (app.clientState) {
@@ -97,33 +93,6 @@ export struct SettingsHome {
   }
 
   @Builder
-  totpCard() {
-    Row({ space: 12 }) {
-      IconTile({ d: Lucide.shieldCheck, color: theme.c.green })
-      Column({ space: 1 }) {
-        Text(t('settings_tf_card_on'))
-          .fontSize(Type.body).fontColor(theme.c.label).maxLines(2)
-        if (app.totp.loaded && app.windowWidth < 380) {
-          Text(t('settings_tf_authenticators', app.totp.items.length)).fontSize(Type.subheadline).fontColor(theme.c.secondaryLabel)
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      if (app.totp.loaded && app.windowWidth >= 380) {
-        Text(t('settings_tf_authenticators', app.totp.items.length)).fontSize(Type.body).fontColor(theme.c.secondaryLabel).maxLines(1)
-      }
-      Chevron()
-    }
-    .padding({ left: 16, right: 14, top: 10, bottom: 10 })
-    .constraintSize({ minHeight: 52 })
-    .width('100%')
-    .borderRadius(Metrics.cardRadius)
-    .backgroundColor(theme.c.cell)
-    .stateStyles({ pressed: { .backgroundColor(theme.c.cellPressed) } })
-    .onClick(() => this.onOpen('account'))
-  }
-
-  @Builder
   appearanceValue() {
     Row({ space: 6 }) {
       Text(themeLabel(prefs.themeMode)).fontSize(Type.body).fontColor(theme.c.secondaryLabel).maxLines(1)
@@ -163,25 +132,16 @@ export struct SettingsHome {
   @Builder
   content() {
     Column() {
-      Column({ space: 12 }) {
+      Column() {
         this.accountCard()
-        // 两步验证没开时不单独占一行：「账号安全」那行已写着未开启
-        if (app.user !== null && app.totpOn()) {
-          this.totpCard()
-        }
       }
       .padding({ left: Metrics.margin, right: Metrics.margin, top: 8 })
-      // 两个分区：账号（账号安全、隐私与权限）与通用（外观、终端、语言、远程桌面、AI 助手、关于），不再一两行一个分区
+      // 三个分区（三端一致）：账号 / 通用 / 隐私、文件与关于。两步验证开没开写在「账号安全」那一行，不另显示卡片
       Card({ header: t('settings_account') }) {
         Row1({
           title: t('settings_account_security'), icon: Lucide.keyRound, iconColor: theme.c.blue, first: true, chevron: true,
           value: app.totpOn() ? t('settings_tf_value_on') : t('settings_tf_value_off'),
           selected: this.selected === 'account', onTap: () => this.onOpen('account')
-        })
-        Row1({
-          title: t('settings_privacy_permissions'), icon: Lucide.lock, iconColor: theme.c.green, chevron: true,
-          value: prefs.appLock ? t('settings_app_lock_on') : '',
-          selected: this.selected === 'privacy', onTap: () => this.onOpen('privacy')
         })
       }
       Card({ header: t('settings_general') }) {
@@ -205,10 +165,12 @@ export struct SettingsHome {
           value: t(qualityOf(prefs.defaultQuality).label) + ' · ' + (prefs.remoteMouseMode ? t('rd_mode_mouse') : t('rd_mode_touch')),
           selected: this.selected === 'remote', onTap: () => this.onOpen('remote')
         })
+      }
+      Card({ header: t('settings_group_privacy_files_about') }) {
         Row1({
-          title: t('settings_ai_assistant'), icon: Lucide.sparkles, iconColor: theme.c.purple, chevron: true,
-          value: aiModeLabel(prefs.defaultAiMode),
-          selected: this.selected === 'ai', onTap: () => this.onOpen('ai')
+          title: t('settings_privacy_permissions'), icon: Lucide.lock, iconColor: theme.c.green, first: true, chevron: true,
+          value: permissions.missing() > 0 ? t('settings_perm_missing', permissions.missing()) : (prefs.appLock ? t('settings_app_lock_on') : ''),
+          selected: this.selected === 'privacy', onTap: () => this.onOpen('privacy')
         })
         Row1({
           title: t('settings_about_app'), icon: Lucide.info, iconColor: theme.c.gray, chevron: true,

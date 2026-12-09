@@ -61,14 +61,6 @@ internal sealed class AppSettings : Observable
     public bool RemoteAudio { get => B("remoteAudio", true); set => Set("remoteAudio", value); }
     public bool ReattachTerminals { get => B("reattachTerminals", true); set => Set("reattachTerminals", value); }
 
-    // AI
-    public string AiDefaultMode { get => S("aiDefaultMode", "confirmDangerous"); set => Set("aiDefaultMode", value); }
-    public bool AiPlanFirst { get => B("aiPlanFirst", false); set => Set("aiPlanFirst", value); }
-    /// <summary>上次选的模型："provider_id:model_id"</summary>
-    public string AiLastModel { get => S("aiLastModel", ""); set => Set("aiLastModel", value); }
-    /// <summary>完全信任的时限（分钟），0 表示「本对话」（不限时）</summary>
-    public int AiTrustMinutes { get => I("aiTrustMinutes", 0); set => Set("aiTrustMinutes", value); }
-
     // 本机 MCP 服务（docs/mcp.md）
     /// <summary>开关：开着时登录后自动开启服务</summary>
     public bool McpEnabled { get => B("mcpEnabled", false); set => Set("mcpEnabled", value); }
@@ -101,12 +93,6 @@ internal sealed class AppSettings : Observable
     // 更新
     /// <summary>已经提示过「新版本已下载好」的版本（同一个版本只提示一次）</summary>
     public string UpdateAnnounced { get => S("updateAnnounced", ""); set => Set("updateAnnounced", value); }
-
-    public AiMode AiMode
-    {
-        get => AiModes.From(AiDefaultMode);
-        set => AiDefaultMode = value.Key();
-    }
 
     /// <summary>画质预设 → 帧率与码率（与 Mac 一致）</summary>
     public static (int fps, int kbps) Quality(string q) => q switch

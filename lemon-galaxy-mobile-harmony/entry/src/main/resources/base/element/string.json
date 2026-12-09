@@ -33,10 +33,6 @@
       "value": "Version"
     },
     {
-      "name": "action_ai",
-      "value": "AI agent"
-    },
-    {
       "name": "action_favorite",
       "value": "Add to favorites"
     },
@@ -89,232 +85,16 @@
       "value": "RDP host"
     },
     {
+      "name": "add_scan_login",
+      "value": "Scan to Sign In"
+    },
+    {
       "name": "add_snippet",
       "value": "Snippet"
     },
     {
       "name": "add_ssh",
       "value": "SSH host"
-    },
-    {
-      "name": "ai_add_context",
-      "value": "Add reference"
-    },
-    {
-      "name": "ai_background_info",
-      "value": "Tasks pause while the app is in the background and continue when you return."
-    },
-    {
-      "name": "ai_change_mode",
-      "value": "Permission level"
-    },
-    {
-      "name": "ai_context",
-      "value": "%dK context"
-    },
-    {
-      "name": "ai_continue",
-      "value": "Continue"
-    },
-    {
-      "name": "ai_ctx_activity",
-      "value": "Connection history"
-    },
-    {
-      "name": "ai_ctx_files",
-      "value": "File or folder"
-    },
-    {
-      "name": "ai_ctx_forwards",
-      "value": "Port forwards"
-    },
-    {
-      "name": "ai_ctx_snippets",
-      "value": "Snippets"
-    },
-    {
-      "name": "ai_ctx_targets",
-      "value": "Device or host"
-    },
-    {
-      "name": "ai_delete",
-      "value": "Delete conversation"
-    },
-    {
-      "name": "ai_delete_message",
-      "value": "Delete this conversation and its screenshots from this phone?"
-    },
-    {
-      "name": "ai_disabled",
-      "value": "AI is not enabled for your account. Please ask your administrator to enable it."
-    },
-    {
-      "name": "ai_empty",
-      "value": "No conversations yet"
-    },
-    {
-      "name": "ai_greeting",
-      "value": "How can I help?"
-    },
-    {
-      "name": "ai_group_earlier",
-      "value": "Earlier"
-    },
-    {
-      "name": "ai_group_today",
-      "value": "Today"
-    },
-    {
-      "name": "ai_group_week",
-      "value": "Previous 7 days"
-    },
-    {
-      "name": "ai_group_yesterday",
-      "value": "Yesterday"
-    },
-    {
-      "name": "ai_idle",
-      "value": "Idle"
-    },
-    {
-      "name": "ai_input_hint",
-      "value": "Message"
-    },
-    {
-      "name": "ai_jump_bottom",
-      "value": "Jump to bottom"
-    },
-    {
-      "name": "ai_mode",
-      "value": "Permission"
-    },
-    {
-      "name": "ai_mode_info",
-      "value": "Read only: only reads files, lists, screenshots and read-only commands.\nConfirm every step: anything that changes state waits for you.\nConfirm risky actions (default): safe and normal actions run, dangerous or unclear ones wait for you.\nFull trust: everything runs except the forbidden list; can expire.\nThe effective level is the strictest of this choice, the administrator limit and the device owner limit."
-    },
-    {
-      "name": "ai_model",
-      "value": "Model"
-    },
-    {
-      "name": "ai_models_failed",
-      "value": "Could not load the model list"
-    },
-    {
-      "name": "ai_new",
-      "value": "New conversation"
-    },
-    {
-      "name": "ai_no_models",
-      "value": "Your administrator has not enabled any models for your account. Ask them to enable models for you on the Users page of the admin console."
-    },
-    {
-      "name": "ai_pick_add",
-      "value": "Add"
-    },
-    {
-      "name": "ai_pick_empty",
-      "value": "Nothing to choose from"
-    },
-    {
-      "name": "ai_pick_file",
-      "value": "Choose this file"
-    },
-    {
-      "name": "ai_pick_folder",
-      "value": "Choose this folder"
-    },
-    {
-      "name": "ai_pick_place",
-      "value": "Choose a device or host"
-    },
-    {
-      "name": "ai_plan_first",
-      "value": "Plan first"
-    },
-    {
-      "name": "ai_plan_first_info",
-      "value": "The model first replies with a plan only. Execution starts after you approve it."
-    },
-    {
-      "name": "ai_plan_first_locked_info",
-      "value": "Plan first only applies when a conversation is created. This conversation has already started."
-    },
-    {
-      "name": "ai_ref_activity",
-      "value": "Recent connections"
-    },
-    {
-      "name": "ai_ref_remove",
-      "value": "Remove reference"
-    },
-    {
-      "name": "ai_running",
-      "value": "Running"
-    },
-    {
-      "name": "ai_send",
-      "value": "Send"
-    },
-    {
-      "name": "ai_start",
-      "value": "Start"
-    },
-    {
-      "name": "ai_step",
-      "value": "Step %d"
-    },
-    {
-      "name": "ai_stop",
-      "value": "Stop"
-    },
-    {
-      "name": "ai_targets",
-      "value": "Targets"
-    },
-    {
-      "name": "ai_targets_required",
-      "value": "Select at least one target"
-    },
-    {
-      "name": "ai_text_only",
-      "value": "Text only"
-    },
-    {
-      "name": "ai_thinking",
-      "value": "Thinking"
-    },
-    {
-      "name": "ai_thinking_now",
-      "value": "Thinking…"
-    },
-    {
-      "name": "ai_title",
-      "value": "AI agent"
-    },
-    {
-      "name": "ai_tokens",
-      "value": "%1$s in · %2$s out"
-    },
-    {
-      "name": "ai_trust_for",
-      "value": "Full trust for"
-    },
-    {
-      "name": "ai_vision",
-      "value": "Vision"
-    },
-    {
-      "name": "ai_vision_info",
-      "value": "Models without vision cannot read screenshots. They can only operate graphical apps through the accessibility tree; if that is not enough, pick a vision model."
-    },
-    {
-      "name": "ai_waiting",
-      "value": "Waiting for you"
-    },
-    {
-      "name": "ai_wants_connect",
-      "value": "AI wants to connect to %s"
     },
     {
       "name": "app_lock_info",
@@ -331,34 +111,6 @@
     {
       "name": "app_name",
       "value": "LemonGalaxy"
-    },
-    {
-      "name": "approve_allow",
-      "value": "Allow"
-    },
-    {
-      "name": "approve_deny",
-      "value": "Deny"
-    },
-    {
-      "name": "approve_edit",
-      "value": "Edit and run"
-    },
-    {
-      "name": "approve_once",
-      "value": "Allow once"
-    },
-    {
-      "name": "approve_similar",
-      "value": "Allow similar in this conversation"
-    },
-    {
-      "name": "approve_similar_info",
-      "value": "Allow similar: actions of the same kind and risk run without asking for the rest of this conversation."
-    },
-    {
-      "name": "ask_answer_hint",
-      "value": "Type an answer"
     },
     {
       "name": "assist_connect",
@@ -585,10 +337,6 @@
       "value": "Delete \"%s\"? This cannot be undone."
     },
     {
-      "name": "deny_reason_hint",
-      "value": "Reason (optional, sent to the agent)"
-    },
-    {
       "name": "device_offline",
       "value": "The device is offline"
     },
@@ -599,10 +347,6 @@
     {
       "name": "edit",
       "value": "Edit"
-    },
-    {
-      "name": "edit_command_title",
-      "value": "Edit command"
     },
     {
       "name": "editor_discard",
@@ -691,6 +435,10 @@
     {
       "name": "field_credential",
       "value": "Credential"
+    },
+    {
+      "name": "field_device_kind",
+      "value": "Type"
     },
     {
       "name": "field_domain",
@@ -921,6 +669,10 @@
       "value": "Do not continue unless you know this change is expected."
     },
     {
+      "name": "host_key_changed_info",
+      "value": "Only trust the new key if you know the server was reinstalled or its key was rotated. Otherwise cancel and check with the administrator."
+    },
+    {
       "name": "host_key_changed_message",
       "value": "The host key of %1$s does not match the one recorded in the vault. The server may have been reinstalled or rekeyed, or someone may be impersonating it."
     },
@@ -935,6 +687,10 @@
     {
       "name": "host_key_host",
       "value": "Host"
+    },
+    {
+      "name": "host_key_info",
+      "value": "This is the first connection to this host. Compare the fingerprint with the one shown on the server (ssh-keygen -lf) before trusting it. Trusted keys are saved in your vault."
     },
     {
       "name": "host_key_new_message",
@@ -995,10 +751,6 @@
     {
       "name": "hosts_title",
       "value": "Hosts"
-    },
-    {
-      "name": "image_viewer",
-      "value": "Image"
     },
     {
       "name": "info",
@@ -1071,10 +823,6 @@
     {
       "name": "list_separator",
       "value": ", "
-    },
-    {
-      "name": "loading",
-      "value": "Loading…"
     },
     {
       "name": "lock_prompt",
@@ -1189,26 +937,6 @@
       "value": "Sign out of this phone? Saved sessions on this phone are cleared."
     },
     {
-      "name": "mode_confirm_all",
-      "value": "Confirm every step"
-    },
-    {
-      "name": "mode_confirm_dangerous",
-      "value": "Confirm risky actions"
-    },
-    {
-      "name": "mode_full_trust",
-      "value": "Full trust"
-    },
-    {
-      "name": "mode_off",
-      "value": "Off"
-    },
-    {
-      "name": "mode_read_only",
-      "value": "Read only"
-    },
-    {
       "name": "module_desc",
       "value": "LemonGalaxy remote control"
     },
@@ -1223,10 +951,6 @@
     {
       "name": "move_title",
       "value": "Move to"
-    },
-    {
-      "name": "nav_ai",
-      "value": "AI"
     },
     {
       "name": "nav_hosts",
@@ -1277,6 +1001,30 @@
       "value": "Paste"
     },
     {
+      "name": "path_detail_direct",
+      "value": "Direct: peer-to-peer over the internet, not through any server."
+    },
+    {
+      "name": "path_detail_lan",
+      "value": "LAN: peer-to-peer on the same network, not through any server."
+    },
+    {
+      "name": "path_detail_relay_node",
+      "value": "Relayed via relay node “%1$s”."
+    },
+    {
+      "name": "path_detail_relay_server",
+      "value": "Relayed via the main server."
+    },
+    {
+      "name": "path_detail_relay_tcp_node",
+      "value": "Relayed via relay node “%1$s” over TCP."
+    },
+    {
+      "name": "path_detail_relay_tcp_server",
+      "value": "Relayed via the main server over TCP."
+    },
+    {
       "name": "path_direct",
       "value": "Direct"
     },
@@ -1309,6 +1057,18 @@
       "value": "Allow"
     },
     {
+      "name": "perm_available",
+      "value": "Available"
+    },
+    {
+      "name": "perm_biometric",
+      "value": "Face / fingerprint"
+    },
+    {
+      "name": "perm_biometric_info",
+      "value": "Unlock the app lock"
+    },
+    {
       "name": "perm_camera",
       "value": "Camera"
     },
@@ -1333,12 +1093,28 @@
       "value": "Used to install a new version after it has been downloaded by Check for updates."
     },
     {
+      "name": "perm_mic",
+      "value": "Microphone"
+    },
+    {
+      "name": "perm_mic_info",
+      "value": "Used by hold-to-talk in the remote desktop. Speech is turned into text on this device and never uploaded."
+    },
+    {
+      "name": "perm_mic_reason",
+      "value": "Voice input in the terminal and remote desktop, recognized on this device"
+    },
+    {
+      "name": "perm_not_enrolled",
+      "value": "Not set up"
+    },
+    {
       "name": "perm_open_settings",
       "value": "Open settings"
     },
     {
-      "name": "plan_title",
-      "value": "Plan"
+      "name": "perm_unavailable",
+      "value": "Not supported"
     },
     {
       "name": "port_invalid",
@@ -1379,6 +1155,10 @@
     {
       "name": "qr_checking",
       "value": "Reading the sign-in request…"
+    },
+    {
+      "name": "qr_confirm_info",
+      "value": "Only confirm a device you are using yourself. After you confirm, it signs in to your account without a password or verification code. If you do not recognize the device or did not just start this sign-in, tap Cancel."
     },
     {
       "name": "qr_confirm_title",
@@ -1809,6 +1589,74 @@
       "value": "Virtual"
     },
     {
+      "name": "rd_voice_download_failed",
+      "value": "Couldn't download the speech model"
+    },
+    {
+      "name": "rd_voice_downloaded",
+      "value": "Speech model ready. Hold the microphone to talk"
+    },
+    {
+      "name": "rd_voice_downloading",
+      "value": "First use: downloading the speech model %1$d%% (%2$s)"
+    },
+    {
+      "name": "rd_voice_draft",
+      "value": "Recognized text"
+    },
+    {
+      "name": "rd_voice_empty",
+      "value": "Didn't catch that"
+    },
+    {
+      "name": "rd_voice_failed",
+      "value": "Speech recognition failed"
+    },
+    {
+      "name": "rd_voice_hold",
+      "value": "Hold to talk"
+    },
+    {
+      "name": "rd_voice_listening",
+      "value": "Listening…"
+    },
+    {
+      "name": "rd_voice_mic_denied",
+      "value": "No microphone access"
+    },
+    {
+      "name": "rd_voice_open_settings",
+      "value": "Allow LemonGalaxy to use the microphone in Settings"
+    },
+    {
+      "name": "rd_voice_pad",
+      "value": "Voice input"
+    },
+    {
+      "name": "rd_voice_pad_move",
+      "value": "Drag to move the microphone"
+    },
+    {
+      "name": "rd_voice_preparing",
+      "value": "Loading the on-device speech model…"
+    },
+    {
+      "name": "rd_voice_recognizing",
+      "value": "Recognizing…"
+    },
+    {
+      "name": "rd_voice_release_cancel",
+      "value": "Release to cancel"
+    },
+    {
+      "name": "rd_voice_release_done",
+      "value": "Release to finish, slide up to cancel"
+    },
+    {
+      "name": "rd_voice_send",
+      "value": "Send"
+    },
+    {
       "name": "rd_zoom_level",
       "value": "Zoom %1$d%%"
     },
@@ -1829,6 +1677,10 @@
       "value": "RDP forwards"
     },
     {
+      "name": "rdp_forward_info",
+      "value": "The remote desktop is forwarded through your LemonGalaxy device to this local port. Windows App connects to 127.0.0.1 on this phone or tablet. The password is not passed along; enter it in Windows App."
+    },
+    {
       "name": "rdp_forwarding",
       "value": "%1$s is forwarded through the device to local port %2$d. Stop the forward at the bottom when you are done."
     },
@@ -1841,6 +1693,10 @@
       "value": "Opens in Microsoft Windows App. With a via device, a local port is forwarded through that device to the target's RDP port. The password is not put in the link; enter it in Windows App."
     },
     {
+      "name": "rdp_local_address",
+      "value": "Local address"
+    },
+    {
       "name": "rdp_noclient_body",
       "value": "RDP hosts open in Microsoft Windows App (formerly Microsoft Remote Desktop). Install it for free from Google Play, then connect again."
     },
@@ -1851,6 +1707,18 @@
     {
       "name": "rdp_noclient_title",
       "value": "No remote desktop app found"
+    },
+    {
+      "name": "rdp_open_windows_app",
+      "value": "Open Windows App"
+    },
+    {
+      "name": "rdp_stop_forward",
+      "value": "Stop forwarding"
+    },
+    {
+      "name": "rdp_unsupported_harmony",
+      "value": "RDP is not supported on HarmonyOS yet"
     },
     {
       "name": "refresh",
@@ -1869,30 +1737,6 @@
       "value": "Retry"
     },
     {
-      "name": "risk_dangerous",
-      "value": "Dangerous"
-    },
-    {
-      "name": "risk_forbidden",
-      "value": "Forbidden"
-    },
-    {
-      "name": "risk_normal",
-      "value": "Normal"
-    },
-    {
-      "name": "risk_read",
-      "value": "Read"
-    },
-    {
-      "name": "risk_unknown",
-      "value": "Unclear"
-    },
-    {
-      "name": "run",
-      "value": "Run"
-    },
-    {
       "name": "save",
       "value": "Save"
     },
@@ -1905,28 +1749,16 @@
       "value": "No matches"
     },
     {
-      "name": "secret_hint",
-      "value": "Password"
+      "name": "secret_answer",
+      "value": "Answer"
     },
     {
-      "name": "secret_info",
-      "value": "What you type goes straight to the remote device. The model never sees it and it is not stored in the conversation."
+      "name": "secret_password_hint",
+      "value": "Password"
     },
     {
       "name": "secret_prompt_title",
       "value": "Input required"
-    },
-    {
-      "name": "secret_provide",
-      "value": "Enter password"
-    },
-    {
-      "name": "secret_provided",
-      "value": "Provided"
-    },
-    {
-      "name": "secret_title",
-      "value": "Password required"
     },
     {
       "name": "select_item",
@@ -1949,10 +1781,6 @@
       "value": "Sessions"
     },
     {
-      "name": "settings_about",
-      "value": "About"
-    },
-    {
       "name": "settings_about_app",
       "value": "About LemonGalaxy"
     },
@@ -1963,10 +1791,6 @@
     {
       "name": "settings_account_security",
       "value": "Account & Security"
-    },
-    {
-      "name": "settings_ai_assistant",
-      "value": "AI Assistant"
     },
     {
       "name": "settings_app_lock",
@@ -2009,20 +1833,12 @@
       "value": "Accent Color"
     },
     {
-      "name": "settings_group_default_ai_mode",
-      "value": "Default Permission Level"
-    },
-    {
       "name": "settings_group_default_input",
       "value": "Default Input Mode"
     },
     {
       "name": "settings_group_default_quality",
       "value": "Default Quality"
-    },
-    {
-      "name": "settings_group_files",
-      "value": "Files"
     },
     {
       "name": "settings_group_font_size",
@@ -2041,16 +1857,16 @@
       "value": "More"
     },
     {
+      "name": "settings_group_privacy_files_about",
+      "value": "Privacy, Files & About"
+    },
+    {
       "name": "settings_group_sign_in",
       "value": "Sign-in"
     },
     {
       "name": "settings_group_terminal_colors",
       "value": "Color Scheme"
-    },
-    {
-      "name": "settings_harmony_no_perms",
-      "value": "LemonGalaxy uses the system scanner and needs no camera permission."
     },
     {
       "name": "settings_language",
@@ -2069,16 +1885,8 @@
       "value": "System permissions"
     },
     {
-      "name": "settings_privacy",
-      "value": "Privacy"
-    },
-    {
       "name": "settings_privacy_permissions",
       "value": "Privacy & Permissions"
-    },
-    {
-      "name": "settings_remote_ai",
-      "value": "Remote & AI"
     },
     {
       "name": "settings_remote_desktop",
@@ -2099,18 +1907,6 @@
     {
       "name": "settings_tf_authenticators",
       "value": "%d authenticators"
-    },
-    {
-      "name": "settings_tf_card_off",
-      "value": "Two-step verification is off"
-    },
-    {
-      "name": "settings_tf_card_on",
-      "value": "Two-step verification is on"
-    },
-    {
-      "name": "settings_tf_turn_on",
-      "value": "Turn On"
     },
     {
       "name": "settings_tf_value_off",
@@ -2139,10 +1935,6 @@
     {
       "name": "settings_two_factor",
       "value": "Two-step verification"
-    },
-    {
-      "name": "settings_username",
-      "value": "Username"
     },
     {
       "name": "settings_version_fmt",
@@ -2193,6 +1985,10 @@
       "value": "Connected"
     },
     {
+      "name": "ssh_secret_info",
+      "value": "Your answer is sent to the SSH server only for this sign-in. Save the password in the host editor to skip this prompt."
+    },
+    {
       "name": "ssh_via",
       "value": "Route"
     },
@@ -2235,10 +2031,6 @@
     {
       "name": "status_last_seen",
       "value": "Last seen %s"
-    },
-    {
-      "name": "status_offline",
-      "value": "Offline"
     },
     {
       "name": "status_online",
@@ -2289,10 +2081,6 @@
       "value": "Smaller text"
     },
     {
-      "name": "terminal_hide_keyboard",
-      "value": "Hide keyboard"
-    },
-    {
       "name": "terminal_input_box",
       "value": "Input box"
     },
@@ -2303,6 +2091,10 @@
     {
       "name": "terminal_keyboard",
       "value": "Keyboard"
+    },
+    {
+      "name": "terminal_keyboard_hide",
+      "value": "Hide keyboard"
     },
     {
       "name": "terminal_kill",
@@ -2395,190 +2187,6 @@
     {
       "name": "time_minutes_ago",
       "value": "%d min ago"
-    },
-    {
-      "name": "tool_allowed_by",
-      "value": "Allowed by you"
-    },
-    {
-      "name": "tool_app_action",
-      "value": "App action"
-    },
-    {
-      "name": "tool_app_click",
-      "value": "Click in app"
-    },
-    {
-      "name": "tool_app_key",
-      "value": "Press key"
-    },
-    {
-      "name": "tool_app_list",
-      "value": "List apps"
-    },
-    {
-      "name": "tool_app_open",
-      "value": "Open app"
-    },
-    {
-      "name": "tool_app_scroll",
-      "value": "Scroll in app"
-    },
-    {
-      "name": "tool_app_set_value",
-      "value": "Set value"
-    },
-    {
-      "name": "tool_app_state",
-      "value": "Read app"
-    },
-    {
-      "name": "tool_app_type",
-      "value": "Type in app"
-    },
-    {
-      "name": "tool_awaiting",
-      "value": "Needs approval"
-    },
-    {
-      "name": "tool_denied",
-      "value": "Denied"
-    },
-    {
-      "name": "tool_detail",
-      "value": "Arguments"
-    },
-    {
-      "name": "tool_done",
-      "value": "Done"
-    },
-    {
-      "name": "tool_edit_file",
-      "value": "Edit file"
-    },
-    {
-      "name": "tool_failed",
-      "value": "Failed"
-    },
-    {
-      "name": "tool_hide_output",
-      "value": "Hide output"
-    },
-    {
-      "name": "tool_keyboard",
-      "value": "Keyboard"
-    },
-    {
-      "name": "tool_list_devices",
-      "value": "List devices and hosts"
-    },
-    {
-      "name": "tool_list_dir",
-      "value": "List folder"
-    },
-    {
-      "name": "tool_list_port_forwards",
-      "value": "List port forwards"
-    },
-    {
-      "name": "tool_list_snippets",
-      "value": "List snippets"
-    },
-    {
-      "name": "tool_model_reason",
-      "value": "Agent's reason"
-    },
-    {
-      "name": "tool_mouse",
-      "value": "Mouse"
-    },
-    {
-      "name": "tool_output",
-      "value": "Output"
-    },
-    {
-      "name": "tool_read_file",
-      "value": "Read file"
-    },
-    {
-      "name": "tool_reasons",
-      "value": "Why"
-    },
-    {
-      "name": "tool_recent_activity",
-      "value": "View connection history"
-    },
-    {
-      "name": "tool_result",
-      "value": "Result"
-    },
-    {
-      "name": "tool_risk",
-      "value": "Risk"
-    },
-    {
-      "name": "tool_run_command",
-      "value": "Run command"
-    },
-    {
-      "name": "tool_running",
-      "value": "Running"
-    },
-    {
-      "name": "tool_screenshot",
-      "value": "Screenshot"
-    },
-    {
-      "name": "tool_search_files",
-      "value": "Search files"
-    },
-    {
-      "name": "tool_show_all",
-      "value": "Show all %d lines"
-    },
-    {
-      "name": "tool_show_output",
-      "value": "Show output"
-    },
-    {
-      "name": "tool_system_info",
-      "value": "System info"
-    },
-    {
-      "name": "tool_terminal",
-      "value": "Terminal"
-    },
-    {
-      "name": "tool_transfer",
-      "value": "Transfer file"
-    },
-    {
-      "name": "tool_ui_tree",
-      "value": "Read UI"
-    },
-    {
-      "name": "tool_update_plan",
-      "value": "Plan"
-    },
-    {
-      "name": "tool_use_app",
-      "value": "Use app"
-    },
-    {
-      "name": "tool_use_target",
-      "value": "Connect device"
-    },
-    {
-      "name": "tool_wait",
-      "value": "Wait"
-    },
-    {
-      "name": "tool_web_fetch",
-      "value": "Fetch web page"
-    },
-    {
-      "name": "tool_write_file",
-      "value": "Write file"
     },
     {
       "name": "totp_add",
@@ -2741,6 +2349,10 @@
       "value": "Completed"
     },
     {
+      "name": "transfer_export",
+      "value": "Export"
+    },
+    {
       "name": "transfer_failed",
       "value": "Failed: %s"
     },
@@ -2769,28 +2381,20 @@
       "value": "Retry"
     },
     {
+      "name": "transfer_save_as",
+      "value": "Save As…"
+    },
+    {
+      "name": "transfer_saved",
+      "value": "Saved"
+    },
+    {
       "name": "transfer_to",
       "value": "to %s"
     },
     {
       "name": "transfers_empty",
       "value": "No transfers"
-    },
-    {
-      "name": "trust_15",
-      "value": "15 min"
-    },
-    {
-      "name": "trust_60",
-      "value": "1 hour"
-    },
-    {
-      "name": "trust_conversation",
-      "value": "This conversation"
-    },
-    {
-      "name": "trust_unlimited",
-      "value": "No limit"
     },
     {
       "name": "update_available_short",
@@ -2889,6 +2493,10 @@
       "value": "Tap to retry. It continues where it left off."
     },
     {
+      "name": "update_store_failed",
+      "value": "Could not open AppGallery"
+    },
+    {
       "name": "update_title",
       "value": "New version available"
     },
@@ -2967,6 +2575,10 @@
     {
       "name": "upgrade_failed_reason",
       "value": "Upgrade failed: %1$s"
+    },
+    {
+      "name": "upgrade_info",
+      "value": "The device checks for a new version. If it is already up to date you see its current version; otherwise it downloads the new version, verifies its release signature, replaces itself and restarts on the new version without anyone at it, then becomes controllable again. It goes offline briefly and remote connections to it are closed. Works for Windows, macOS and Linux workers and for LemonGalaxy on Mac; a device whose version is too old must be updated on that device once first."
     },
     {
       "name": "upgrade_installing",

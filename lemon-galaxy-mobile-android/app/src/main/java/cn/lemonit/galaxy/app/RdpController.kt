@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 import java.net.URLEncoder
 
 /** 一条经设备转发的 RDP：本机 127.0.0.1:[port] → 那台设备 → 目标的 RDP 端口。 */
-data class RdpForward(val id: String, val hostId: String, val label: String, val port: Int)
+data class RdpForward(val id: String, val hostId: String, val label: String, val port: Int, val target: RdpTarget? = null)
 
 /** 交给微软 Windows App 的 rdp:// 链接。密码不放进链接，由用户在 Windows App 里输入。 */
 object RdpLinks {
@@ -55,6 +55,10 @@ class RdpController(
     /** 没有能打开 rdp:// 的应用：界面提示安装 Windows App。 */
     val missingClient: StateFlow<Boolean> = _missingClient.asStateFlow()
 
+    private val _launch = MutableStateFlow<RdpTarget?>(null)
+    /** 经设备转发的 RDP 已开好端口：界面先弹面板（本机地址、用户名、打开 / 停止），与 iOS 端一致。 */
+    val launchSheet: StateFlow<RdpTarget?> = _launch.asStateFlow()
+
     /** 测试、截图用：不真的启动别的应用。 */
     var launcher: (String) -> Boolean = ::launch
 
@@ -63,18 +67,35 @@ class RdpController(
             try {
                 val t = client.openRdp(hostId)
                 if (t.forwarded) {
-                    _forwards.update { list -> list.filter { it.id != t.forwardId } + RdpForward(t.forwardId, hostId, t.label, t.port.toInt()) }
-                }
-                if (!launcher(RdpLinks.uri(t))) {
-                    if (t.forwarded) close(t.forwardId)
-                    _missingClient.value = true
-                } else if (t.forwarded) {
-                    appContext?.getString(cn.lemonit.galaxy.R.string.rdp_forwarding, t.label, t.port.toInt())?.let(toast)
+                    _forwards.update { list -> list.filter { it.id != t.forwardId } + RdpForward(t.forwardId, hostId, t.label, t.port.toInt(), t) }
+                    _launch.value = t
+                } else {
+                    launchTarget(t)
                 }
             } catch (e: Exception) {
                 toast(e.userMessage())
             }
         }
+    }
+
+    /** 打开 Windows App；没装时提示去 Play 商店，并收掉刚开的转发。 */
+    fun launchTarget(t: RdpTarget) {
+        if (_launch.value?.forwardId == t.forwardId) _launch.value = null
+        if (!launcher(RdpLinks.uri(t))) {
+            if (t.forwarded) close(t.forwardId)
+            _missingClient.value = true
+        } else if (t.forwarded) {
+            appContext?.getString(cn.lemonit.galaxy.R.string.rdp_forwarding, t.label, t.port.toInt())?.let(toast)
+        }
+    }
+
+    /** 转发行上的「重新打开」：沿用同一个转发端口。 */
+    fun relaunch(forwardId: String) {
+        _forwards.value.firstOrNull { it.id == forwardId }?.target?.let(::launchTarget)
+    }
+
+    fun dismissLaunchSheet() {
+        _launch.value = null
     }
 
     private fun launch(uri: String): Boolean {
@@ -94,10 +115,12 @@ class RdpController(
     fun close(forwardId: String) {
         runCatching { client.closeRdp(forwardId) }
         _forwards.update { list -> list.filter { it.id != forwardId } }
+        if (_launch.value?.forwardId == forwardId) _launch.value = null
     }
 
     fun closeAll() {
         _forwards.value.forEach { runCatching { client.closeRdp(it.id) } }
         _forwards.value = emptyList()
+        _launch.value = null
     }
 }

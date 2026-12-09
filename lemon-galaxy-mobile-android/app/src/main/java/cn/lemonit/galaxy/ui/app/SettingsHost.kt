@@ -123,9 +123,11 @@ private fun rememberActiveSettings(container: AppContainer, nav: Navigator, open
     // 系统权限：回到前台、申请完、申请记录变了都重新读
     val activity = context.findActivity()
     var permissions by remember { mutableStateOf(AppPermissions.states(context, activity, prefs.cameraAsked, prefs.micAsked)) }
+    var biometricStatus by remember { mutableStateOf(AppPermissions.biometricStatus(context)) }
     val refreshPermissions = {
         val p = container.settings.prefs.value
         permissions = AppPermissions.states(context, activity, p.cameraAsked, p.micAsked)
+        biometricStatus = AppPermissions.biometricStatus(context)
     }
     LifecycleResumeEffect(Unit) {
         refreshPermissions()
@@ -261,6 +263,8 @@ private fun rememberActiveSettings(container: AppContainer, nav: Navigator, open
                 AppPermission.INSTALL_PACKAGES -> if (permission.status != PermissionStatus.GRANTED) AppPermissions.openInstallSettings(context)
             }
         }
+
+        override fun onBiometricSettings() = AppPermissions.openBiometricEnroll(context)
     }
     val model = SettingsModel(
         prefs = prefs,
@@ -274,6 +278,7 @@ private fun rememberActiveSettings(container: AppContainer, nav: Navigator, open
         clientState = clientState,
         update = updateState,
         permissions = permissions,
+        biometricStatus = biometricStatus,
         canExportLog = canExportLog,
         totpList = totpList,
         activeTransfers = transfers.count { !it.state.finished },

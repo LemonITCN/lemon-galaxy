@@ -231,7 +231,6 @@ internal static class HostTree
                     if (d.Platform is Platform.Windows or Platform.Macos or Platform.Linux) list.Add(new(L.T("connect.desktop"), () => app.OpenRemoteDesktop(id)));
                     list.Add(new(L.T("connect.terminal"), () => app.OpenTerminalAsking(id)));
                     list.Add(new(L.T("connect.files"), () => app.OpenSftp(id)));
-                    list.Add(new(L.T("connect.ai"), () => app.OpenAi(new AgentTarget(AgentTargetKind.Device, id)), app.AiEnabled));
                     list.Add(MenuEntry.Sep);
                 }
                 list.Add(new(L.T("hosts.edit"), () => Edit(new EditTarget.Device(n.DeviceId ?? ""))));
@@ -241,7 +240,6 @@ internal static class HostTree
             case NodeKind.Ssh:
                 list.Add(new(L.T("connect.terminal"), () => app.OpenSshTerminal(n.Id)));
                 list.Add(new(L.T("connect.sftp"), () => app.OpenSftp(sshHostId: n.Id)));
-                list.Add(new(L.T("connect.ai"), () => app.OpenAi(new AgentTarget(AgentTargetKind.SshHost, n.Id)), app.AiEnabled));
                 list.Add(MenuEntry.Sep);
                 list.Add(new(L.T("hosts.edit"), () => Edit(new EditTarget.Vault(n.Id))));
                 list.Add(new(L.T("hosts.rename"), () => app.AskRename(n)));

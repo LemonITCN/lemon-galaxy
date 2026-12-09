@@ -43,8 +43,12 @@ final class RemoteCanvasView: UIView, UIKeyInput {
     /// shapeLayer 里现在放的是哪个形状
     private var shownShapeId: UInt64?
 
-    // 键盘上方特殊键的粘滞修饰键
-    private var mods: [String: Bool] = [:]
+    // 键盘上方特殊键的粘滞修饰键（系统键盘上方的键条与内置键盘的特殊键条共用）
+    private var mods: [String: Bool] = [:] { didSet { if mods != oldValue { onModsChanged?(mods) } } }
+    /// 粘滞修饰键变了（内置键盘的特殊键条跟着高亮）
+    var onModsChanged: (([String: Bool]) -> Void)?
+    /// 有没有按着的粘滞修饰键（内置键盘此时字母直接发组合键，不进输入法）
+    var hasActiveMods: Bool { !activeMods.isEmpty }
     lazy var keyBar: KeyBarView = makeKeyBar()
 
     override init(frame: CGRect) {
@@ -110,19 +114,27 @@ final class RemoteCanvasView: UIView, UIKeyInput {
     func setRemoteSize(_ w: Int, _ h: Int) {
         let changed = w != viewport.remoteW || h != viewport.remoteH
         if changed { pointer.reset(Int32(w / 2), Int32(h / 2)) }
-        setViewport(viewport.resized(containerW: bounds.width, containerH: bounds.height, remoteW: w, remoteH: h), .other)
+        setViewport(scaledViewport.resized(containerW: bounds.width, containerH: bounds.height, remoteW: w, remoteH: h), .other)
+    }
+
+    /// 当前画面状态带上本机屏幕的物理像素密度（「原始像素」按物理像素算，与安卓一致）
+    private var scaledViewport: Viewport {
+        var v = viewport
+        let scale = window?.screen.scale ?? traitCollection.displayScale
+        if scale > 0 { v.pixelsPerPoint = scale }
+        return v
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         // 旋转、弹出键盘：保持倍数，原来在中心的画面点仍在中心
-        setViewport(viewport.resized(containerW: bounds.width, containerH: bounds.height, remoteW: viewport.remoteW, remoteH: viewport.remoteH), .other)
+        setViewport(scaledViewport.resized(containerW: bounds.width, containerH: bounds.height, remoteW: viewport.remoteW, remoteH: viewport.remoteH), .other)
     }
 
     /// 回到适应屏幕（菜单「视图」）
     func fitToScreen() { setViewport(viewport.fit(), .other) }
 
-    /// 原始像素：1 个被控像素占 1 个视图点，以视图中心为准
+    /// 原始像素：1 个被控像素占 1 个物理像素（与安卓一致），以视图中心为准
     func actualSize() {
         setViewport(viewport.zoomedTo(viewport.actualSizeZoom, fx: bounds.midX, fy: bounds.midY), .other)
     }
@@ -292,8 +304,9 @@ final class RemoteCanvasView: UIView, UIKeyInput {
         guard touches.count == 1, !moved, maxPointers == 1 else { return }
         flushTwoTap()
         longPressed = true
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if !mouseMode {
+            // 只在触控模式震（长按即右键；与安卓一致）
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             let (x, y) = remote(downAt)
             emit(click(.right, x, y))
         }
@@ -623,8 +636,15 @@ final class RemoteCanvasView: UIView, UIKeyInput {
     /// 快捷键条上「切到内置键盘」
     var onBuiltinKeyboard: (() -> Void)?
 
-    /// 内置键盘发功能键（id 同快捷键条：esc tab left right up down delete backspace enter home end pageUp pageDown）
+    /// 内置键盘发功能键（id 同快捷键条：esc tab left right up down delete backspace enter home end pageUp pageDown f1…f12）
     func pressKey(_ id: String) { barKey(id) }
+
+    /// 内置键盘的特殊键条切换粘滞修饰键（ctrl alt gui shift），和系统键盘上方的键条同一组状态
+    func toggleModifier(_ id: String) {
+        let on = !(mods[id] ?? false)
+        mods[id] = on
+        keyBar.setToggle(id, on)
+    }
 
     private func makeKeyBar() -> KeyBarView {
         typealias I = KeyBarView.Item

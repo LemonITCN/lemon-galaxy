@@ -92,37 +92,152 @@ struct PageView: View {
     var body: some View {
         switch tab {
         case .hosts: HostsStack()
-        case .ai: AIView()
         case .settings: SettingsView()
         }
     }
 }
 
-/// 主机页的导航栈：「更多」里的凭据 / 片段 / 已知主机，iPhone 上还有文件浏览（iPad 的文件浏览在右栏）
+/// 主机页的导航栈。iPhone 上压的整页（保管库页、文件、传输、编辑器）都在这里；iPad 的主机页只有列表，点开的进右栏
 struct HostsStack: View {
     @EnvironmentObject var app: AppModel
+    @Environment(\.splitLayout) private var split
 
     var body: some View {
-        NavigationStack(path: $app.hostsPath) {
-            HostsView()
-                .navigationDestination(for: HostsRoute.self) { route in
-                    switch route {
-                    case .credentials: CredentialsPage()
-                    case .snippets: SnippetsPage()
-                    case .knownHosts: KnownHostsPage()
-                    case .files(let t): FileBrowserPage(app: app, target: t).id(t)
-                    }
-                }
+        if split {
+            NavigationStack { HostsView() }
+        } else {
+            NavigationStack(path: $app.hostsPath) {
+                HostsView().appRoutes()
+            }
         }
     }
 }
 
-/// iPhone：底部标签栏；会话是全屏层，收起后底部有个「会话」胶囊可以回去。
+/// 压栈整页（AppRoute）的页面。三摞（iPhone 主机页、iPad 右栏、会话上面）共用；压进来的页面一律不显示标签栏
+struct AppRouteView: View {
+    let route: AppRoute
+    @EnvironmentObject var app: AppModel
+    @Environment(\.loc) private var loc
+
+    var body: some View {
+        Group {
+            switch route {
+            case .credentials: CredentialsPage()
+            case .snippets: SnippetsPage()
+            case .knownHosts: KnownHostsPage()
+            case .files(let t): FileBrowserPage(app: app, target: t).id(t)
+            case .transfers: TransfersView(title: loc("files.transfers"))
+            case .editor(let e): EditorPage(target: e)
+            }
+        }
+        .toolbar(.hidden, for: .tabBar)
+    }
+}
+
+extension View {
+    /// 在所在的 NavigationStack 上登记 AppRoute 的页面
+    func appRoutes() -> some View {
+        navigationDestination(for: AppRoute.self) { AppRouteView(route: $0) }
+    }
+}
+
+/// 会话（终端 / 远程桌面）连同压在它上面的页面：从终端 / 远程桌面进文件等就压在这一摞上，返回回到会话（与安卓一致）
+struct SessionsStack: View {
+    @EnvironmentObject var app: AppModel
+    @EnvironmentObject var sessions: SessionStore
+    var onMinimize: (() -> Void)?
+
+    var body: some View {
+        NavigationStack(path: $app.sessionPath) {
+            SessionsView(store: sessions, onMinimize: onMinimize)
+                .toolbar(.hidden, for: .navigationBar)
+                .appRoutes()
+        }
+    }
+}
+
+/// 会话面板（点胶囊、有多个会话时弹出，与安卓 SessionsSheet 一致）：图标块（远程靛蓝、终端绿）、标题，当前项高亮，右侧 × 关闭
+struct SessionsListSheet: View {
+    @EnvironmentObject var app: AppModel
+    @EnvironmentObject var sessions: SessionStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.palette) private var p
+    @Environment(\.loc) private var loc
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if sessions.items.isEmpty {
+                    Text(loc("session.none")).font(.subheadline).foregroundStyle(p.secondaryText)
+                        .listRowBackground(Color.clear)
+                } else {
+                    Section {
+                        ForEach(sessions.ordered) { item in row(item) }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .galaxyList()
+            .compactSheetList()
+            .navigationTitle(loc("session.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel(loc("common.close"))
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onChange(of: sessions.items.isEmpty) { if $0 { dismiss() } }
+    }
+
+    private func row(_ item: SessionItem) -> some View {
+        let isRemote: Bool = { if case .remote = item { return true }; return false }()
+        let selected = sessions.active?.id == item.id
+        return HStack(spacing: 12) {
+            Button {
+                dismiss()
+                let id = item.id
+                // 面板收起后再打开全屏层（同一时间只能弹一个）
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { app.showSession(id) }
+            } label: {
+                HStack(spacing: 12) {
+                    IconTile(symbol: item.icon, color: isRemote ? Color(uiColor: .systemIndigo) : Color(uiColor: .systemGreen))
+                    Text(sessions.title(item)).foregroundStyle(p.text).lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button { sessions.closeFromList(item) } label: {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(p.secondaryText)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(p.elevated))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(loc("common.close"))
+        }
+        .listRowBackground(selected ? p.accent.opacity(0.16) : p.card)
+    }
+}
+
+/// iPhone：底部标签栏；会话是全屏层，收起后标签首页底部有个「会话」胶囊可以回去（二级页上不显示，与安卓一致）。
 struct TabMainView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var sessions: SessionStore
+    @EnvironmentObject var settingsModel: SettingsModel
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
+    @State private var listShown = false
+
+    /// 在标签首页上（没压二级页）
+    private var onTabHome: Bool {
+        switch app.tab {
+        case .hosts: return app.hostsPath.isEmpty
+        case .settings: return settingsModel.path.isEmpty
+        }
+    }
 
     var body: some View {
         TabView(selection: $app.tab) {
@@ -133,8 +248,11 @@ struct TabMainView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if !sessions.items.isEmpty && !app.sessionsShown {
-                Button { app.sessionsShown = true } label: {
+            if !sessions.items.isEmpty && !app.sessionsShown && onTabHome {
+                // 只有一个会话时直接回去；多个时弹会话面板（与安卓一致）
+                Button {
+                    if sessions.items.count == 1, let only = sessions.items.first { app.showSession(only.id) } else { listShown = true }
+                } label: {
                     HStack(spacing: 8) {
                         Image(systemName: sessions.active?.icon ?? "terminal")
                         Text(sessions.active.map { sessions.title($0) } ?? "").lineLimit(1)
@@ -157,12 +275,20 @@ struct TabMainView: View {
                 .accessibilityLabel(loc("session.show"))
             }
         }
+        .sheet(isPresented: $listShown) {
+            SessionsListSheet()
+                .environmentObject(app)
+                .environmentObject(sessions)
+                .environment(\.loc, Localization.shared.strings)
+                .environment(\.palette, p)
+        }
         .fullScreenCover(isPresented: $app.sessionsShown) {
-            SessionsView(store: sessions, onMinimize: { app.sessionsShown = false })
+            SessionsStack(onMinimize: { app.sessionsShown = false })
                 .modifier(AppOverlays(active: true))
                 .environmentObject(app)
                 .environmentObject(app.account)
                 .environmentObject(app.settings)
+                .environmentObject(app.transfers)
                 .environmentObject(sessions)
                 .environment(\.loc, Localization.shared.strings)
                 .environment(\.palette, p)
@@ -171,7 +297,8 @@ struct TabMainView: View {
 }
 
 /// iPad：三栏（与安卓平板一致）——左侧浮动侧栏（标签 + 打开中的会话 + 账号状态）、中间列表、右侧详情。
-/// 详情：会话显示中时是会话；否则主机页是打开着的文件浏览（没打开时是提示）、AI 页是对话（没选时是新对话）、设置页是二级页（没选时是账号与安全）。
+/// 详情：会话显示中时是会话（连同压在它上面的页面）；否则主机页是右栏那一摞整页（文件、编辑器、保管库页、传输，
+/// 空时是提示）、设置页是二级页（没选时是账号与安全）。
 struct SplitMainView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var sessions: SessionStore
@@ -198,20 +325,18 @@ struct SplitMainView: View {
 
     @ViewBuilder private var detail: some View {
         if app.sessionsShown && !sessions.items.isEmpty {
-            SessionsView(store: sessions)
+            SessionsStack()
         } else {
             switch app.tab {
             case .hosts:
-                if let t = app.filesTarget {
-                    NavigationStack { FileBrowserPage(app: app, target: t, onClose: { app.filesTarget = nil }) }
-                        .id(t)
-                } else {
+                NavigationStack(path: $app.detailPath) {
                     Text(loc("split.selectItem"))
                         .foregroundStyle(p.tertiaryText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(p.background)
+                        .toolbar(.hidden, for: .navigationBar)
+                        .appRoutes()
                 }
-            case .ai: NavigationStack { AIDetailView() }
             case .settings:
                 NavigationStack { SettingsPageView(page: settingsModel.splitPage) }
                     .id(settingsModel.splitPage)
@@ -233,15 +358,15 @@ struct SplitMainView: View {
             }
             if !sessions.items.isEmpty {
                 Section(loc("session.title")) {
-                    ForEach(sessions.items) { item in
+                    // 先远程桌面后终端（与安卓一致）；长按「关闭」三端统一
+                    ForEach(sessions.ordered) { item in
                         sidebarRow(selected: app.sessionsShown && sessions.active?.id == item.id) {
                             Label(sessions.title(item), systemImage: item.icon).lineLimit(1)
                         } action: {
-                            sessions.activeId = item.id
-                            app.sessionsShown = true
+                            app.showSession(item.id)
                         }
                         .contextMenu {
-                            Button(role: .destructive) { sessions.close(item.id) } label: { Label(loc("common.close"), systemImage: "xmark") }
+                            Button(role: .destructive) { sessions.closeFromList(item) } label: { Label(loc("common.close"), systemImage: "xmark") }
                         }
                     }
                 }

@@ -291,7 +291,7 @@ internal sealed class MockTerminalChannel : ICoreTerminal
     }
 }
 
-/// <summary>假命令输出，终端和 AI 的 run_command 共用。</summary>
+/// <summary>假命令输出，终端与远程执行命令共用。</summary>
 internal static class MockShell
 {
     public static readonly string[] SyslogLines =

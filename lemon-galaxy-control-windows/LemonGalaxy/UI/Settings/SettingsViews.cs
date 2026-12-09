@@ -6,10 +6,10 @@ using System.Windows.Media;
 
 namespace LemonGalaxy.UI;
 
-/// <summary>设置：账号（改密码、两步验证）、通用（开机启动、关闭窗口）、外观（主题、配色、语言、布局）、终端、连接、AI、关于</summary>
+/// <summary>设置：账号（改密码、两步验证）、通用（开机启动、关闭窗口）、外观（主题、配色、语言、布局）、终端、连接、关于</summary>
 internal static class SettingsViews
 {
-    private static readonly SettingsPage[] Pages = { SettingsPage.Account, SettingsPage.General, SettingsPage.Appearance, SettingsPage.Terminal, SettingsPage.Connection, SettingsPage.Ai, SettingsPage.About };
+    private static readonly SettingsPage[] Pages = { SettingsPage.Account, SettingsPage.General, SettingsPage.Appearance, SettingsPage.Terminal, SettingsPage.Connection, SettingsPage.About };
 
     private static string Key(SettingsPage p) => p switch
     {
@@ -18,7 +18,6 @@ internal static class SettingsViews
         SettingsPage.Appearance => "appearance",
         SettingsPage.Terminal => "terminal",
         SettingsPage.Connection => "connection",
-        SettingsPage.Ai => "ai",
         _ => "about",
     };
 
@@ -29,7 +28,6 @@ internal static class SettingsViews
         SettingsPage.Appearance => "palette",
         SettingsPage.Terminal => "terminal",
         SettingsPage.Connection => "network",
-        SettingsPage.Ai => "sparkles",
         _ => "info",
     };
 
@@ -70,7 +68,6 @@ internal static class SettingsViews
             SettingsPage.Appearance => new Region(() => Appearance(app)).On(app.Settings),
             SettingsPage.Terminal => new Region(() => Terminal(app)).On(app.Settings),
             SettingsPage.Connection => new Region(() => Connection(app)).On(app.Settings),
-            SettingsPage.Ai => new Region(() => Ai(app)).On(app.Settings),
             _ => About(app),
         }).Keyed(() => app.SettingsPage).On(app.Nav);
 
@@ -96,7 +93,6 @@ internal static class SettingsViews
         var info = HostsViews.InfoGrid(new[]
         {
             (L.T("account.server"), s?.Name ?? "—"), (L.T("account.address"), s?.Address ?? "—"), (L.T("account.serverVersion"), s?.Version ?? "—"),
-            (L.T("account.ai"), u?.AiEnabled == true ? L.T("common.on") : L.T("common.off")),
         });
         var totp = new TotpState { Enabled = (app.Client.CurrentUser() ?? u)?.TotpEnabled ?? false };
         return K.PageScroll(K.Col(22, PageTitle(L.T("settings.page.account")), header, info, ChangePassword(app, totp), Totp(app, totp)), 780).Also(e => e.Name = "AccountPage");
@@ -695,17 +691,6 @@ internal static class SettingsViews
                 ToggleRow(L.T("remote.clipboard"), s.ClipboardSync, v => s.ClipboardSync = v)),
             Section(L.T("settings.connection.terminal"), null,
                 ToggleRow(L.T("settings.connection.reattach"), s.ReattachTerminals, v => s.ReattachTerminals = v, L.T("settings.connection.reattach.info")))), 780);
-    }
-
-    // ---------- AI ----------
-
-    private static FrameworkElement Ai(AppModel app)
-    {
-        var s = app.Settings;
-        return K.PageScroll(K.Col(22,
-            PageTitle(L.T("settings.page.ai")),
-            Section(L.T("settings.ai.defaultMode"), L.T("ai.mode.info"), AiViews.ModePicker(s.AiMode, AiMode.FullTrust, m => s.AiMode = m)),
-            Section(L.T("settings.ai.behavior"), null, ToggleRow(L.T("ai.planFirst"), s.AiPlanFirst, v => s.AiPlanFirst = v, L.T("ai.planFirst.info")))), 780);
     }
 
     // ---------- 关于 ----------

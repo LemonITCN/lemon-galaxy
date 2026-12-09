@@ -43,7 +43,6 @@ data class UserInfo(
     val id: ULong,
     val username: String,
     val displayName: String,
-    val aiEnabled: Boolean,
     val totpEnabled: Boolean,
 )
 
@@ -445,75 +444,10 @@ sealed class InputEvent {
     data class SpecialCombo(val combo: ComboKey) : InputEvent()
 }
 
-// ---------- 4. AI 智能体 ----------
+// ---------- 4. AI 档位、账号活动、截图 ----------
 
+/** AI 操作档位：被控端机主给每个账号设的 AI 上限（[Permissions.aiCap]）也用它。 */
 enum class AiMode { OFF, READ_ONLY, CONFIRM_ALL, CONFIRM_DANGEROUS, FULL_TRUST }
-
-data class AiModels(
-    val enabled: Boolean,
-    val maxMode: AiMode,
-    val items: List<AiModel>,
-)
-
-data class AiModel(
-    val providerId: ULong,
-    val providerName: String,
-    val id: String,
-    val name: String,
-    val vision: Boolean,
-    val tools: Boolean,
-    val contextLength: UInt,
-)
-
-enum class AgentTargetKind { DEVICE, SSH_HOST }
-
-data class AgentTarget(
-    val kind: AgentTargetKind,
-    val id: String,
-)
-
-data class ConversationConfig(
-    val providerId: ULong,
-    val modelId: String,
-    val targets: List<AgentTarget>,
-    val mode: AiMode,
-    val planFirst: Boolean,
-    val trustMinutes: UInt?,
-    val title: String?,
-)
-
-/** 本机保存的对话（内核用设备密钥加密存放）。 */
-data class ConversationSummary(
-    val id: String,
-    val title: String,
-    val modelId: String,
-    val targetNames: List<String>,
-    val updatedAt: Long,
-    /** 创建时的配置（模型、目标、档位）；老记录没有。 */
-    val config: ConversationConfig? = null,
-)
-
-/** 对话当前使用的模型。 */
-data class ConversationModel(
-    val providerId: ULong,
-    val modelId: String,
-)
-
-/** 聊天时引用的资源种类（ai-chat-ui.md 第 2.2 节）。 */
-enum class ContextRefKind { DEVICE, SSH_HOST, FILE, FOLDER, SNIPPET, PORT_FORWARD, ACTIVITY }
-
-/**
- * 消息里引用的资源。
- * [targetId]：文件、文件夹所在的设备 ID 或 SSH 主机条目 ID，其他种类留空；
- * [id]：设备 ID / SSH 主机条目 ID / 片段条目 ID / 端口映射条目 ID；文件与文件夹是路径；连接记录留空；
- * [label]：界面上标签显示的名字。
- */
-data class ContextRef(
-    val kind: ContextRefKind,
-    val targetId: String,
-    val id: String,
-    val label: String,
-)
 
 /** 账号最近的活动（登录、连接等），服务器 GET /account/activity。 */
 data class ActivityItem(
@@ -528,67 +462,12 @@ data class ActivityItem(
     val detail: String,
 )
 
-sealed class ApprovalDecision {
-    object AllowOnce : ApprovalDecision()
-    object AllowSimilar : ApprovalDecision()
-    data class Deny(val reason: String?) : ApprovalDecision()
-    data class EditAndRun(val command: String) : ApprovalDecision()
-}
-
-enum class RiskLevel { READ, NORMAL, DANGEROUS, UNKNOWN, FORBIDDEN }
-
 data class ImageData(
     val mime: String,
     val data: ByteArray,
     val width: UInt,
     val height: UInt,
 )
-
-data class ToolCallView(
-    val callId: String,
-    val tool: String,
-    val targetId: String,
-    val targetName: String,
-    val summary: String,
-    val detail: String,
-    val risk: RiskLevel,
-    val riskReasons: List<String>,
-    val modelReason: String,
-    val image: ImageData?,
-)
-
-data class ToolResultView(
-    val ok: Boolean,
-    val summary: String,
-    val output: String,
-    val image: ImageData?,
-    val denied: Boolean,
-)
-
-sealed class AgentEvent {
-    data class AssistantDelta(val messageId: String, val text: String) : AgentEvent()
-    data class AssistantDone(val messageId: String) : AgentEvent()
-    data class Thinking(val messageId: String, val text: String) : AgentEvent()
-    data class ToolProposed(val call: ToolCallView, val needsApproval: Boolean) : AgentEvent()
-    data class ToolStarted(val callId: String) : AgentEvent()
-    data class ToolOutput(val callId: String, val text: String) : AgentEvent()
-    data class ToolFinished(val callId: String, val result: ToolResultView) : AgentEvent()
-    data class AskUser(val questionId: String, val question: String, val options: List<String>) : AgentEvent()
-    data class SecretRequested(val requestId: String, val prompt: String, val targetId: String) : AgentEvent()
-    data class Usage(val promptTokens: ULong, val completionTokens: ULong) : AgentEvent()
-    data class Status(val running: Boolean, val step: UInt) : AgentEvent()
-
-    /** 档位变化：effective 为与管理员、机主上限取最严后的实际档位；完全信任带到期时间。 */
-    data class ModeChanged(val mode: AiMode, val effective: AiMode, val untilMs: Long?) : AgentEvent()
-    data class Error(val message: String) : AgentEvent()
-}
-
-/** `AgentConversation.messages()` 返回的历史（恢复界面用）。 */
-sealed class AgentMessage {
-    data class User(val text: String, val refs: List<ContextRef> = emptyList()) : AgentMessage()
-    data class Assistant(val id: String, val text: String, val thinking: String) : AgentMessage()
-    data class Tool(val call: ToolCallView, val result: ToolResultView?) : AgentMessage()
-}
 
 // ---------- 7. 错误 ----------
 

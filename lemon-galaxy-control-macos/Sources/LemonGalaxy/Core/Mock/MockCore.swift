@@ -25,7 +25,6 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
     private var _totpEnabled = false
     /// 模拟的验证器（开着两步验证的账号默认两台手机）
     private var _totps: [TotpAuthenticator] = []
-    private var savedConversations: [String: MockAgentConversation] = [:]
     private lazy var hostService = MockHostService(client: self)
     /// 本机 MCP 服务（docs/mcp.md）
     let mockMcp: MockMcpService
@@ -90,7 +89,7 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
     private func finishLogin(server: String, username: String) {
         let display = username.prefix(1).uppercased() + username.dropFirst()
         lock.lock()
-        _user = UserInfo(id: 3, username: username, displayName: display, aiEnabled: true, totpEnabled: _totpEnabled)
+        _user = UserInfo(id: 3, username: username, displayName: display, totpEnabled: _totpEnabled)
         _server = ServerInfo(address: server, name: zh ? "LemonIT 总部" : "LemonIT HQ", version: "0.1.0")
         pendingLogin = nil
         lock.unlock()
@@ -501,25 +500,6 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
         }
     }
 
-    // MARK: AI
-
-    override func aiModels() async throws -> AiModels {
-        await delay(200)
-        return AiModels(enabled: true, maxMode: .fullTrust, items: [
-            AiModel(providerId: 1, providerName: "OpenCode Go", id: "kimi-k2", name: "Kimi K2", vision: false, tools: true, contextLength: 131_072),
-            AiModel(providerId: 1, providerName: "OpenCode Go", id: "qwen3-vl-plus", name: "Qwen3 VL Plus", vision: true, tools: true, contextLength: 262_144),
-            AiModel(providerId: 1, providerName: "OpenCode Go", id: "glm-4.6", name: "GLM 4.6", vision: false, tools: true, contextLength: 200_000),
-            AiModel(providerId: 2, providerName: zh ? "公司网关" : "Company gateway", id: "deepseek-v3.2", name: "DeepSeek V3.2", vision: false, tools: true, contextLength: 128_000),
-        ])
-    }
-
-    override func newConversation(config: ConversationConfig, listener: AgentListener) async throws -> AgentConversation {
-        await delay(300)
-        let c = MockAgentConversation(client: self, config: config, listener: listener)
-        lock.locked { savedConversations[c.id()] = c }
-        return c
-    }
-
     override func accountActivity(limit: UInt32) async throws -> [ActivityItem] {
         await delay(150)
         let me = currentUser()?.displayName ?? ""
@@ -584,20 +564,6 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
             _user?.totpEnabled = _totpEnabled
         }
     }
-    override func listConversations() -> [ConversationSummary] {
-        let all = lock.locked { Array(savedConversations.values) }
-        return all.map { $0.summary() }.sorted { $0.updatedAt > $1.updatedAt }
-    }
-    override func openConversation(id: String, config: ConversationConfig?, listener: AgentListener) async throws -> AgentConversation {
-        await delay(150)
-        let c = lock.locked { savedConversations[id] }
-        guard let c else { throw GalaxyError.NotFound(detail: zh ? "对话不存在" : "Conversation not found") }
-        c.listener = listener
-        return c
-    }
-    override func deleteConversation(id: String) {
-        lock.locked { savedConversations[id] = nil }
-    }
 
     // MARK: 本机 MCP 服务
 
@@ -636,24 +602,6 @@ final class MockGalaxyClient: GalaxyClient, @unchecked Sendable {
         }
         t.resume()
         timers.append(t)
-    }
-
-    func targetName(_ t: AgentTarget) -> String {
-        switch t.kind {
-        case .device:
-            let d = device(t.id)
-            if let meta = vault().first(where: { if case .deviceMeta(let id, _, _, _, _) = $0.data { return id == t.id }; return false }),
-               case .deviceMeta(_, let alias?, _, _, _) = meta.data { return alias }
-            return d?.hostname ?? t.id
-        case .sshHost:
-            if let e = vault().first(where: { $0.id == t.id }), case .sshHost(let label, _, _, _, _, _, _, _, _, _, _) = e.data { return label }
-            return t.id
-        }
-    }
-
-    func targetPlatform(_ t: AgentTarget) -> Platform {
-        if t.kind == .device, let d = device(t.id) { return d.platform }
-        return .linux
     }
 }
 

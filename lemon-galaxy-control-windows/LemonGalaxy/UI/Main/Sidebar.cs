@@ -4,10 +4,10 @@ using System.Windows.Media;
 
 namespace LemonGalaxy.UI;
 
-/// <summary>左侧导航：标志、七个分区（文件管理不单独占分区，在设备、主机的「文件」里打开）、底部账号。「本机被控」的开关在它自己的分区里（与 Mac 相同）</summary>
+/// <summary>左侧导航：标志、六个分区（文件管理不单独占分区，在设备、主机的「文件」里打开）、底部账号。「本机被控」的开关在它自己的分区里（与 Mac 相同）</summary>
 internal static class Sidebar
 {
-    private static readonly NavSection[] Sections = { NavSection.Hosts, NavSection.Ai, NavSection.Mcp, NavSection.Forwards, NavSection.Snippets, NavSection.Local, NavSection.Settings };
+    private static readonly NavSection[] Sections = { NavSection.Hosts, NavSection.Mcp, NavSection.Forwards, NavSection.Snippets, NavSection.Local, NavSection.Settings };
 
     public static FrameworkElement Build(AppModel app)
     {

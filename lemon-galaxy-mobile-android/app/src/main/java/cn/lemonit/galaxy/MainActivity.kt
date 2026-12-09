@@ -19,7 +19,7 @@ import cn.lemonit.galaxy.ui.app.GalaxyApp
 
 /**
  * 唯一的 Activity。AppCompatActivity 是为了应用内切换语言（AppCompatDelegate）与 BiometricPrompt。
- * 应用锁：开启后冷启动和从后台回来都要解锁；AI 任务在后台时暂停（ai-agent.md 第 1 节）。
+ * 应用锁：开启后冷启动和从后台回来都要解锁。
  */
 class MainActivity : AppCompatActivity() {
     private val locked = mutableStateOf(false)
@@ -27,13 +27,9 @@ class MainActivity : AppCompatActivity() {
     private var prompt: BiometricPrompt? = null
 
     private val processObserver = object : DefaultLifecycleObserver {
-        override fun onStart(owner: LifecycleOwner) {
-            container().agents.setForeground(true)
-        }
-
         override fun onStop(owner: LifecycleOwner) {
-            container().agents.setForeground(false)
-            if (container().settings.prefs.value.appLock) locked.value = true
+            // 只在已登录时上锁（与 iOS 端一致）：登录页本身没有要保护的内容
+            if (container().settings.prefs.value.appLock && container().account.signedIn.value) locked.value = true
         }
     }
 

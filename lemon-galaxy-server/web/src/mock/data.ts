@@ -2,8 +2,6 @@
 import type {
   RelayNode,
   AdminUser,
-  AiGrant,
-  AiProvider,
   AuditEntry,
   Connection,
   Device,
@@ -40,11 +38,9 @@ export const db = {
   needsSetup: false,
   admins: [] as MockAdmin[],
   users: [] as User[],
-  grants: new Map<number, AiGrant[]>(),
   devices: [] as Device[],
   nodes: [] as RelayNode[],
   connections: [] as Connection[],
-  providers: [] as AiProvider[],
   audit: [] as AuditEntry[],
   settings: {} as Settings,
   updates: [] as UpdatePackage[],
@@ -105,7 +101,6 @@ const NAMES: [string, string][] = [
   ['lab_01', '实验室 01'],
   ['lab_02', '实验室 02'],
 ]
-const MODES = ['off', 'read_only', 'confirm_all', 'confirm_dangerous', 'confirm_dangerous', 'full_trust'] as const
 
 db.users = NAMES.map(([username, display], i) => {
   const initialized = i % 7 !== 3
@@ -120,57 +115,11 @@ db.users = NAMES.map(([username, display], i) => {
     require_totp: i % 4 === 0,
     account_initialized: initialized,
     account_epoch: i % 6 === 1 ? 2 : 1,
-    ai_enabled: i % 6 !== 5,
-    ai_max_mode: MODES[i % MODES.length],
-    ai_daily_token_limit: i % 4 === 0 ? 200_000 : 0,
-    ai_monthly_token_limit: i % 3 === 0 ? 5_000_000 : 0,
     device_count: 0,
     online_device_count: 0,
     created_at: NOW - (60 - i * 2) * DAY,
     last_login_at: initialized ? NOW - int(1, 72) * HOUR : 0,
   }
-})
-
-// ---------- 大模型供应商 ----------
-db.providers = [
-  {
-    id: 1,
-    name: 'OpenCode Go',
-    kind: 'opencode_go',
-    base_url: 'https://opencode.ai/zen/go/v1',
-    has_api_key: true,
-    enabled: true,
-    models: [
-      { id: 'glm-5.2', name: 'GLM-5.2', vision: false, tools: true, context_length: 200000, enabled: true },
-      { id: 'kimi-k2.6', name: 'Kimi K2.6', vision: true, tools: true, context_length: 256000, enabled: true },
-      { id: 'qwen3.6-coder', name: 'Qwen3.6 Coder', vision: false, tools: true, context_length: 1000000, enabled: true },
-      { id: 'deepseek-v4', name: 'DeepSeek V4', vision: false, tools: true, context_length: 128000, enabled: true },
-      { id: 'minimax-m3', name: 'MiniMax M3', vision: true, tools: true, context_length: 1000000, enabled: false },
-    ],
-    models_updated_at: NOW - 5 * HOUR,
-    created_at: NOW - 30 * DAY,
-  },
-  {
-    id: 2,
-    name: '内网 vLLM',
-    kind: 'openai_compatible',
-    base_url: 'http://10.0.8.20:8000/v1',
-    has_api_key: true,
-    enabled: true,
-    models: [
-      { id: 'qwen3-32b-instruct', name: 'qwen3-32b-instruct', vision: false, tools: true, context_length: 131072, enabled: true },
-      { id: 'qwen3-vl-8b', name: 'qwen3-vl-8b', vision: true, tools: false, context_length: 32768, enabled: true },
-    ],
-    models_updated_at: NOW - 2 * DAY,
-    created_at: NOW - 12 * DAY,
-  },
-]
-
-db.users.forEach((u, i) => {
-  if (!u.ai_enabled) return
-  if (i % 3 === 0) db.grants.set(u.id, [{ provider_id: 1, models: ['*'] }, { provider_id: 2, models: ['*'] }])
-  else if (i % 3 === 1) db.grants.set(u.id, [{ provider_id: 1, models: ['glm-5.2', 'kimi-k2.6'] }])
-  else db.grants.set(u.id, [{ provider_id: 1, models: ['*'] }])
 })
 
 // ---------- 设备 ----------
@@ -301,7 +250,7 @@ for (let i = 0; i < 260; i++) {
     target_type = 'user'
     target_id = String(u.id)
     target_name = u.username
-    if (action === 'user.update') detail = { fields: ['ai_max_mode', 'ai_daily_token_limit'] }
+    if (action === 'user.update') detail = { fields: ['display_name', 'require_totp'] }
   } else if (group === 'device') {
     actor_type = action === 'device.register' ? 'device' : 'admin'
     if (actor_type === 'device') {
@@ -321,6 +270,7 @@ for (let i = 0; i < 260; i++) {
     target_name = `${pick(db.devices).hostname} → ${d.hostname}`
     detail = action === 'connection.end' ? { path: pick(PATHS), duration_ms: int(1, 7200) * 1000, relay_bytes: int(0, 500) * 1048576 } : { path: 'connecting' }
   } else if (group === 'ai') {
+    // 自带 AI 已移除，这里模拟的是升级前留下的旧审计记录
     target_type = action === 'ai.grants_update' ? 'user' : 'ai_provider'
     target_id = action === 'ai.grants_update' ? String(u.id) : '1'
     target_name = action === 'ai.grants_update' ? u.username : 'OpenCode Go'

@@ -1306,7 +1306,6 @@ name = "galaxy-agent"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bytes",
  "futures",
  "galaxy-proto",
  "parking_lot",
@@ -1385,7 +1384,6 @@ dependencies = [
  "android_logger",
  "anyhow",
  "base64 0.22.1",
- "bytes",
  "chrono",
  "futures",
  "galaxy-agent",
@@ -1399,7 +1397,6 @@ dependencies = [
  "log",
  "ndk-context",
  "parking_lot",
- "reqwest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

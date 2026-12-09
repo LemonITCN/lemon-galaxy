@@ -13,7 +13,6 @@ struct LemonGalaxyApp: App {
                 .environmentObject(app)
                 .environmentObject(app.account)
                 .environmentObject(app.settings)
-                .environmentObject(app.ai)
                 .environmentObject(app.transfers)
                 .environmentObject(app.sessions)
         }

@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import androidx.biometric.BiometricManager
 import androidx.core.content.ContextCompat
 
 /**
@@ -15,7 +17,7 @@ import androidx.core.content.ContextCompat
  *  - 安装未知应用（特殊权限，系统设置里开）：检查更新后安装新版本；
  *  - 麦克风（运行时权限）：远程桌面里按住说话（本机识别）。
  * 其余声明的权限（网络、Wi-Fi 状态、组播、生物识别）都是安装时自动授予的普通权限；
- * 录像存相册在 Android 10 起走 MediaStore 不需要权限；AI 输入框的语音输入交给系统识别界面，不用本应用的录音权限。
+ * 录像存相册在 Android 10 起走 MediaStore 不需要权限。
  */
 enum class AppPermission { CAMERA, MICROPHONE, INSTALL_PACKAGES }
 
@@ -30,6 +32,9 @@ enum class PermissionStatus {
 }
 
 data class PermissionState(val permission: AppPermission, val status: PermissionStatus)
+
+/** 面容 / 指纹（应用锁用）：不用申请，只显示可用 / 未设置 / 不支持（三端一致，iOS「面容 ID」、鸿蒙「面容 / 指纹」一行）。 */
+enum class BiometricStatus { AVAILABLE, NOT_ENROLLED, UNSUPPORTED }
 
 object AppPermissions {
     fun cameraGranted(context: Context): Boolean =
@@ -57,6 +62,29 @@ object AppPermissions {
             PermissionState(AppPermission.MICROPHONE, mic),
             PermissionState(AppPermission.INSTALL_PACKAGES, install),
         )
+    }
+
+    /** 面容 / 指纹的状态：能用、支持但没录入、其余（没有硬件、暂不可用、需要安全更新等）都算不支持。 */
+    fun biometricStatus(context: Context): BiometricStatus =
+        when (BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)) {
+            BiometricManager.BIOMETRIC_SUCCESS -> BiometricStatus.AVAILABLE
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricStatus.NOT_ENROLLED
+            else -> BiometricStatus.UNSUPPORTED
+        }
+
+    /** 面容 / 指纹还没录入：Android 11 起打开生物识别录入页，9–10 打开指纹录入页，都打不开就打开安全设置。 */
+    @Suppress("DEPRECATION")
+    fun openBiometricEnroll(context: Context) {
+        val intents = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(Intent(Settings.ACTION_BIOMETRIC_ENROLL).putExtra(Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED, BiometricManager.Authenticators.BIOMETRIC_WEAK))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) add(Intent(Settings.ACTION_FINGERPRINT_ENROLL))
+            add(Intent(Settings.ACTION_SECURITY_SETTINGS))
+        }
+        for (intent in intents) {
+            if (runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+        }
     }
 
     /** 本应用的系统设置页（权限在里面）。 */

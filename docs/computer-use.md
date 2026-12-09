@@ -114,11 +114,11 @@
 ## 5. 智能体侧（galaxy-agent）
 
 - 工具（都带 `target`、`reason`）：`app_list`、`app_state`、`app_click`、`app_set_value`、`app_type`、`app_key`、
-  `app_scroll`、`app_action`、`app_open`。参数与第 2 节一一对应。只有目标支持 `computer_use` 时才给模型。
-- **按应用授权**（与 Codex 一致）：每个对话里第一次操作某个应用（含读取它的界面）先弹确认「AI 想操作 某应用」，只有允许 / 拒绝；
-  允许后本对话内这个应用不再问。完全信任档不问。
+  `app_scroll`、`app_action`、`app_open`。参数与第 2 节一一对应。只对支持 `computer_use` 的目标有效。
+- **按应用授权**（与 Codex 一致）：每个 MCP 客户端第一次操作某个应用（含读取它的界面）先弹确认「AI 想操作 某应用」，只有允许 / 拒绝；
+  允许后这个客户端再操作这个应用不再问。完全信任档不问。
 - 绝对禁止操作的应用：LemonGalaxy 自身、密码管理器（钥匙串访问、1Password、Bitwarden、LastPass 等）、系统的安全与隐私设置。
 - 风险：`app_list` / `app_state` 只读；`app_click` 按控件文字判定（删除、发送、付款、确认等是危险操作）；其余为普通操作。
-- 一轮任务结束时对用过 app 工具的目标发一次 `end`。
+- 外部智能体的调用没有「一轮结束」，不发 `end`：AI 光标 30 秒无动作自己淡出。
 - 系统提示词：操作某个应用时优先用 app_* 工具（不打扰用户）；先 `app_state` 看清楚再动手，每次动作后看返回的截图确认效果；
   做不到时再说明并改用全屏工具。

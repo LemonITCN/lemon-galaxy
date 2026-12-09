@@ -391,7 +391,8 @@ private fun FileRow(e: FileEntry, index: Int, count: Int, actions: FileBrowserAc
                     Text(
                         e.name + (e.linkTarget?.let { " → $it" } ?: ""),
                         style = Galaxy.type.body,
-                        color = c.label,
+                        // 隐藏文件名显示成灰色（与 iOS 端一致）
+                        color = if (e.name.startsWith(".")) c.secondaryLabel else c.label,
                         maxLines = 1,
                         overflow = TextOverflow.MiddleEllipsis,
                     )
@@ -403,6 +404,14 @@ private fun FileRow(e: FileEntry, index: Int, count: Int, actions: FileBrowserAc
                         overflow = if (showPath) TextOverflow.StartEllipsis else TextOverflow.Ellipsis,
                     )
                 }
+                // 右侧权限串（与 iOS 端一致）
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    FileBrowserController.permString(e.kind, e.mode),
+                    style = Galaxy.type.caption2.copy(fontFamily = FontFamily.Monospace),
+                    color = c.tertiaryLabel,
+                    maxLines = 1,
+                )
                 if (isDir) {
                     Spacer(Modifier.width(6.dp))
                     Chevron()
@@ -632,6 +641,9 @@ interface TransferActions {
 
     /** 已下载完成的文件交给系统分享。 */
     fun onShare(id: Long) = Unit
+
+    /** 已下载完成的文件「另存为」到系统文件选择器选的位置。 */
+    fun onSaveAs(id: Long) = Unit
 }
 
 /** 一条传输：方向图标、名称、状态与进度，右侧是暂停 / 继续 / 取消 / 重试 / 分享。 */
@@ -654,7 +666,7 @@ fun TransferRow(t: TransferItem, actions: TransferActions) {
                 TransferState.Queued -> stringResource(R.string.transfer_queued)
                 TransferState.Running -> formatBytes(t.done) + " / " + formatBytes(t.total) + (if (t.bytesPerSecond > 0) "  ·  " + formatBytes(t.bytesPerSecond) + "/s" else "")
                 TransferState.Paused -> stringResource(R.string.transfer_paused) + "  ·  " + formatBytes(t.done) + " / " + formatBytes(t.total)
-                TransferState.Done -> stringResource(R.string.transfer_done) + "  ·  " + formatBytes(t.total)
+                TransferState.Done -> stringResource(if (t.exported) R.string.transfer_saved else R.string.transfer_done) + "  ·  " + formatBytes(t.total)
                 TransferState.Cancelled -> stringResource(R.string.transfer_cancelled)
                 is TransferState.Failed -> stringResource(R.string.transfer_failed, s.message)
             }
@@ -684,7 +696,25 @@ fun TransferRow(t: TransferItem, actions: TransferActions) {
                 }
                 is TransferState.Failed, TransferState.Cancelled ->
                     CircleIconButton(Lucide.RotateCw, stringResource(R.string.transfer_retry), { actions.onRetry(t.id) }, size = 30.dp, iconSize = 15.dp, tint = c.accent)
-                TransferState.Done -> if (t.shareable) {
+                TransferState.Done -> if (t.exportable) {
+                    // 下载好的文件在应用里：导出（另存为 / 分享），可以反复导出
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        CircleIconButton(ShareGlyph, stringResource(R.string.transfer_export), { menu = true }, size = 30.dp, iconSize = 16.dp, tint = c.accent)
+                        IosMenu(menu, onDismissRequest = { menu = false }) {
+                            IosMenuItem(stringResource(R.string.transfer_save_as), {
+                                menu = false
+                                actions.onSaveAs(t.id)
+                            }, icon = Lucide.Download)
+                            if (t.shareable) {
+                                IosMenuItem(stringResource(R.string.files_share), {
+                                    menu = false
+                                    actions.onShare(t.id)
+                                }, icon = ShareGlyph)
+                            }
+                        }
+                    }
+                } else if (t.shareable) {
                     CircleIconButton(ShareGlyph, stringResource(R.string.files_share), { actions.onShare(t.id) }, size = 30.dp, iconSize = 16.dp, tint = c.accent)
                 } else {
                     CircleGlyph(Glyphs.Checkmark, c.green, size = 22.dp)

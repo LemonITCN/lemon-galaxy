@@ -79,14 +79,10 @@ export interface TimelinePoint {
   day: string
   connections: number
   relay_bytes: number
-  ai_tokens: number
   logins: number
 }
 
 // ---------- 用户 ----------
-
-export const AI_MODES = ['off', 'read_only', 'confirm_all', 'confirm_dangerous', 'full_trust'] as const
-export type AiMode = (typeof AI_MODES)[number]
 
 export interface User {
   id: number
@@ -99,10 +95,6 @@ export interface User {
   require_totp: boolean
   account_initialized: boolean
   account_epoch: number
-  ai_enabled: boolean
-  ai_max_mode: AiMode
-  ai_daily_token_limit: number
-  ai_monthly_token_limit: number
   device_count: number
   online_device_count: number
   created_at: number
@@ -115,29 +107,9 @@ export interface UserCreate {
   initial_password: string
   note?: string
   require_totp?: boolean
-  ai_enabled?: boolean
-  ai_max_mode?: AiMode
 }
 
-export type UserPatch = Partial<
-  Pick<
-    User,
-    | 'display_name'
-    | 'note'
-    | 'disabled'
-    | 'require_totp'
-    | 'ai_enabled'
-    | 'ai_max_mode'
-    | 'ai_daily_token_limit'
-    | 'ai_monthly_token_limit'
-  >
->
-
-export interface AiGrant {
-  provider_id: number
-  /** ["*"] 表示该供应商全部模型 */
-  models: string[]
-}
+export type UserPatch = Partial<Pick<User, 'display_name' | 'note' | 'disabled' | 'require_totp'>>
 
 // ---------- 设备 ----------
 
@@ -253,69 +225,6 @@ export interface Connection {
   relay_node: number
 }
 
-// ---------- 大模型 ----------
-
-export type AiProviderKind = 'opencode_go' | 'openai_compatible'
-
-export interface AiModel {
-  id: string
-  name: string
-  vision: boolean
-  tools: boolean
-  context_length: number
-  enabled: boolean
-}
-
-export interface AiProvider {
-  id: number
-  name: string
-  kind: AiProviderKind
-  base_url: string
-  has_api_key: boolean
-  enabled: boolean
-  models: AiModel[]
-  models_updated_at: number
-  created_at: number
-}
-
-export interface AiProviderCreate {
-  name: string
-  kind: AiProviderKind
-  base_url?: string
-  api_key: string
-  enabled?: boolean
-}
-
-export interface AiProviderPatch {
-  name?: string
-  base_url?: string
-  api_key?: string
-  enabled?: boolean
-}
-
-export interface AiTestResult {
-  ok: boolean
-  latency_ms: number
-  reply: string
-}
-
-export type UsageGroupBy = 'user' | 'model' | 'day'
-
-export interface UsageRow {
-  key: string
-  requests: number
-  prompt_tokens: number
-  completion_tokens: number
-  total_tokens: number
-}
-
-export interface UsageQuery {
-  from?: number
-  to?: number
-  user_id?: number
-  group_by: UsageGroupBy
-}
-
 // ---------- 审计日志 ----------
 
 export const ACTOR_TYPES = ['admin', 'user', 'device', 'system'] as const
@@ -351,6 +260,7 @@ export const AUDIT_ACTIONS = [
   'device.delete',
   'connection.start',
   'connection.end',
+  // 自带 AI 已移除，留着让旧审计记录能筛选、能显示
   'ai.provider_create',
   'ai.provider_update',
   'ai.provider_delete',

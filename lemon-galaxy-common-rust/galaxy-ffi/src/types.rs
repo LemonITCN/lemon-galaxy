@@ -207,7 +207,6 @@ pub struct UserInfo {
     pub id: u64,
     pub username: String,
     pub display_name: String,
-    pub ai_enabled: bool,
     pub totp_enabled: bool,
 }
 
@@ -811,60 +810,7 @@ impl From<p::peer::InputEvent> for InputEvent {
     }
 }
 
-// ---------------- AI ----------------
-
-#[derive(uniffi::Record, Clone, Debug)]
-pub struct AiModel {
-    pub provider_id: u64,
-    pub provider_name: String,
-    pub id: String,
-    pub name: String,
-    pub vision: bool,
-    pub tools: bool,
-    pub context_length: u32,
-}
-
-#[derive(uniffi::Record, Clone, Debug)]
-pub struct AiModels {
-    pub enabled: bool,
-    pub max_mode: AiMode,
-    pub items: Vec<AiModel>,
-}
-
-#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum AgentTargetKind {
-    Device,
-    SshHost,
-}
-
-#[derive(uniffi::Record, Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct AgentTarget {
-    pub kind: AgentTargetKind,
-    pub id: String,
-}
-
-#[derive(uniffi::Record, Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct ConversationConfig {
-    pub provider_id: u64,
-    pub model_id: String,
-    pub targets: Vec<AgentTarget>,
-    pub mode: AiMode,
-    pub plan_first: bool,
-    /// 完全信任的时限（分钟），None 为不限
-    pub trust_minutes: Option<u32>,
-    pub title: Option<String>,
-}
-
-#[derive(uniffi::Record, Clone, Debug)]
-pub struct ConversationSummary {
-    pub id: String,
-    pub title: String,
-    pub model_id: String,
-    pub target_names: Vec<String>,
-    pub updated_at: i64,
-    /// 创建时的配置（模型、目标、档位）；老记录没有
-    pub config: Option<ConversationConfig>,
-}
+// ---------------- 工具调用（MCP） ----------------
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq)]
 pub enum ApprovalDecision {
@@ -955,16 +901,11 @@ impl From<galaxy_agent::agent::ToolResultView> for ToolResultView {
 
 #[derive(uniffi::Enum, Clone, Debug)]
 pub enum AgentEvent {
-    AssistantDelta { message_id: String, text: String },
-    AssistantDone { message_id: String },
-    Thinking { message_id: String, text: String },
     ToolProposed { call: ToolCallView, needs_approval: bool },
     ToolStarted { call_id: String },
     ToolOutput { call_id: String, text: String },
     ToolFinished { call_id: String, result: ToolResultView },
-    AskUser { question_id: String, question: String, options: Vec<String> },
     SecretRequested { request_id: String, prompt: String, target_id: String },
-    Usage { prompt_tokens: u64, completion_tokens: u64 },
     Status { running: bool, step: u32 },
     ModeChanged { mode: AiMode, effective: AiMode, until_ms: Option<i64> },
     Error { message: String },
@@ -974,16 +915,11 @@ impl From<galaxy_agent::agent::AgentEvent> for AgentEvent {
     fn from(e: galaxy_agent::agent::AgentEvent) -> Self {
         use galaxy_agent::agent::AgentEvent as E;
         match e {
-            E::AssistantDelta { message_id, text } => Self::AssistantDelta { message_id, text },
-            E::AssistantDone { message_id } => Self::AssistantDone { message_id },
-            E::Thinking { message_id, text } => Self::Thinking { message_id, text },
             E::ToolProposed { call, needs_approval } => Self::ToolProposed { call: call.into(), needs_approval },
             E::ToolStarted { call_id } => Self::ToolStarted { call_id },
             E::ToolOutput { call_id, text } => Self::ToolOutput { call_id, text },
             E::ToolFinished { call_id, result } => Self::ToolFinished { call_id, result: result.into() },
-            E::AskUser { question_id, question, options } => Self::AskUser { question_id, question, options },
             E::SecretRequested { request_id, prompt, target_id } => Self::SecretRequested { request_id, prompt, target_id },
-            E::Usage { prompt_tokens, completion_tokens } => Self::Usage { prompt_tokens, completion_tokens },
             E::Status { running, step } => Self::Status { running, step },
             E::ModeChanged { mode, effective, until_ms } => Self::ModeChanged { mode: mode.into(), effective: effective.into(), until_ms },
             E::Error { message } => Self::Error { message },
@@ -993,81 +929,13 @@ impl From<galaxy_agent::agent::AgentEvent> for AgentEvent {
 
 #[derive(uniffi::Enum, Clone, Debug)]
 pub enum AgentMessage {
-    User { text: String, refs: Vec<ContextRef> },
-    Assistant { id: String, text: String, thinking: String },
     Tool { call: ToolCallView, result: Option<ToolResultView> },
 }
 
 impl From<galaxy_agent::agent::AgentMessage> for AgentMessage {
     fn from(m: galaxy_agent::agent::AgentMessage) -> Self {
-        use galaxy_agent::agent::AgentMessage as M;
-        match m {
-            M::User { text, refs } => Self::User { text, refs: refs.into_iter().map(Into::into).collect() },
-            M::Assistant { id, text, thinking } => Self::Assistant { id, text, thinking },
-            M::Tool { call, result } => Self::Tool { call: call.into(), result: result.map(Into::into) },
-        }
-    }
-}
-
-/// 聊天时引用的资源。
-#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ContextRefKind {
-    Device,
-    SshHost,
-    /// 设备或 SSH 主机上的文件（内容随消息带给模型，最多 256 KB）
-    File,
-    /// 设备或 SSH 主机上的目录（列表随消息带给模型，模型可再读其中文件）
-    Folder,
-    Snippet,
-    PortForward,
-    /// 最近的连接与登录记录
-    Activity,
-}
-
-#[derive(uniffi::Record, Clone, Debug, PartialEq)]
-pub struct ContextRef {
-    pub kind: ContextRefKind,
-    /// 文件、文件夹所在的设备 ID 或 SSH 主机条目 ID；其他种类留空
-    pub target_id: String,
-    /// 设备 ID / SSH 主机条目 ID / 片段条目 ID / 端口映射条目 ID；文件与文件夹是路径；连接记录留空
-    pub id: String,
-    /// 显示名（界面上的标签）
-    pub label: String,
-}
-
-impl ContextRefKind {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Device => "device",
-            Self::SshHost => "ssh_host",
-            Self::File => "file",
-            Self::Folder => "folder",
-            Self::Snippet => "snippet",
-            Self::PortForward => "port_forward",
-            Self::Activity => "activity",
-        }
-    }
-    pub(crate) fn parse(s: &str) -> Self {
-        match s {
-            "ssh_host" => Self::SshHost,
-            "file" => Self::File,
-            "folder" => Self::Folder,
-            "snippet" => Self::Snippet,
-            "port_forward" => Self::PortForward,
-            "activity" => Self::Activity,
-            _ => Self::Device,
-        }
-    }
-}
-
-impl From<galaxy_agent::agent::RefView> for ContextRef {
-    fn from(r: galaxy_agent::agent::RefView) -> Self {
-        Self { kind: ContextRefKind::parse(&r.kind), target_id: r.target_id, id: r.id, label: r.label }
-    }
-}
-impl From<ContextRef> for galaxy_agent::agent::RefView {
-    fn from(r: ContextRef) -> Self {
-        Self { kind: r.kind.as_str().into(), target_id: r.target_id, id: r.id, label: r.label }
+        let galaxy_agent::agent::AgentMessage::Tool { call, result } = m;
+        Self::Tool { call: call.into(), result: result.map(Into::into) }
     }
 }
 

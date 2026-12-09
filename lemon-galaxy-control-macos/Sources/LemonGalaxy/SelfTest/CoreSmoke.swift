@@ -2,10 +2,10 @@ import Foundation
 
 /// --core-smoke <服务器地址> <用户名> <密码> [--ssh <主机:端口> <SSH 用户名> <私钥文件>] [--wake-test]
 /// 不开窗口、不碰钥匙串（内存 SecureStore）、数据目录用临时目录，按顺序验证真内核绑定：
-/// core_init → login → 等上线 → devices → connect 第一台在线 worker → exec → 终端收发 → 列目录 → ai_models →（SSH 直连一段）→ logout。
+/// core_init → login → 等上线 → devices → connect 第一台在线 worker → exec → 终端收发 → 列目录 →（SSH 直连一段）→ logout。
 /// 带 --ssh 时：在加密库建临时 credential（私钥）与 ssh_host 条目 → connect_ssh（自动信任主机密钥）→ exec → 终端收发 →
 /// SFTP 列目录、上传、下载、比对、删除 → 端口转发 → 端口映射规则（经 SSH 主机）→ 再连一次确认主机密钥已记录 →
-/// AI 对话以 SSH 主机为目标 → 删掉临时条目。
+/// 删掉临时条目。
 /// 不带 --ssh 也会测：can_wake（在线设备、本机应为假）、端口映射规则（经设备，本机起一个只发一行标识的 TCP 服务做目标）、
 /// 本机被控的 lock_on_end 开关；对端有画面能力时测录像（打开画面 → start_recording → stop_recording → 文件非空）。
 /// --wake-test：最后打印一行 WAKE-TEST，等测试脚本结束被控端进程、设备变离线后测 can_wake 与 wake_device（唤醒包发给被控端自己的网卡）。
@@ -133,7 +133,7 @@ private struct Runner {
         }
         log("  登录结果 \(result)")
         guard result == .success else { log("  需要两步验证或改密码，冒烟测试不处理"); return 1 }
-        if let u = client.currentUser() { log("  用户 \(u.username)（\(u.displayName)）AI \(u.aiEnabled) TOTP \(u.totpEnabled)") }
+        if let u = client.currentUser() { log("  用户 \(u.username)（\(u.displayName)）TOTP \(u.totpEnabled)") }
         if let s = client.server() { log("  服务器 \(s.name) \(s.version)") }
 
         let online = await step("等待上线") { () async throws -> Bool in
@@ -217,11 +217,6 @@ private struct Runner {
         } else { failures += 1 }
 
         failures += await clipFilesSmoke(session: session)
-
-        if let m = await step("ai_models", { try await client.aiModels() }) {
-            log("  AI 开通 \(m.enabled) 上限 \(m.maxMode) 模型 \(m.items.count) 个")
-            for it in m.items.prefix(10) { log("    \(it.providerName) / \(it.name)（\(it.id)）看图=\(it.vision) 上下文=\(it.contextLength)") }
-        } else { failures += 1 }
 
         log("  对端隐私屏能力：\(info.capabilities.contains("privacy") ? "有" : "没有")（冒烟测试不切换，免得把真机屏幕黑掉）")
         // 远端声音：音量 0 且静音（打开本机默认输出设备但不出声），验证收听、调音量、停止
@@ -705,10 +700,6 @@ private final class SmokeTransferListener: TransferListener, @unchecked Sendable
     }
 }
 
-private final class SmokeAgentListener: AgentListener, @unchecked Sendable {
-    func onEvent(event: AgentEvent) { log("  [AI 事件] \(String(describing: event).prefix(160))") }
-}
-
 private struct SshSmoke {
     let client: GalaxyClient
     let spec: SshSpec
@@ -868,7 +859,6 @@ private struct SshSmoke {
             s2.disconnect()
         } else { failures += 1 }
 
-        failures += await aiTarget(hostId: hostId)
         return failures
     }
 
@@ -919,23 +909,6 @@ private struct SshSmoke {
             if await step("sftp.remove(\((path as NSString).lastPathComponent))", { try await files.remove(path: path, recursive: false) }) == nil { failures += 1 }
         }
         return failures
-    }
-
-    /// AI 对话以 SSH 主机为目标：内核用保存的私钥与已记录的主机密钥连接（不弹询问）。只建对话不发消息
-    func aiTarget(hostId: String) async -> Int {
-        guard let models = try? await client.aiModels(), models.enabled, let m = models.items.first else {
-            log("  AI 未开通或没有模型，跳过 AI 目标检查")
-            return 0
-        }
-        let config = ConversationConfig(providerId: m.providerId, modelId: m.id, targets: [AgentTarget(kind: .sshHost, id: hostId)],
-                                        mode: .readOnly, planFirst: false, trustMinutes: nil, title: "ssh smoke")
-        guard let conv = await step("new_conversation(SshHost)", { try await client.newConversation(config: config, listener: SmokeAgentListener()) }) else {
-            return 1
-        }
-        log("  对话 \(conv.id())")
-        conv.stop()
-        client.deleteConversation(id: conv.id())
-        return 0
     }
 }
 

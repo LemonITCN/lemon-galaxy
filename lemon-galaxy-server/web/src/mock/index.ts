@@ -6,13 +6,8 @@
 // 想看初始化页：在浏览器控制台执行 sessionStorage.setItem('lg-mock-setup', '1') 后刷新，令牌 mock-setup-token
 import type { MockRequest, MockResponse } from '@/api/http'
 import type {
-  AiGrant,
-  AiProvider,
-  AiProviderCreate,
-  AiProviderPatch,
   Settings,
   UpdatePackage,
-  UsageRow,
   User,
   UserCreate,
   UserPatch,
@@ -85,12 +80,6 @@ function findUser(id: number): User {
   return u!
 }
 
-function findProvider(id: number): AiProvider {
-  const p = db.providers.find((x) => x.id === id)
-  if (!p) fail(404, 'not_found', '供应商不存在', 'Provider not found')
-  return p!
-}
-
 function audit(action: string, target_type: string, target_id: string, target_name: string, adminId: number, detail: Record<string, unknown> | null = null) {
   const a = db.admins.find((x) => x.id === adminId)
   db.audit.unshift({
@@ -114,37 +103,6 @@ function tickConnections() {
     if (c.path === 'relay_udp' || c.path === 'relay_tcp') c.relay_bytes += int(50, 900) * 1024
     if (c.path === 'connecting' && Math.random() < 0.3) c.path = Math.random() < 0.5 ? 'direct' : 'relay_udp'
   }
-}
-
-function usage(q: URLSearchParams): UsageRow[] {
-  const from = Number(q.get('from') ?? Date.now() - 30 * DAY)
-  const to = Number(q.get('to') ?? Date.now())
-  const userId = q.get('user_id') ? Number(q.get('user_id')) : undefined
-  const groupBy = q.get('group_by') ?? 'day'
-  const models = db.providers.flatMap((p) => p.models.map((m) => m.id))
-  const users = db.users.filter((u) => u.ai_enabled && (!userId || u.id === userId))
-  const map = new Map<string, UsageRow>()
-  // 用确定性的「伪事件」生成用量
-  for (let t = from; t <= to; t += DAY) {
-    const day = new Date(t)
-    const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
-    const dseed = day.getDate() * 31 + day.getMonth() * 7
-    users.forEach((u, ui) => {
-      const reqs = (dseed + u.id * 13) % 9 === 0 ? 0 : ((dseed * (ui + 3) + u.id * 17) % 23) + 1
-      if (!reqs) return
-      const model = models[(dseed + u.id) % models.length]
-      const prompt = reqs * (((dseed + u.id * 7) % 40) + 8) * 230
-      const completion = Math.round(prompt * (0.12 + ((u.id % 5) * 0.03)))
-      const k = groupBy === 'user' ? u.username : groupBy === 'model' ? model : key
-      const row = map.get(k) ?? { key: k, requests: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
-      row.requests += reqs
-      row.prompt_tokens += prompt
-      row.completion_tokens += completion
-      row.total_tokens += prompt + completion
-      map.set(k, row)
-    })
-  }
-  return [...map.values()]
 }
 
 async function route(req: MockRequest): Promise<MockResponse> {
@@ -308,7 +266,6 @@ async function route(req: MockRequest): Promise<MockResponse> {
         day,
         connections: Math.round((38 + ((i * 17) % 23)) * w),
         relay_bytes: Math.round((1.2 + ((i * 7) % 5) * 0.6) * w * 1024 ** 3),
-        ai_tokens: Math.round((420 + ((i * 131) % 380)) * w * 1000),
         logins: Math.round((24 + ((i * 11) % 15)) * w),
       }
     })
@@ -336,10 +293,6 @@ async function route(req: MockRequest): Promise<MockResponse> {
       require_totp: !!b.require_totp,
       account_initialized: false,
       account_epoch: 1,
-      ai_enabled: b.ai_enabled ?? true,
-      ai_max_mode: b.ai_max_mode ?? 'confirm_dangerous',
-      ai_daily_token_limit: 0,
-      ai_monthly_token_limit: 0,
       device_count: 0,
       online_device_count: 0,
       created_at: Date.now(),
@@ -390,17 +343,6 @@ async function route(req: MockRequest): Promise<MockResponse> {
     audit('user.delete', 'user', String(u.id), u.username, me!.id)
     return ok()
   }
-  p = M('GET', '/users/:id/ai-grants')
-  if (p) return ok({ items: db.grants.get(findUser(Number(p.id)).id) ?? [] })
-  p = M('PUT', '/users/:id/ai-grants')
-  if (p) {
-    const u = findUser(Number(p.id))
-    const items = (body.items ?? []) as AiGrant[]
-    db.grants.set(u.id, items)
-    audit('ai.grants_update', 'user', String(u.id), u.username, me!.id)
-    return ok({ items })
-  }
-
   // 设备
   if (M('GET', '/devices')) {
     const kw = (q.get('q') ?? '').toLowerCase()
@@ -484,78 +426,6 @@ async function route(req: MockRequest): Promise<MockResponse> {
     db.connections = db.connections.filter((c) => c.id !== p!.id)
     return ok()
   }
-
-  // 大模型供应商
-  if (M('GET', '/ai/providers')) return ok({ items: db.providers })
-  if (M('POST', '/ai/providers')) {
-    const b = body as AiProviderCreate
-    const prov: AiProvider = {
-      id: nextId(),
-      name: b.name,
-      kind: b.kind,
-      base_url: b.base_url || (b.kind === 'opencode_go' ? 'https://opencode.ai/zen/go/v1' : ''),
-      has_api_key: !!b.api_key,
-      enabled: b.enabled ?? true,
-      models:
-        b.kind === 'opencode_go'
-          ? [{ id: 'glm-5.2', name: 'GLM-5.2', vision: false, tools: true, context_length: 200000, enabled: true }]
-          : [{ id: 'gpt-oss-120b', name: 'gpt-oss-120b', vision: false, tools: true, context_length: 131072, enabled: true }],
-      models_updated_at: Date.now(),
-      created_at: Date.now(),
-    }
-    db.providers.push(prov)
-    audit('ai.provider_create', 'ai_provider', String(prov.id), prov.name, me!.id)
-    return ok(prov)
-  }
-  p = M('PATCH', '/ai/providers/:id')
-  if (p) {
-    const prov = findProvider(Number(p.id))
-    const b = body as AiProviderPatch
-    if (b.name !== undefined) prov.name = b.name
-    if (b.base_url !== undefined) prov.base_url = b.base_url
-    if (b.enabled !== undefined) prov.enabled = b.enabled
-    if (b.api_key) prov.has_api_key = true
-    audit('ai.provider_update', 'ai_provider', String(prov.id), prov.name, me!.id)
-    return ok(prov)
-  }
-  p = M('PUT', '/ai/providers/:id/models')
-  if (p) {
-    const prov = findProvider(Number(p.id))
-    for (const it of body.items ?? []) {
-      const m = prov.models.find((x) => x.id === it.id)
-      if (m) m.enabled = !!it.enabled
-    }
-    return ok(prov)
-  }
-  p = M('POST', '/ai/providers/:id/refresh-models')
-  if (p) {
-    const prov = findProvider(Number(p.id))
-    await sleep(500)
-    prov.models_updated_at = Date.now()
-    return ok(prov)
-  }
-  p = M('POST', '/ai/providers/:id/test')
-  if (p) {
-    const prov = findProvider(Number(p.id))
-    await sleep(700)
-    if (!prov.has_api_key) fail(400, 'bad_request', '供应商没有设置 API Key', 'The provider has no API key')
-    if (body.model === 'qwen3-vl-8b') fail(502, 'upstream_error', '上游返回 503：模型正在加载', 'Upstream returned 503: model is loading')
-    return ok({
-      ok: true,
-      latency_ms: int(420, 1900),
-      reply: L(`你好！我是 ${body.model}，可以帮你在远程设备上执行命令、查看文件和排查问题。`, `Hi! I'm ${body.model}. I can run commands, inspect files and troubleshoot on your remote devices.`),
-    })
-  }
-  p = M('DELETE', '/ai/providers/:id')
-  if (p) {
-    const prov = findProvider(Number(p.id))
-    db.providers = db.providers.filter((x) => x.id !== prov.id)
-    audit('ai.provider_delete', 'ai_provider', String(prov.id), prov.name, me!.id)
-    return ok()
-  }
-
-  // AI 用量
-  if (M('GET', '/ai/usage')) return ok({ items: usage(q) })
 
   // 审计
   if (M('GET', '/audit')) {

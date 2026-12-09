@@ -61,78 +61,6 @@ public struct ActivityItem: Equatable, Hashable {
 extension ActivityItem: Sendable {}
 #endif
 
-public struct AgentTarget: Equatable, Hashable {
-    public var kind: AgentTargetKind
-    public var id: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(kind: AgentTargetKind, id: String) {
-        self.kind = kind
-        self.id = id
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension AgentTarget: Sendable {}
-#endif
-
-public struct AiModel: Equatable, Hashable {
-    public var providerId: UInt64
-    public var providerName: String
-    public var id: String
-    public var name: String
-    public var vision: Bool
-    public var tools: Bool
-    public var contextLength: UInt32
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(providerId: UInt64, providerName: String, id: String, name: String, vision: Bool, tools: Bool, contextLength: UInt32) {
-        self.providerId = providerId
-        self.providerName = providerName
-        self.id = id
-        self.name = name
-        self.vision = vision
-        self.tools = tools
-        self.contextLength = contextLength
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension AiModel: Sendable {}
-#endif
-
-public struct AiModels: Equatable, Hashable {
-    public var enabled: Bool
-    public var maxMode: AiMode
-    public var items: [AiModel]
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(enabled: Bool, maxMode: AiMode, items: [AiModel]) {
-        self.enabled = enabled
-        self.maxMode = maxMode
-        self.items = items
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension AiModels: Sendable {}
-#endif
-
 public struct AppUpdateProgress: Equatable, Hashable {
     public var stage: DeviceUpdateStage
     public var version: String
@@ -293,138 +221,6 @@ public struct ComputerUseReply: Equatable, Hashable {
 
 #if compiler(>=6)
 extension ComputerUseReply: Sendable {}
-#endif
-
-public struct ContextRef: Equatable, Hashable {
-    public var kind: ContextRefKind
-    /**
-     * 文件、文件夹所在的设备 ID 或 SSH 主机条目 ID；其他种类留空
-     */
-    public var targetId: String
-    /**
-     * 设备 ID / SSH 主机条目 ID / 片段条目 ID / 端口映射条目 ID；文件与文件夹是路径；连接记录留空
-     */
-    public var id: String
-    /**
-     * 显示名（界面上的标签）
-     */
-    public var label: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(kind: ContextRefKind, 
-        /**
-         * 文件、文件夹所在的设备 ID 或 SSH 主机条目 ID；其他种类留空
-         */targetId: String, 
-        /**
-         * 设备 ID / SSH 主机条目 ID / 片段条目 ID / 端口映射条目 ID；文件与文件夹是路径；连接记录留空
-         */id: String, 
-        /**
-         * 显示名（界面上的标签）
-         */label: String) {
-        self.kind = kind
-        self.targetId = targetId
-        self.id = id
-        self.label = label
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension ContextRef: Sendable {}
-#endif
-
-public struct ConversationConfig: Equatable, Hashable {
-    public var providerId: UInt64
-    public var modelId: String
-    public var targets: [AgentTarget]
-    public var mode: AiMode
-    public var planFirst: Bool
-    /**
-     * 完全信任的时限（分钟），None 为不限
-     */
-    public var trustMinutes: UInt32?
-    public var title: String?
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(providerId: UInt64, modelId: String, targets: [AgentTarget], mode: AiMode, planFirst: Bool, 
-        /**
-         * 完全信任的时限（分钟），None 为不限
-         */trustMinutes: UInt32?, title: String?) {
-        self.providerId = providerId
-        self.modelId = modelId
-        self.targets = targets
-        self.mode = mode
-        self.planFirst = planFirst
-        self.trustMinutes = trustMinutes
-        self.title = title
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension ConversationConfig: Sendable {}
-#endif
-
-public struct ConversationModel: Equatable, Hashable {
-    public var providerId: UInt64
-    public var modelId: String
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(providerId: UInt64, modelId: String) {
-        self.providerId = providerId
-        self.modelId = modelId
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension ConversationModel: Sendable {}
-#endif
-
-public struct ConversationSummary: Equatable, Hashable {
-    public var id: String
-    public var title: String
-    public var modelId: String
-    public var targetNames: [String]
-    public var updatedAt: Int64
-    /**
-     * 创建时的配置（模型、目标、档位）；老记录没有
-     */
-    public var config: ConversationConfig?
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(id: String, title: String, modelId: String, targetNames: [String], updatedAt: Int64, 
-        /**
-         * 创建时的配置（模型、目标、档位）；老记录没有
-         */config: ConversationConfig?) {
-        self.id = id
-        self.title = title
-        self.modelId = modelId
-        self.targetNames = targetNames
-        self.updatedAt = updatedAt
-        self.config = config
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension ConversationSummary: Sendable {}
 #endif
 
 public struct CoreConfig: Equatable, Hashable {
@@ -1771,16 +1567,14 @@ public struct UserInfo: Equatable, Hashable {
     public var id: UInt64
     public var username: String
     public var displayName: String
-    public var aiEnabled: Bool
     public var totpEnabled: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: UInt64, username: String, displayName: String, aiEnabled: Bool, totpEnabled: Bool) {
+    public init(id: UInt64, username: String, displayName: String, totpEnabled: Bool) {
         self.id = id
         self.username = username
         self.displayName = displayName
-        self.aiEnabled = aiEnabled
         self.totpEnabled = totpEnabled
     }
 
@@ -1856,12 +1650,6 @@ extension AccountStatus: Sendable {}
 
 public enum AgentEvent: Equatable, Hashable {
     
-    case assistantDelta(messageId: String, text: String
-    )
-    case assistantDone(messageId: String
-    )
-    case thinking(messageId: String, text: String
-    )
     case toolProposed(call: ToolCallView, needsApproval: Bool
     )
     case toolStarted(callId: String
@@ -1870,11 +1658,7 @@ public enum AgentEvent: Equatable, Hashable {
     )
     case toolFinished(callId: String, result: ToolResultView
     )
-    case askUser(questionId: String, question: String, options: [String]
-    )
     case secretRequested(requestId: String, prompt: String, targetId: String
-    )
-    case usage(promptTokens: UInt64, completionTokens: UInt64
     )
     case status(running: Bool, step: UInt32
     )
@@ -1895,10 +1679,6 @@ extension AgentEvent: Sendable {}
 
 public enum AgentMessage: Equatable, Hashable {
     
-    case user(text: String, refs: [ContextRef]
-    )
-    case assistant(id: String, text: String, thinking: String
-    )
     case tool(call: ToolCallView, result: ToolResultView?
     )
 
@@ -1910,21 +1690,6 @@ public enum AgentMessage: Equatable, Hashable {
 
 #if compiler(>=6)
 extension AgentMessage: Sendable {}
-#endif
-
-public enum AgentTargetKind: Equatable, Hashable {
-    
-    case device
-    case sshHost
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension AgentTargetKind: Sendable {}
 #endif
 
 public enum AiMode: Equatable, Hashable {
@@ -2032,35 +1797,6 @@ public enum ConnMode: Equatable, Hashable {
 
 #if compiler(>=6)
 extension ConnMode: Sendable {}
-#endif
-
-public enum ContextRefKind: Equatable, Hashable {
-    
-    case device
-    case sshHost
-    /**
-     * 设备或 SSH 主机上的文件（内容随消息带给模型，最多 256 KB）
-     */
-    case file
-    /**
-     * 设备或 SSH 主机上的目录（列表随消息带给模型，模型可再读其中文件）
-     */
-    case folder
-    case snippet
-    case portForward
-    /**
-     * 最近的连接与登录记录
-     */
-    case activity
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension ContextRefKind: Sendable {}
 #endif
 
 public enum DeviceKind: Equatable, Hashable {
@@ -2453,61 +2189,6 @@ extension WorkerLoginResult: Sendable {}
 
 // MARK: - 协议（对象与回调）
 
-public protocol AgentConversationProtocol: AnyObject, Sendable {
-    
-    func answer(questionId: String, answer: String) 
-    
-    func decide(callId: String, decision: ApprovalDecision) 
-    
-    func id()  -> String
-    
-    func messages()  -> [AgentMessage]
-    
-    /**
-     * 当前使用的模型（provider_id, model_id）。
-     */
-    func model()  -> ConversationModel
-    
-    /**
-     * 回应 request_secret：内容直接送到被控端，不进模型上下文。
-     */
-    func provideSecret(requestId: String, secret: String) 
-    
-    /**
-     * 发送一条消息；任务在内核后台运行，进度经监听器回调。
-     */
-    func send(text: String) 
-    
-    /**
-     * 发送一条带引用的消息：引用的设备与主机可直接使用；文件内容、目录列表、片段、端口映射、连接记录展开后随消息给模型。
-     * 展开在后台进行（可能要先连上设备），失败的引用以说明文字代替，不影响发送。
-     */
-    func sendWithRefs(text: String, refs: [ContextRef]) 
-    
-    /**
-     * 移动端切到后台时调用 false：正在进行的任务停止，回到前台后可继续发送。
-     */
-    func setForeground(foreground: Bool) 
-    
-    func setMode(mode: AiMode, trustMinutes: UInt32?) 
-    
-    /**
-     * 对话中途换模型（上下文保留）。
-     */
-    func setModel(providerId: UInt64, modelId: String) throws 
-    
-    func stop() 
-    
-    func title()  -> String
-    
-}
-
-public protocol AgentListener: AnyObject, Sendable {
-    
-    func onEvent(event: AgentEvent) 
-    
-}
-
 public protocol AudioPcmSinkProtocol: AnyObject, Sendable {
     
     /**
@@ -2682,8 +2363,6 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
      */
     func accountActivity(limit: UInt32) async throws  -> [ActivityItem]
     
-    func aiModels() async throws  -> AiModels
-    
     /**
      * 能不能远程开机：设备离线、能被控、上报过网卡地址（界面据此显示「远程开机」）。
      */
@@ -2718,8 +2397,6 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
     
     func currentUser()  -> UserInfo?
     
-    func deleteConversation(id: String) 
-    
     func deviceId()  -> String
     
     func devices()  -> [DeviceInfo]
@@ -2730,11 +2407,17 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
     func downloadUpdate(info: UpdateInfo, dest: String, listener: TransferListener) 
     
     /**
+     * 把语音模型下到 `dir`：先自己的服务器、取不到再官网，逐个文件核对 SHA-256，可断点续传。
+     * 进度经 listener 的 on_progress（整个模型），完成或失败经 on_finished。
+     */
+    func downloadVoiceModel(dir: String, listener: TransferListener) 
+    
+    /**
      * control 客户端的本机被控服务；登录完成并上线后才有。
      */
     func host()  -> HostService?
     
-    func listConversations()  -> [ConversationSummary]
+    func kickSignal() 
     
     /**
      * 登录。server 为后台给出的完整地址 "host:port#sha256-指纹"。
@@ -2742,16 +2425,6 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
     func login(server: String, username: String, password: String, totp: String?) async throws  -> LoginResult
     
     func logout() async throws 
-    
-    /**
-     * 新建对话：先连上所有目标设备。
-     */
-    func newConversation(config: ConversationConfig, listener: AgentListener) async throws  -> AgentConversation
-    
-    /**
-     * 打开本机保存的对话（需要重新连接目标设备）。`config` 为空时用创建时保存的配置。
-     */
-    func openConversation(id: String, config: ConversationConfig?, listener: AgentListener) async throws  -> AgentConversation
     
     /**
      * 准备连接加密库里的 rdp_host：设了经由设备时在本机开端口转发穿过那台设备。
@@ -2789,6 +2462,9 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
      */
     func qrScan(text: String) async throws  -> QrScanInfo
     
+    /**
+     * 刷新设备列表（各端回到前台、下拉刷新时调用）。顺便叫醒信令：断着时不等退避马上重连，连着时确认还活着
+     */
     func refreshDevices() async throws 
     
     func removeDevice(deviceId: String) async throws 
@@ -2853,6 +2529,21 @@ public protocol GalaxyClientProtocol: AnyObject, Sendable {
      * 保存加密库条目（id 为空则新建），返回保存后的条目。
      */
     func vaultSave(entry: VaultEntry) async throws  -> VaultEntry
+    
+    /**
+     * 手机端语音输入用的模型 ID（模型文件放在 `<数据目录>/<模型 ID>/` 下，文件名见 galaxy-proto 的 voice 模块）。
+     */
+    func voiceModelId()  -> String
+    
+    /**
+     * `dir` 里的模型是否已下好（只看标记与文件大小，很快）。
+     */
+    func voiceModelReady(dir: String)  -> Bool
+    
+    /**
+     * 整个模型的字节数（第一次下载前提示用）。
+     */
+    func voiceModelSize()  -> UInt64
     
     /**
      * 远程开机：由本机（与目标同一网络时）或同一网络里在线的设备代发唤醒包。
@@ -2948,7 +2639,7 @@ public protocol HostPlatform: AnyObject, Sendable {
     func uiTree(displayId: UInt32, maxNodes: UInt32)  -> String?
     
     /**
-     * AI 应用操作（docs/computer-use.md）：请求 JSON，返回给模型的文字与可选窗口截图；不支持返回 None。
+     * AI 应用操作（docs/computer-use.md）：请求 JSON，返回给智能体的文字与可选窗口截图；不支持返回 None。
      * 在后台线程调用，可以阻塞（单次最多约 10 秒）。支持时在 capabilities 里报 "computer_use"。
      */
     func computerUse(requestJson: String)  -> ComputerUseReply?
@@ -3078,7 +2769,7 @@ public protocol McpListener: AnyObject, Sendable {
     func onStatus(status: McpStatus) 
     
     /**
-     * 某个客户端的智能体事件：工具卡片、需要批准、输出、结果、请求输入密码等（与 AI 对话的事件相同）
+     * 某个客户端的智能体事件：工具卡片、需要批准、输出、结果、请求输入密码等
      */
     func onEvent(clientKey: String, event: AgentEvent) 
     
@@ -3155,6 +2846,11 @@ public protocol PeerSessionProtocol: AnyObject, Sendable {
     func openTerminal(options: TerminalOptions, sink: TerminalSink) async throws  -> TerminalChannel
     
     func path()  -> PathInfo
+    
+    /**
+     * 路径是中转（RelayUdp / RelayTcp）时经哪台中转节点：节点名称；None = 经主服务器中转
+     */
+    func relayNode()  -> String?
     
     /**
      * 删掉本会话加的虚拟屏。
@@ -3445,25 +3141,6 @@ public protocol WorkerHostProtocol: AnyObject, Sendable {
 
 // MARK: - 对象（占位）
 
-open class AgentConversation: AgentConversationProtocol, @unchecked Sendable {
-    public struct NoHandle { public init() {} }
-    public init(noHandle: NoHandle) {}
-    required public init(unsafeFromHandle handle: UInt64) {}
-    open func answer(questionId: String, answer: String) { bridgeUnimplemented() }
-    open func decide(callId: String, decision: ApprovalDecision) { bridgeUnimplemented() }
-    open func id()  -> String { bridgeUnimplemented() }
-    open func messages()  -> [AgentMessage] { bridgeUnimplemented() }
-    open func model()  -> ConversationModel { bridgeUnimplemented() }
-    open func provideSecret(requestId: String, secret: String) { bridgeUnimplemented() }
-    open func send(text: String) { bridgeUnimplemented() }
-    open func sendWithRefs(text: String, refs: [ContextRef]) { bridgeUnimplemented() }
-    open func setForeground(foreground: Bool) { bridgeUnimplemented() }
-    open func setMode(mode: AiMode, trustMinutes: UInt32?) { bridgeUnimplemented() }
-    open func setModel(providerId: UInt64, modelId: String) throws { bridgeUnimplemented() }
-    open func stop() { bridgeUnimplemented() }
-    open func title()  -> String { bridgeUnimplemented() }
-}
-
 open class AudioPcmSink: AudioPcmSinkProtocol, @unchecked Sendable {
     public struct NoHandle { public init() {} }
     public init(noHandle: NoHandle) {}
@@ -3554,7 +3231,6 @@ open class GalaxyClient: GalaxyClientProtocol, @unchecked Sendable {
     public init(noHandle: NoHandle) {}
     required public init(unsafeFromHandle handle: UInt64) {}
     open func accountActivity(limit: UInt32) async throws  -> [ActivityItem] { bridgeUnimplemented() }
-    open func aiModels() async throws  -> AiModels { bridgeUnimplemented() }
     open func canWake(deviceId: String)  -> Bool { bridgeUnimplemented() }
     open func changePassword(oldPassword: String, newPassword: String, totp: String?) async throws { bridgeUnimplemented() }
     open func checkUpdate(component: String, platform: String, arch: String, current: String) async throws  -> UpdateInfo? { bridgeUnimplemented() }
@@ -3564,16 +3240,14 @@ open class GalaxyClient: GalaxyClientProtocol, @unchecked Sendable {
     open func connectAssist(deviceCode: String, verificationCode: String) async throws  -> PeerSession { bridgeUnimplemented() }
     open func connectSsh(hostId: String, prompt: SecretPrompt) async throws  -> SshSession { bridgeUnimplemented() }
     open func currentUser()  -> UserInfo? { bridgeUnimplemented() }
-    open func deleteConversation(id: String) { bridgeUnimplemented() }
     open func deviceId()  -> String { bridgeUnimplemented() }
     open func devices()  -> [DeviceInfo] { bridgeUnimplemented() }
     open func downloadUpdate(info: UpdateInfo, dest: String, listener: TransferListener) { bridgeUnimplemented() }
+    open func downloadVoiceModel(dir: String, listener: TransferListener) { bridgeUnimplemented() }
     open func host()  -> HostService? { bridgeUnimplemented() }
-    open func listConversations()  -> [ConversationSummary] { bridgeUnimplemented() }
+    open func kickSignal() { bridgeUnimplemented() }
     open func login(server: String, username: String, password: String, totp: String?) async throws  -> LoginResult { bridgeUnimplemented() }
     open func logout() async throws { bridgeUnimplemented() }
-    open func newConversation(config: ConversationConfig, listener: AgentListener) async throws  -> AgentConversation { bridgeUnimplemented() }
-    open func openConversation(id: String, config: ConversationConfig?, listener: AgentListener) async throws  -> AgentConversation { bridgeUnimplemented() }
     open func openRdp(hostId: String) async throws  -> RdpTarget { bridgeUnimplemented() }
     open func qrApprove() async throws { bridgeUnimplemented() }
     open func qrLoginCancel() { bridgeUnimplemented() }
@@ -3598,6 +3272,9 @@ open class GalaxyClient: GalaxyClientProtocol, @unchecked Sendable {
     open func vault()  -> [VaultEntry] { bridgeUnimplemented() }
     open func vaultDelete(id: String) async throws { bridgeUnimplemented() }
     open func vaultSave(entry: VaultEntry) async throws  -> VaultEntry { bridgeUnimplemented() }
+    open func voiceModelId()  -> String { bridgeUnimplemented() }
+    open func voiceModelReady(dir: String)  -> Bool { bridgeUnimplemented() }
+    open func voiceModelSize()  -> UInt64 { bridgeUnimplemented() }
     open func wakeDevice(deviceId: String) async throws  -> [String] { bridgeUnimplemented() }
     open func mcpDecide(clientKey: String, callId: String, decision: ApprovalDecision) { bridgeUnimplemented() }
     open func mcpHistory(clientKey: String)  -> [AgentMessage] { bridgeUnimplemented() }
@@ -3657,6 +3334,7 @@ open class PeerSession: PeerSessionProtocol, @unchecked Sendable {
     open func openDisplay(options: DisplayOptions, sink: VideoSink) async throws  -> DisplayChannel { bridgeUnimplemented() }
     open func openTerminal(options: TerminalOptions, sink: TerminalSink) async throws  -> TerminalChannel { bridgeUnimplemented() }
     open func path()  -> PathInfo { bridgeUnimplemented() }
+    open func relayNode()  -> String? { bridgeUnimplemented() }
     open func removeVirtualDisplay(displayId: UInt32) async throws { bridgeUnimplemented() }
     open func screenshot(displayId: UInt32, maxWidth: UInt32) async throws  -> ImageData { bridgeUnimplemented() }
     open func setListener(listener: PeerListener) { bridgeUnimplemented() }

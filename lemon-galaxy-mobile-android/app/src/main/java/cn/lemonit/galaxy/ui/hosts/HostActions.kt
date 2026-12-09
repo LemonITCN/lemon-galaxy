@@ -2,6 +2,11 @@ package cn.lemonit.galaxy.ui.hosts
 
 import android.content.res.Resources
 import androidx.compose.foundation.background
+import cn.lemonit.galaxy.ui.components.deviceStatusColor
+import cn.lemonit.galaxy.ui.components.StatusDot
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -60,7 +65,7 @@ import cn.lemonit.galaxy.ui.icons.Glyphs
 import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
 
-enum class HostAction { REMOTE, TERMINAL, FILES, AI, EDIT, FAVORITE, MOVE, DELETE, WAKE, UPGRADE }
+enum class HostAction { REMOTE, TERMINAL, FILES, EDIT, FAVORITE, MOVE, DELETE, WAKE, UPGRADE }
 
 /** 远程开机成功的提示：代发名单里空字符串是本机。 */
 fun wakeSentMessage(res: Resources, relays: List<String>): String {
@@ -98,7 +103,7 @@ fun sshViaText(data: HostsData, host: VaultData.SshHost, liveVia: String?): Stri
 
 /**
  * 点设备 / 主机弹出的详情面板内容（底部面板与平板详情栏共用，两端同一结构）：
- * 头部（图标、名称、状态）→ 标签（主机名、架构、版本、#标签）→ SSH 连接路径 → 动作方块（远程桌面 / 终端 / 文件 / AI）
+ * 头部（图标、名称、状态）→ 标签（主机名、架构、版本、#标签）→ SSH 连接路径 → 动作方块（远程桌面 / 终端 / 文件）
  * → 离线时的「远程开机」→ 升级卡片 → 编辑 / 收藏 / 移动 / 删除。
  */
 @Composable
@@ -111,12 +116,29 @@ fun HostActionsContent(
     canWake: Boolean = false,
     /** 本机跟踪的这台设备的升级状态（界面显示时与服务器报的合并，见 RemoteUpgrade.shown） */
     upgrade: DeviceUpgrade? = null,
+    /** 远程开机进行中（按钮转圈）与结果（成功 / 失败的文字，就地显示在按钮下方） */
+    waking: Boolean = false,
+    wakeResult: Pair<Boolean, String>? = null,
 ) {
     val c = Galaxy.colors
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 4.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             val (icon, tint) = badgeFor(item)
-            PlatformBadge(icon, tint, size = 52.dp)
+            Box {
+                PlatformBadge(icon, tint, size = 52.dp)
+                // 设备的在线状态点叠在图标右下角（与 iOS 端一致）
+                if (item is HostItem.Device) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(3.dp, 3.dp)
+                            .size(15.dp)
+                            .clip(CircleShape)
+                            .background(c.groupedBackground),
+                        contentAlignment = Alignment.Center,
+                    ) { StatusDot(deviceStatusColor(item.device), size = 11.dp) }
+                }
+            }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(item.title, style = Galaxy.type.title3, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -167,7 +189,6 @@ fun HostActionsContent(
                     if (item.hasDisplay()) ActionTile(Lucide.Monitor, stringResource(R.string.action_remote_desktop), ok) { onAction(HostAction.REMOTE) }
                     ActionTile(Lucide.SquareTerminal, stringResource(R.string.action_terminal), ok) { onAction(HostAction.TERMINAL) }
                     ActionTile(Lucide.Folder, stringResource(R.string.action_files), ok) { onAction(HostAction.FILES) }
-                    ActionTile(Lucide.Sparkles, stringResource(R.string.action_ai), ok) { onAction(HostAction.AI) }
                 }
                 if (!ok) {
                     Text(
@@ -177,7 +198,7 @@ fun HostActionsContent(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                     )
                     // 升级途中对方重启离线是正常的（不管谁发起的），不提供远程开机
-                    if (canWake && RemoteUpgrade.shown(item.device, upgrade)?.running != true) WakeRow { onAction(HostAction.WAKE) }
+                    if (canWake && RemoteUpgrade.shown(item.device, upgrade)?.running != true) DeviceWakeRow(waking, wakeResult) { onAction(HostAction.WAKE) }
                 }
                 if (showUpgradeCard(item.device, upgrade)) {
                     Spacer(Modifier.height(10.dp))
@@ -187,7 +208,6 @@ fun HostActionsContent(
             is HostItem.Ssh -> Row(Modifier.fillMaxWidth().padding(horizontal = PageMargin), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionTile(Lucide.SquareTerminal, stringResource(R.string.action_terminal), true) { onAction(HostAction.TERMINAL) }
                 ActionTile(Lucide.Folder, stringResource(R.string.action_files), true) { onAction(HostAction.FILES) }
-                ActionTile(Lucide.Sparkles, stringResource(R.string.action_ai), true) { onAction(HostAction.AI) }
             }
             is HostItem.Rdp -> Row(Modifier.fillMaxWidth().padding(horizontal = PageMargin), verticalAlignment = Alignment.CenterVertically) {
                 ActionTile(Lucide.Monitor, stringResource(R.string.action_remote_desktop), true) { onAction(HostAction.REMOTE) }
@@ -212,13 +232,27 @@ fun HostActionsContent(
     }
 }
 
-/** 离线设备的「远程开机」：按钮旁的 i 图标说明网络唤醒的前提。 */
+/**
+ * 离线设备的「远程开机」：按钮旁的 i 图标说明网络唤醒的前提；发送中按钮转圈，
+ * 结果就地显示在按钮下方（与 iOS 端一致）。
+ */
 @Composable
-private fun WakeRow(onWake: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = PageMargin), verticalAlignment = Alignment.CenterVertically) {
-        IosButton(stringResource(R.string.action_wake), onWake, Modifier.weight(1f), style = ButtonStyle.Tinted, icon = Lucide.Power)
-        Spacer(Modifier.width(4.dp))
-        InfoButton(stringResource(R.string.wake_info))
+fun DeviceWakeRow(waking: Boolean, result: Pair<Boolean, String>?, onWake: () -> Unit) {
+    val c = Galaxy.colors
+    Column(Modifier.fillMaxWidth().padding(horizontal = PageMargin)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IosButton(stringResource(R.string.action_wake), onWake, Modifier.weight(1f), style = ButtonStyle.Tinted, icon = Lucide.Power, enabled = !waking, loading = waking)
+            Spacer(Modifier.width(4.dp))
+            InfoButton(stringResource(R.string.wake_info))
+        }
+        if (result != null) {
+            val (ok, text) = result
+            Row(Modifier.padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.Top) {
+                Icon(if (ok) Lucide.CircleCheck else Lucide.TriangleAlert, null, tint = if (ok) c.green else c.red, modifier = Modifier.size(15.dp).padding(top = 1.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(text, style = Galaxy.type.footnote, color = if (ok) c.green else c.red)
+            }
+        }
     }
 }
 

@@ -48,7 +48,7 @@ struct AddVirtualDisplayCard: View {
     }
 }
 
-/// 加屏表单的标题行（替换面板标题）：返回、「加虚拟屏」、说明、「已加 n / N」
+/// 加屏表单的标题行（替换面板标题）：返回、「加虚拟屏」、「已加 n / N」、说明
 struct VirtualDisplayFormHeader: View {
     @ObservedObject var session: RemoteSession
     let onBack: () -> Void
@@ -71,12 +71,14 @@ struct VirtualDisplayFormHeader: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            InfoButton(text: loc("remote.vdInfo"))
-            Spacer(minLength: 4)
+            // 顺序与安卓一致：返回 · 标题 · 已加 n / N · 说明
             Text(loc("remote.vdCount", quota.added, quota.max))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(DockColors.dim)
                 .lineLimit(1)
+                .padding(.leading, 4)
+            InfoButton(text: loc("remote.vdInfo"))
+            Spacer(minLength: 0)
         }
         .padding(.leading, 4)
         .padding(.trailing, 16)

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -40,6 +43,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -65,6 +69,10 @@ import cn.lemonit.galaxy.ui.components.IosSheet
 import cn.lemonit.galaxy.ui.components.IosTextField
 import cn.lemonit.galaxy.ui.components.ListRow
 import cn.lemonit.galaxy.ui.components.PageMargin
+import cn.lemonit.galaxy.ui.components.IconTileSize
+import cn.lemonit.galaxy.ui.components.SwipeAction
+import cn.lemonit.galaxy.ui.components.SwipeActionsRow
+import cn.lemonit.galaxy.ui.components.separatorInset
 import cn.lemonit.galaxy.ui.components.relativeTime
 import cn.lemonit.galaxy.ui.icons.Lucide
 import cn.lemonit.galaxy.ui.theme.Galaxy
@@ -126,6 +134,11 @@ fun TwoFactorSection(enabled: Boolean, list: TotpListState, actions: SettingsAct
 @Composable
 private fun AuthenticatorRow(a: TotpAuthenticator, onRemove: () -> Unit) {
     val c = Galaxy.colors
+    // 左滑也能删除（与 iOS 端一致）
+    SwipeActionsRow(
+        modifier = Modifier.separatorInset(PageMargin + IconTileSize + 14.dp),
+        trailing = listOf(SwipeAction(stringResource(R.string.delete), Lucide.Trash2, c.red, onRemove)),
+    ) {
     ListRow(
         title = authName(a),
         subtitle = authDetail(a),
@@ -137,6 +150,7 @@ private fun AuthenticatorRow(a: TotpAuthenticator, onRemove: () -> Unit) {
             CircleIconButton(Lucide.Trash2, stringResource(R.string.delete), onRemove, size = 32.dp, iconSize = 16.dp, tint = c.red, background = c.red.copy(alpha = 0.12f))
         },
     )
+    }
 }
 
 @Composable
@@ -277,8 +291,8 @@ fun TotpAddContent(
 }
 
 /**
- * 输入一个验证码再执行的确认框：删除一个验证器（[remove] 非空），或关闭两步验证（删掉全部）。
- * 验证码不对时清空重填，框不关。
+ * 输入一个验证码再执行的确认面板（半屏，与 iOS 端一致）：删除一个验证器（[remove] 非空），或关闭两步验证（删掉全部）。
+ * 打开即弹键盘；验证码不对时清空重填，面板不关；提交中不能关。
  */
 @Composable
 fun TotpCodeAlert(
@@ -295,40 +309,48 @@ fun TotpCodeAlert(
     var error by remember { mutableStateOf(initialError) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    IosAlert(
+    val focus = remember { FocusRequester() }
+    val submit: () -> Unit = submit@{
+        if (code.length != 6 || busy) return@submit
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                run(code)
+                onDone()
+                onDismiss()
+            } catch (e: Exception) {
+                error = e.totpMessage(context)
+                code = ""
+            }
+            busy = false
+        }
+    }
+    IosSheet(
         onDismissRequest = { if (!busy) onDismiss() },
         title = title,
-        message = message,
-        dismissOnOutside = !busy,
-        actions = listOf(
-            AlertAction(stringResource(R.string.cancel), AlertRole.Cancel, enabled = !busy, onClick = onDismiss),
-            AlertAction(confirmText, AlertRole.Destructive, enabled = code.length == 6 && !busy, loading = busy) {
-                busy = true
-                error = null
-                scope.launch {
-                    try {
-                        run(code)
-                        onDone()
-                        onDismiss()
-                    } catch (e: Exception) {
-                        error = e.totpMessage(context)
-                        code = ""
-                    }
-                    busy = false
-                }
-            },
-        ),
+        onConfirm = submit,
+        confirmEnabled = code.length == 6,
+        confirmBusy = busy,
+        confirmDestructive = true,
     ) {
-        IosTextField(
-            code, { v -> code = v.filter(Char::isDigit).take(6) },
-            placeholder = stringResource(R.string.totp_any_code),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-            textStyle = Galaxy.type.body.copy(fontFeatureSettings = "tnum"),
-            isError = error != null,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        error?.let { Text(it, style = Galaxy.type.footnote, color = Galaxy.colors.red, modifier = Modifier.padding(start = 6.dp, top = 6.dp)) }
+        Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
+            GroupedSection {
+                Text(message, style = Galaxy.type.body, color = Galaxy.colors.label, modifier = Modifier.fillMaxWidth().padding(horizontal = PageMargin, vertical = 12.dp))
+                FieldRow(
+                    code, { v -> code = v.filter(Char::isDigit).take(6) },
+                    stringResource(R.string.totp_any_code),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    textStyle = Galaxy.type.body.copy(fontFeatureSettings = "tnum"),
+                    enabled = !busy,
+                    fieldModifier = Modifier.focusRequester(focus),
+                )
+            }
+            error?.let { FormError(it, Modifier.padding(bottom = 12.dp)) }
+        }
     }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
 
 /** 删除一个验证器的确认框（最后一个时文案说明会关闭两步验证）。 */

@@ -29,11 +29,6 @@ final class AppSettings: ObservableObject {
     @Published var remoteAudioVolume: Double = 1 { didSet { save("remoteAudioVolume", remoteAudioVolume) } }
     @Published var reattachTerminals: Bool = true { didSet { save("reattachTerminals", reattachTerminals) } }
 
-    // AI
-    @Published var aiDefaultMode: String = "confirmDangerous" { didSet { save("aiDefaultMode", aiDefaultMode) } }
-    @Published var aiPlanFirst: Bool = false { didSet { save("aiPlanFirst", aiPlanFirst) } }
-    @Published var aiLastModel: String = "" { didSet { save("aiLastModel", aiLastModel) } }
-
     // 本机 MCP 服务（docs/mcp.md）：默认关闭；端口默认 47821；档位默认危险操作确认
     @Published var mcpEnabled: Bool = false { didSet { save("mcpEnabled", mcpEnabled) } }
     @Published var mcpPort: Int = Int(mcpDefaultPort()) { didSet { save("mcpPort", mcpPort) } }
@@ -82,9 +77,6 @@ final class AppSettings: ObservableObject {
         remoteAudio = b("remoteAudio") ?? remoteAudio
         remoteAudioVolume = min(max(d("remoteAudioVolume") ?? remoteAudioVolume, 0), 1)
         reattachTerminals = b("reattachTerminals") ?? reattachTerminals
-        aiDefaultMode = s("aiDefaultMode") ?? aiDefaultMode
-        aiPlanFirst = b("aiPlanFirst") ?? aiPlanFirst
-        aiLastModel = s("aiLastModel") ?? aiLastModel
         mcpEnabled = b("mcpEnabled") ?? mcpEnabled
         if let p = i("mcpPort"), (1024...65535).contains(p) { mcpPort = p }
         mcpMode = s("mcpMode") ?? mcpMode
@@ -112,11 +104,6 @@ final class AppSettings: ObservableObject {
         case "dark": app.appearance = NSAppearance(named: .darkAqua)
         default: app.appearance = nil
         }
-    }
-
-    var aiMode: AiMode {
-        get { AiMode.from(aiDefaultMode) }
-        set { aiDefaultMode = newValue.key }
     }
 
     /// 画质预设 → 帧率与码率

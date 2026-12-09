@@ -213,4 +213,21 @@ final class ViewportTests: XCTestCase {
         XCTAssertFalse(ViewportFlags(small).canActualSize)
         XCTAssertEqual(small.actualSizeZoom, 1, accuracy: 0.001)
     }
+
+    /// 「原始像素」按物理像素算（与安卓一致）：3 倍屏上 1 个被控像素 = 1/3 个视图点
+    func testActualSizeUsesPhysicalPixels() {
+        // 4K 放进 1280×720 点的视图：适应时 1 个被控像素占 1/3 点
+        let v = Viewport(containerW: 1280, containerH: 720, remoteW: 3840, remoteH: 2160, pixelsPerPoint: 3)
+        XCTAssertEqual(v.actualSizeZoom, 1, accuracy: 0.001)
+        XCTAssertFalse(ViewportFlags(v).canActualSize)
+        // 2 倍屏：适应时 1 被控像素 = 2/3 物理像素，原始像素要放大 1.5 倍
+        let r = Viewport(containerW: 1280, containerH: 720, remoteW: 3840, remoteH: 2160, pixelsPerPoint: 2)
+        XCTAssertEqual(r.actualSizeZoom, 1.5, accuracy: 0.001)
+        XCTAssertEqual(r.actualSizeZoom * r.base * r.pixelsPerPoint, 1, accuracy: 0.001)
+        // 尺寸变化后保留像素密度
+        let moved = r.resized(containerW: 720, containerH: 1280, remoteW: 3840, remoteH: 2160)
+        XCTAssertEqual(moved.pixelsPerPoint, 2)
+        let other = r.resized(containerW: 1280, containerH: 720, remoteW: 1920, remoteH: 1080)
+        XCTAssertEqual(other.pixelsPerPoint, 2)
+    }
 }

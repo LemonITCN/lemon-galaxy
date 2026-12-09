@@ -65,11 +65,6 @@ public enum Fmt {
         return date(ms)
     }
 
-    public static func tokens(_ n: UInt64) -> String {
-        if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
-        if n >= 1000 { return String(format: "%.1fK", Double(n) / 1000) }
-        return "\(n)"
-    }
 }
 
 /// 远端路径（POSIX 风格；Windows 被控端的路径内核已映射成 /C:/... 形式，同样按 / 处理）。
@@ -147,43 +142,6 @@ public enum VideoQuality: String, CaseIterable, Identifiable {
     }
 
     public var maxFps: UInt32 { self == .smooth ? 30 : 60 }
-}
-
-/// AI 权限档位的顺序（off < read_only < confirm_all < confirm_dangerous < full_trust）
-public extension AiMode {
-    var rank: Int {
-        switch self {
-        case .off: return 0
-        case .readOnly: return 1
-        case .confirmAll: return 2
-        case .confirmDangerous: return 3
-        case .fullTrust: return 4
-        }
-    }
-
-    var key: String {
-        switch self {
-        case .off: return "off"
-        case .readOnly: return "readOnly"
-        case .confirmAll: return "confirmAll"
-        case .confirmDangerous: return "confirmDangerous"
-        case .fullTrust: return "fullTrust"
-        }
-    }
-
-    static func fromKey(_ k: String?) -> AiMode? {
-        [AiMode.off, .readOnly, .confirmAll, .confirmDangerous, .fullTrust].first { $0.key == k }
-    }
-
-    /// 不超过上限（off 上限时退到只读，界面不会选 off）
-    static func clamp(_ mode: AiMode, to maxMode: AiMode) -> AiMode {
-        mode.rank <= maxMode.rank ? mode : (maxMode == .off ? .readOnly : maxMode)
-    }
-
-    /// 界面能选的档位（不超过管理员给的上限）
-    static func selectable(maxMode: AiMode) -> [AiMode] {
-        [AiMode.readOnly, .confirmAll, .confirmDangerous, .fullTrust].filter { $0.rank <= maxMode.rank }
-    }
 }
 
 extension FileEntry: Identifiable {

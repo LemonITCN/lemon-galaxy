@@ -16,7 +16,6 @@ struct SettingsPageView: View {
         case .terminal: TerminalSettingsPage()
         case .language: LanguagePage()
         case .remote: RemoteSettingsPage()
-        case .ai: AiSettingsPage()
         case .transfers: TransfersView(title: loc(page.titleKey))
         case .privacy: PrivacyPage()
         case .about: AboutPage()
@@ -106,7 +105,7 @@ struct AccountSecurityPage: View {
             Section(loc("settings.account")) {
                 if let u = account.user {
                     LabeledContent(loc("login.username")) { Text(u.username).lineLimit(1) }
-                    LabeledContent(loc("settings.displayName")) { Text(u.displayName.isEmpty ? loc("common.none") : u.displayName).lineLimit(1) }
+                    LabeledContent(loc("settings.displayName")) { Text(u.displayName).lineLimit(1) }
                 }
                 if let s = account.server {
                     HStack(spacing: 8) {
@@ -421,31 +420,6 @@ struct RemoteSettingsPage: View {
     }
 }
 
-// MARK: AI 助手
-
-struct AiSettingsPage: View {
-    @EnvironmentObject var settings: AppSettings
-    @Environment(\.loc) private var loc
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(AiMode.selectable(maxMode: .fullTrust), id: \.self) { m in
-                    CheckRow(title: loc("mode." + m.key), selected: settings.defaultAiMode == m) { settings.defaultAiMode = m }
-                }
-            } header: {
-                HStack {
-                    Text(loc("settings.defaultAiMode"))
-                    Spacer()
-                    InfoButton(text: loc("ai.modeInfo"), size: 15)
-                }
-            }
-            .galaxyRow()
-        }
-        .settingsPage(loc("settings.aiAssistant"))
-    }
-}
-
 // MARK: 隐私与权限
 
 struct PrivacyPage: View {
@@ -454,22 +428,35 @@ struct PrivacyPage: View {
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
 
+    /// 设备能不能验证（没设锁屏密码时不能）：回到 App 时重查（可能刚去系统设置设好）
+    @State private var lockAvailable = PrivacyPage.canAuthenticate()
+
     var body: some View {
         List {
             Section(loc("settings.appLock")) {
+                // 设备不能验证时开关置灰，i 的文字换成「请先设置密码」（与安卓一致；已打开的仍可关）
                 Toggle(isOn: Binding(get: { settings.appLock }, set: setAppLock)) {
                     HStack(spacing: 14) {
                         IconTile(symbol: "faceid", color: Color(uiColor: .systemGreen))
                         Text(loc("settings.appLock")).foregroundStyle(p.text)
-                        InfoButton(text: loc("settings.appLockInfo"), size: 15)
+                        InfoButton(text: loc(lockAvailable ? "settings.appLockInfo" : "appLock.unavailable"), size: 15)
                     }
                 }
                 .tint(Color(uiColor: .systemGreen))
+                .disabled(!lockAvailable && !settings.appLock)
             }
             .galaxyRow()
             PermissionsSection()
         }
         .settingsPage(loc("settings.privacyPermissions"))
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            lockAvailable = PrivacyPage.canAuthenticate()
+        }
+    }
+
+    static func canAuthenticate() -> Bool {
+        var err: NSError?
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &err)
     }
 
     private func setAppLock(_ on: Bool) {
@@ -512,7 +499,7 @@ struct AboutPage: View {
                 .accessibilityElement(children: .combine)
             }
             Section(loc("settings.info")) {
-                LabeledContent(loc("about.version"), value: "\(AppInfo.version) (\(AppInfo.build))")
+                LabeledContent(loc("about.version"), value: AppInfo.version)
                 LabeledContent(loc("about.core")) {
                     Text(app.isMock ? loc("about.coreMock", app.account.core.coreVersion) : app.account.core.coreVersion)
                 }
@@ -528,7 +515,7 @@ struct AboutPage: View {
                         }
                     }
                 }
-                NavigationLink { LicensesView() } label: { Text(loc("about.licenses")).foregroundStyle(p.text) }
+                NavigationLink { LicensesView().toolbar(.hidden, for: .tabBar) } label: { Text(loc("about.licenses")).foregroundStyle(p.text) }
                 Link(destination: AppInfo.sourceURL) {
                     HStack {
                         Text(loc("about.source")).foregroundStyle(p.text)

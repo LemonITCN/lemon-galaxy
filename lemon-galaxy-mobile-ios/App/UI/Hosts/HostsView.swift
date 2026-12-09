@@ -1,8 +1,20 @@
 import SwiftUI
 import GalaxyKit
 
-/// 加密库编辑器
-enum EditorTarget: Identifiable {
+/// 加密库编辑器。SSH / RDP / 凭据 / 片段 / 设备是整页（AppModel.openEditor 压栈，iPad 在右栏）；
+/// 文件夹新建 / 重命名、移动到… 是面板（与安卓的对话框对应）
+enum EditorTarget: Identifiable, Hashable {
+    static func == (a: EditorTarget, b: EditorTarget) -> Bool { a.id == b.id }
+    func hash(into h: inout Hasher) { h.combine(id) }
+
+    /// 是不是整页编辑器（其余是面板）
+    var isPage: Bool {
+        switch self {
+        case .folder, .moveItem, .moveFolder: return false
+        default: return true
+        }
+    }
+
     case folder(VaultEntry?, parent: String?)
     case ssh(VaultEntry?, folder: String?)
     case rdp(VaultEntry?, folder: String?)
@@ -15,8 +27,8 @@ enum EditorTarget: Identifiable {
     var id: String {
         switch self {
         case .folder(let e, let p): return "folder-\(e?.id ?? "new")-\(p ?? "")"
-        case .ssh(let e, _): return "ssh-\(e?.id ?? "new")"
-        case .rdp(let e, _): return "rdp-\(e?.id ?? "new")"
+        case .ssh(let e, let f): return "ssh-\(e?.id ?? "new")-\(f ?? "")"
+        case .rdp(let e, let f): return "rdp-\(e?.id ?? "new")-\(f ?? "")"
         case .credential(let e): return "cred-\(e?.id ?? "new")"
         case .snippet(let e): return "snip-\(e?.id ?? "new")"
         case .device(let d): return "device-" + d
@@ -29,6 +41,7 @@ enum EditorTarget: Identifiable {
 struct HostsView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var account: GalaxyAccount
+    @EnvironmentObject var sessions: SessionStore
     @Environment(\.palette) private var p
     @Environment(\.loc) private var loc
     @State private var query = ""
@@ -77,6 +90,7 @@ struct HostsView: View {
         }
         .onAppear { account.setLanDiscovery(true) }
         .onDisappear { account.setLanDiscovery(false) }
+        // 面板式的编辑：文件夹新建 / 重命名、移动到…（整页编辑器走 app.openEditor）
         .sheet(item: $editor) { target in
             EditorSheet(target: target)
                 .environmentObject(app)
@@ -87,7 +101,7 @@ struct HostsView: View {
             if case .device(let d, _) = t.item {
                 DeviceDetailSheet(
                     deviceId: d.id,
-                    onEdit: { later { editor = .device(d.id) } },
+                    onEdit: { later { open(.device(d.id)) } },
                     onMove: { later { editor = .moveItem(t.item) } },
                     onRemove: { later { confirmRemove(t.item) } }
                 )
@@ -140,8 +154,8 @@ struct HostsView: View {
 
     private var addMenu: some View {
         Menu {
-            Button { editor = .ssh(nil, folder: nil) } label: { Label(loc("add.ssh"), systemImage: "terminal") }
-            Button { editor = .rdp(nil, folder: nil) } label: { Label(loc("add.rdp"), systemImage: "display") }
+            Button { open(.ssh(nil, folder: nil)) } label: { Label(loc("add.ssh"), systemImage: "terminal") }
+            Button { open(.rdp(nil, folder: nil)) } label: { Label(loc("add.rdp"), systemImage: "display") }
             Button { editor = .folder(nil, parent: nil) } label: { Label(loc("add.folder"), systemImage: "folder.badge.plus") }
             Divider()
             Button { app.assistShown = true } label: { Label(loc("add.assist"), systemImage: "person.badge.key") }
@@ -151,12 +165,12 @@ struct HostsView: View {
         .accessibilityLabel(loc("hosts.add"))
     }
 
-    /// 「更多」：凭据、片段、已知主机各是一页，选了压进主机页的导航栈（添加凭据 / 片段在各自页面的右上角）
+    /// 「更多」：凭据、片段、已知主机各是一页，就地压栈（iPhone 压进主机页，iPad 进右栏；栈顶已是保管库页时替换）
     private var moreMenu: some View {
         Menu {
-            Button { app.hostsPath.append(.credentials) } label: { Label(loc("hosts.page.credentials"), systemImage: "key") }
-            Button { app.hostsPath.append(.snippets) } label: { Label(loc("hosts.page.snippets"), systemImage: "chevron.left.forwardslash.chevron.right") }
-            Button { app.hostsPath.append(.knownHosts) } label: { Label(loc("hosts.page.knownHosts"), systemImage: "checkmark.shield") }
+            Button { app.openVault(.credentials) } label: { Label(loc("hosts.page.credentials"), systemImage: "key") }
+            Button { app.openVault(.snippets) } label: { Label(loc("hosts.page.snippets"), systemImage: "chevron.left.forwardslash.chevron.right") }
+            Button { app.openVault(.knownHosts) } label: { Label(loc("hosts.page.knownHosts"), systemImage: "checkmark.shield") }
         } label: { Image(systemName: "ellipsis.circle") }
         .accessibilityLabel(loc("hosts.more"))
     }
@@ -184,8 +198,9 @@ struct HostsView: View {
             }
         }
         if rows.isEmpty {
-            EmptyState(icon: query.isEmpty ? "server.rack" : "magnifyingglass",
-                       title: loc(query.isEmpty && !favoritesOnly && tag == nil ? "hosts.empty" : "search.empty"))
+            // 有任何筛选（搜索词、收藏、标签）时是「没有匹配的结果」，否则是「还没有设备」（与安卓一致）
+            let filtered = !query.trimmingCharacters(in: .whitespaces).isEmpty || favoritesOnly || tag != nil
+            EmptyState(icon: filtered ? "magnifyingglass" : "server.rack", title: loc(filtered ? "search.empty" : "hosts.empty"))
                 .listRowBackground(Color.clear)
         } else {
             Section {
@@ -211,7 +226,8 @@ struct HostsView: View {
                                 }
                                 .tint(p.warning)
                             }
-                            .galaxyRow()
+                            // iPad：当前打开着的终端 / 文件 / 远程桌面对应的那一行高亮（与安卓平板一致）
+                            .listRowBackground(isSelected(item) ? p.accent.opacity(0.16) : p.card)
                     }
                 }
             } footer: {
@@ -235,6 +251,20 @@ struct HostsView: View {
         }
     }
 
+    /// 编辑：整页的压栈（iPad 进右栏），文件夹 / 移动弹面板
+    private func open(_ t: EditorTarget) {
+        if t.isPage { app.openEditor(t) } else { editor = t }
+    }
+
+    private func isSelected(_ item: HostItem) -> Bool {
+        guard app.splitLayout, let t = app.selectedTarget else { return false }
+        switch item {
+        case .device(let d, _): return t == .device(d.id)
+        case .ssh(let e): return t == .ssh(e.id)
+        case .rdp: return false
+        }
+    }
+
     /// 面板收起后再弹下一个
     private func later(_ action: @escaping () -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: action)
@@ -254,9 +284,9 @@ struct HostsView: View {
 
     private func edit(_ item: HostItem) {
         switch item {
-        case .device(let d, _): editor = .device(d.id)
-        case .ssh(let e): editor = .ssh(e, folder: e.folderId)
-        case .rdp(let e): editor = .rdp(e, folder: e.folderId)
+        case .device(let d, _): open(.device(d.id))
+        case .ssh(let e): open(.ssh(e, folder: e.folderId))
+        case .rdp(let e): open(.rdp(e, folder: e.folderId))
         }
     }
 
@@ -268,6 +298,7 @@ struct HostsView: View {
         Button { Task { do { try await account.toggleFavorite(item) } catch { app.showError(error) } } } label: {
             Label(loc(item.favorite ? "action.unfavorite" : "action.favorite"), systemImage: item.favorite ? "star.slash" : "star")
         }
+        Divider()
         if case .device(let d, _) = item {
             Button(role: .destructive) {
                 confirm = ConfirmAction(title: loc("action.removeDevice"), message: loc("device.removeMessage", item.title), button: loc("common.remove")) {
@@ -283,16 +314,18 @@ struct HostsView: View {
         }
     }
 
+    /// 文件夹长按菜单（与安卓一致）：重命名文件夹、新建文件夹、在此新建 SSH 主机、移动到… ─ 删除
     @ViewBuilder private func folderMenu(_ f: VaultEntry, name: String) -> some View {
-        Button { editor = .folder(f, parent: f.folderId) } label: { Label(loc("folder.rename"), systemImage: "pencil") }
-        Button { editor = .folder(nil, parent: f.id) } label: { Label(loc("folder.newSub"), systemImage: "folder.badge.plus") }
-        Button { editor = .ssh(nil, folder: f.id) } label: { Label(loc("add.ssh"), systemImage: "terminal") }
-        Button { editor = .moveFolder(f) } label: { Label(loc("action.move"), systemImage: "folder") }
+        Button { open(.folder(f, parent: f.folderId)) } label: { Label(loc("folder.rename"), systemImage: "pencil") }
+        Button { open(.folder(nil, parent: f.id)) } label: { Label(loc("folder.new"), systemImage: "folder.badge.plus") }
+        Button { open(.ssh(nil, folder: f.id)) } label: { Label(loc("folder.newSshHere"), systemImage: "terminal") }
+        Button { open(.moveFolder(f)) } label: { Label(loc("action.move"), systemImage: "folder") }
+        Divider()
         Button(role: .destructive) {
-            confirm = ConfirmAction(title: loc("folder.delete"), message: loc("folder.deleteMessage", name), button: loc("common.delete")) {
+            confirm = ConfirmAction(title: loc("common.delete"), message: loc("folder.deleteMessage", name), button: loc("common.delete")) {
                 Task { do { try await account.delete(f.id) } catch { app.showError(error) } }
             }
-        } label: { Label(loc("folder.delete"), systemImage: "trash") }
+        } label: { Label(loc("common.delete"), systemImage: "trash") }
     }
 }
 
@@ -314,10 +347,9 @@ struct ConnectButtons: View {
             }
         case .ssh(let e):
             Button { app.openTerminal(.ssh(e.id)) } label: { Label(loc("action.terminal"), systemImage: "terminal") }
-            Button { app.openFiles(.ssh(e.id)) } label: { Label(loc("action.sftp"), systemImage: "folder") }
-            Button { app.openAI([AgentTarget(kind: .sshHost, id: e.id)]) } label: { Label(loc("action.ai"), systemImage: "sparkles") }
+            Button { app.openFiles(.ssh(e.id)) } label: { Label(loc("action.files"), systemImage: "folder") }
         case .rdp(let e):
-            Button { app.openRdp(e.id) } label: { Label(loc("rdp.connect"), systemImage: "display") }
+            Button { app.openRdp(e.id) } label: { Label(loc("action.remoteDesktop"), systemImage: "display") }
         }
     }
 
@@ -327,7 +359,6 @@ struct ConnectButtons: View {
         }
         Button { app.openTerminal(.device(d.id)) } label: { Label(loc("action.terminal"), systemImage: "terminal") }
         Button { app.openFiles(.device(d.id)) } label: { Label(loc("action.files"), systemImage: "folder") }
-        Button { app.openAI([AgentTarget(kind: .device, id: d.id)]) } label: { Label(loc("action.ai"), systemImage: "sparkles") }
     }
 }
 

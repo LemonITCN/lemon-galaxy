@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 
-/// 一条与被控设备的端到端会话。同一台设备的终端、文件、桌面、AI 共用它。
+/// 一条与被控设备的端到端会话。同一台设备的终端、文件、桌面共用它。
 @MainActor
 public final class PeerConnection: ObservableObject {
     public let deviceId: String
@@ -39,7 +39,7 @@ public enum TotpListState: Equatable {
     }
 }
 
-/// 账号、设备列表、加密库与连接池。界面只通过它和内核打交道（AI、传输各有自己的模型）。
+/// 账号、设备列表、加密库与连接池。界面只通过它和内核打交道（传输有自己的模型）。
 @MainActor
 public final class GalaxyAccount: ObservableObject {
     public enum Phase: Equatable { case login, main }
@@ -395,7 +395,7 @@ public final class GalaxyAccount: ObservableObject {
             try await updateDeviceMeta(d.id) { _, _, _, fav in fav.toggle() }
         case .ssh(var e):
             if case .sshHost(let a, let b, let c, let d, let f, let g, let h, let i, let j, let fav, let k) = e.data {
-                e.data = .sshHost(label: a, host: b, port: c, username: d, auth: f, jumpDeviceId: g, jumpHostId: h, tags: i, note: j, favorite: !fav, terminalTheme: k)
+                e.data = .sshHost(label: a, host: b, port: c, username: d, auth: f, jumpDeviceId: g, jumpHostId: h, tags: i, note: j, favorite: !fav, terminalTheme: TerminalThemeId.migrate(k))
                 try await save(e)
             }
         case .rdp(var e):

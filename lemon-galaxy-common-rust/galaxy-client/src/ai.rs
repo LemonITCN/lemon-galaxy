@@ -1,33 +1,14 @@
-//! AI：网关流式接口与工具执行器（把智能体的工具调用落到与被控设备的会话上）。
+//! 工具执行器：把外部智能体（MCP）的工具调用落到与被控设备的会话、SSH 主机和本机上。
 
-use crate::api::Api;
 use crate::session::{PeerSession, TerminalChannel, TerminalSink};
 use crate::ssh::{SshSession, SshTerminal};
-use bytes::Bytes;
-use futures::stream::BoxStream;
-use futures::StreamExt;
-use galaxy_agent::agent::{BoxFut, CmdResult, Executor, Llm, TargetInfo, TargetKind};
+use galaxy_agent::agent::{BoxFut, CmdResult, Executor, TargetInfo, TargetKind};
 use galaxy_proto::peer::*;
 use galaxy_proto::AiMode;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::watch;
-
-/// 经服务器网关请求大模型。
-pub struct GatewayLlm {
-    pub api: Api,
-}
-
-impl Llm for GatewayLlm {
-    fn stream(&self, body: serde_json::Value) -> BoxFut<'_, anyhow::Result<BoxStream<'static, anyhow::Result<Bytes>>>> {
-        Box::pin(async move {
-            let resp = self.api.post_stream("/ai/chat/completions", &body).await.map_err(|e| anyhow::anyhow!("{e}"))?;
-            let s = resp.bytes_stream().map(|r| r.map_err(|e| anyhow::anyhow!("{e}")));
-            Ok(s.boxed())
-        })
-    }
-}
 
 struct NullSink;
 impl TerminalSink for NullSink {
