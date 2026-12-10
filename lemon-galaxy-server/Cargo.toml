@@ -14,6 +14,7 @@ path = "src/main.rs"
 galaxy-proto.workspace = true
 galaxy-crypto.workspace = true
 galaxy-net.workspace = true
+galaxy-tui.workspace = true
 tokio-tungstenite.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
@@ -51,7 +52,7 @@ clap = { version = "4.6.9", features = ["derive", "env"] }
 tower-http = { version = "0.7.1", features = ["set-header", "compression-gzip"] }
 socket2.workspace = true
 
-# 交互菜单切终端原始模式（termios）
+# SIGPIPE、TCP 选项（交互菜单的终端原始模式在 galaxy-tui）
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

@@ -11,6 +11,7 @@ members = [
     "lemon-galaxy-common-rust/galaxy-ffi",
     "lemon-galaxy-common-rust/galaxy-dev",
     "lemon-galaxy-common-rust/galaxy-worker",
+    "lemon-galaxy-common-rust/galaxy-tui",
     "lemon-galaxy-server",
     "lemon-galaxy-worker-linux",
     "lemon-galaxy-worker-linux/gui",
@@ -32,6 +33,7 @@ galaxy-crypto = { path = "lemon-galaxy-common-rust/galaxy-crypto" }
 galaxy-net = { path = "lemon-galaxy-common-rust/galaxy-net" }
 galaxy-client = { path = "lemon-galaxy-common-rust/galaxy-client" }
 galaxy-worker = { path = "lemon-galaxy-common-rust/galaxy-worker" }
+galaxy-tui = { path = "lemon-galaxy-common-rust/galaxy-tui" }
 galaxy-host = { path = "lemon-galaxy-common-rust/galaxy-host" }
 galaxy-agent = { path = "lemon-galaxy-common-rust/galaxy-agent" }
 galaxy-mcp = { path = "lemon-galaxy-common-rust/galaxy-mcp" }

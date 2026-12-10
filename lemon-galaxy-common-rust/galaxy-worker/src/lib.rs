@@ -1,7 +1,7 @@
 //! LemonGalaxy 被控端命令行的公共部分。Linux 与 Windows 被控端共用同一套命令：
 //!
 //! ```text
-//! lemon-galaxy-worker                 查看状态；还没登录时引导登录
+//! lemon-galaxy-worker                 在终端里：交互菜单；脚本 / 管道里：查看状态
 //! lemon-galaxy-worker login           登录一个账号（可登录多个）
 //! lemon-galaxy-worker logout <用户名>  退出某个账号
 //! lemon-galaxy-worker policy <用户名> [选项]   修改该账号在本机的权限
@@ -18,6 +18,7 @@ pub mod control;
 #[cfg(any(unix, windows))]
 mod control_server;
 pub mod gdm;
+mod menu;
 #[cfg(unix)]
 mod localsys;
 pub mod upgrade;
@@ -234,6 +235,10 @@ pub fn main(os: Arc<dyn WorkerOs>) -> ! {
     if let Some(code) = os.extra_command(&a.cmd, &a.rest, &dir) {
         std::process::exit(code);
     }
+    // 在终端里不带任何参数运行：交互菜单（带参数、或输入输出不是终端时照旧）
+    if raw.len() == 1 && menu::available() {
+        std::process::exit(menu::run(os.clone(), &dir));
+    }
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime");
     let code = rt.block_on(async move {
         match a.cmd.as_str() {
@@ -277,7 +282,7 @@ fn help(os: &dyn WorkerOs) {
     println!("LemonGalaxy worker {VERSION}\n");
     if zh() {
         println!("用法：lemon-galaxy-worker [命令]\n");
-        println!("  （无）              查看状态；还没登录时引导登录");
+        println!("  （无）              在终端里打开交互菜单；否则查看状态");
         println!("  login               登录一个账号（可登录多个账号）；--qr 在终端里显示二维码，用手机扫码登录");
         println!("  logout <用户名>     退出某个账号");
         println!("  policy <用户名>     修改该账号在本机的权限：");
@@ -301,7 +306,7 @@ fn help(os: &dyn WorkerOs) {
         println!("\n全局选项：--data-dir <目录>（默认管理员为 {}，普通用户为 {}）", os.default_data_dir(true).display(), os.default_data_dir(false).display());
     } else {
         println!("Usage: lemon-galaxy-worker [command]\n");
-        println!("  (none)              Show status; guide you to sign in if not signed in");
+        println!("  (none)              Interactive menu in a terminal; otherwise show status");
         println!("  login               Sign in an account (multiple accounts allowed); --qr shows a QR code to scan with your phone");
         println!("  logout <user>       Sign out an account");
         println!("  policy <user>       Change this account's permissions on this machine:");

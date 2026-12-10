@@ -2016,6 +2016,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "galaxy-tui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+]
+
+[[package]]
 name = "galaxy-worker"
 version = "0.1.0"
 dependencies = [
@@ -2027,6 +2035,7 @@ dependencies = [
  "galaxy-host",
  "galaxy-net",
  "galaxy-proto",
+ "galaxy-tui",
  "hex",
  "nix 0.29.0",
  "parking_lot 0.12.5",
@@ -2952,6 +2961,7 @@ dependencies = [
  "galaxy-crypto",
  "galaxy-net",
  "galaxy-proto",
+ "galaxy-tui",
  "hex",
  "ipnet",
  "libc",
