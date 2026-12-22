@@ -64,7 +64,7 @@ impl SshSession {
             }
             let env: Vec<(String, String)> = options.env.into_iter().map(|e| (e.name, e.value)).collect();
             let t = s.open_terminal(options.cols, options.rows, &env, Arc::new(Sink(sink))).await?;
-            Ok(TerminalChannel::from_ssh(t))
+            Ok(TerminalChannel::from_ssh(t, &s))
         })
         .await
     }

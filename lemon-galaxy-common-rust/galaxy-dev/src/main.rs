@@ -951,6 +951,43 @@ async fn term_test(session: &Arc<PeerSession>) -> anyhow::Result<()> {
     println!("接续后环境变量还在（断线继承）：{}", out2.contains("again-persist-ok"));
     let snap = t2.snapshot().await?;
     println!("屏幕快照（AI 读屏）行数：{}", snap.lines().count());
+
+    // 把文件拖进终端：终端 cd 到哪就传到哪
+    {
+        use galaxy_client::termdrop;
+        let dir = format!("{}/lg-drop-{}/one dir", session.fs_home().await?, std::process::id());
+        let base = dir.trim_end_matches("/one dir").to_string();
+        session.fs_op(galaxy_proto::peer::FileOp::Mkdir { path: dir.clone(), parents: true }).await?;
+        // Windows 的协议路径 /C:/x 换成终端认的 C:\x
+        let native = if dir.as_bytes().get(2) == Some(&b':') { dir[1..].replace('/', "\\") } else { dir.clone() };
+        t2.write(format!("cd \"{native}\"\r").into_bytes()).await?;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let snap = t2.snapshot().await?;
+        let rows: Vec<&str> = snap.trim_end().lines().collect();
+        let tail = rows[rows.len().saturating_sub(4)..].join("\n");
+        let got = termdrop::peer_cwd(session, &t2.session_id, &tail).await?;
+        println!("终端当前目录：{got}");
+        let src = std::env::temp_dir().join(format!("lg-drop-src-{}", std::process::id()));
+        std::fs::create_dir_all(src.join("folder/empty"))?;
+        std::fs::write(src.join("folder/a.txt"), b"aaaa")?;
+        std::fs::write(src.join("b.txt"), b"bb")?;
+        let t = termdrop::Target::Peer(session.clone());
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        let items = [src.join("folder"), src.join("b.txt")];
+        termdrop::upload(&t, &items, &got, false, Arc::new(Prog), rx.clone()).await?;
+        let same = termdrop::existing(&t, &got, &["b.txt".into(), "none".into()]).await?;
+        let two = termdrop::upload(&t, &items, &got, false, Arc::new(Prog), rx).await?;
+        let ok = session.fs_stat(&format!("{dir}/folder/a.txt")).await?.size == 4
+            && session.fs_stat(&format!("{dir}/folder/empty")).await.is_ok()
+            && session.fs_stat(&format!("{dir}/b 2.txt")).await?.size == 2
+            && same == ["b.txt"]
+            && two.len() == 2;
+        println!("拖进终端的文件到了当前目录：{ok}");
+        t2.write(b"cd ..\rcd ..\r".to_vec()).await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        session.fs_op(galaxy_proto::peer::FileOp::Remove { path: base, recursive: true, origin: Origin::User }).await?;
+        std::fs::remove_dir_all(&src)?;
+    }
     t2.kill().await;
     Ok(())
 }
@@ -997,7 +1034,45 @@ async fn ssh_test(host: &str, port: u16, user: &str, key: &str) -> anyhow::Resul
     let o = wait_for(&buf, "term-42", 10).await;
     println!("终端输出包含 term-42：{}", o.contains("term-42"));
     term.resize(120, 40);
-    term.close();
+
+    // 终端当前目录 + 把文件拖进终端：开两个终端，各在各的目录
+    {
+        use galaxy_client::termdrop;
+        let base = String::from_utf8_lossy(&{
+            let mut o = Vec::new();
+            s.exec("d=$(mktemp -d) && cd \"$d\" && mkdir one 'two 目录' && pwd -P", Duration::from_secs(20), |e, d| if !e { o.extend_from_slice(d) }, None).await?;
+            o
+        }).trim().to_string();
+        let buf2 = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let term2 = s.open_terminal(100, 30, &[], Arc::new(Collect(buf2.clone()))).await?;
+        term.write(format!("cd {base}/one\r").into_bytes());
+        term2.write(format!("cd '{base}/two 目录'\r").into_bytes());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        println!("终端 1 当前目录对：{}", termdrop::ssh_cwd(&s, term.id, "").await? == format!("{base}/one"));
+        let dir = termdrop::ssh_cwd(&s, term2.id, "").await?;
+        println!("终端 2 当前目录对：{}", dir == format!("{base}/two 目录"));
+        term.close();
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        println!("关掉终端 1 后终端 2 仍对：{}", termdrop::ssh_cwd(&s, term2.id, "").await? == dir);
+        let src = std::env::temp_dir().join(format!("lg-drop-{}", std::process::id()));
+        std::fs::create_dir_all(src.join("文件夹/空"))?;
+        std::fs::write(src.join("文件夹/a.txt"), b"aaaa")?;
+        std::fs::write(src.join("b.txt"), b"bb")?;
+        let t = termdrop::Target::Ssh(s.clone());
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        let items = [src.join("文件夹"), src.join("b.txt")];
+        termdrop::upload(&t, &items, &dir, false, Arc::new(Prog), rx.clone()).await?;
+        println!("同名检查：{:?}", termdrop::existing(&t, &dir, &["b.txt".into(), "没有".into()]).await?);
+        // 覆盖：新内容更长、开头不同，不能被当成续传
+        std::fs::write(src.join("b.txt"), b"XYZ-new")?;
+        termdrop::upload(&t, &items, &dir, true, Arc::new(Prog), rx.clone()).await?;
+        println!("覆盖后内容对：{}", s.fs_read_all(&format!("{dir}/b.txt"), 100).await? == b"XYZ-new");
+        println!("两份都留：{:?}", termdrop::upload(&t, &items, &dir, false, Arc::new(Prog), rx).await?);
+        println!("文件夹内容对：{} 空文件夹在：{}", s.fs_read_all(&format!("{dir}/文件夹 2/a.txt"), 100).await? == b"aaaa", s.fs_exists(&format!("{dir}/文件夹/空")).await?);
+        term2.close();
+        s.fs_remove(&base, true).await?;
+        std::fs::remove_dir_all(&src)?;
+    }
 
     println!("SFTP 家目录：{}", s.fs_home().await?);
     let dir = format!("lg-ssh-test-{}", std::process::id());

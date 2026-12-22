@@ -98,6 +98,13 @@ internal sealed partial class RemoteTab : TabModel
     private int offerGen;
     /// <summary>最近一次把本机文字设到对方剪贴板（粘贴键等它完成）</summary>
     private Task? textSync;
+    /// <summary>上次拉取后向对方发过按键或点击（对方可能复制了东西）：离开画面时才值得再拉一次</summary>
+    private bool remoteTouched;
+    /// <summary>本机剪贴板变过几次（拉取期间变了，拉回来的就是旧的，重拉）</summary>
+    private int localClipGen;
+    private PeerConnection? pullingFrom;
+    private bool pullAgain;
+    private int copyPullGen;
     /// <summary>selftest 核对用</summary>
     public ICoreClipboardTransfer? ClipTransfer => clipTransfer;
     /// <summary>当前画面通道（selftest 模拟画面断了用）</summary>
@@ -139,7 +146,12 @@ internal sealed partial class RemoteTab : TabModel
         buttonsDown.Clear();
     }
 
-    private void OnAppDeactivated(object? sender, EventArgs e) => ReleaseAllInput();
+    private void OnAppDeactivated(object? sender, EventArgs e)
+    {
+        ReleaseAllInput();
+        LeaveRemote();
+    }
+
     /// <summary>按过输入法处理的键、还没收到它交出的文字</summary>
     private bool imeComposing;
     /// <summary>暂存的输入（粘贴前等文字同步、等输入法交出文字时，之后的输入按顺序排在这里）；null 表示直接发</summary>
@@ -979,6 +991,7 @@ internal sealed partial class RemoteTab : TabModel
     /// <summary>发输入；正在暂存时（粘贴前等文字同步、等输入法交出文字）排到暂存队列里，保持先后顺序</summary>
     private void Send(InputEvent e)
     {
+        if (e is InputEvent.Key { Down: true } or InputEvent.MouseButton { Down: true } or InputEvent.Text) remoteTouched = true;
         if (heldInput != null)
         {
             heldInput.Add(e);
@@ -1016,6 +1029,14 @@ internal sealed partial class RemoteTab : TabModel
         return key == Key.V && (m & (ModifierKeys.Control | ModifierKeys.Windows)) != 0 || key == Key.Insert && (m & ModifierKeys.Shift) != 0;
     }
 
+    /// <summary>复制 / 剪切键：Ctrl 或 Win（对方是 Mac 时即 Command）+ C、X，Ctrl+Insert</summary>
+    private static bool IsCopyKey(KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var m = Keyboard.Modifiers;
+        return key is Key.C or Key.X && (m & (ModifierKeys.Control | ModifierKeys.Windows)) != 0 || key == Key.Insert && (m & ModifierKeys.Control) != 0;
+    }
+
     /// <summary>
     /// 远程画面里按了粘贴键：本机刚复制、每秒一次的轮询还没同步过去的文字先立刻同步，这个键和之后的输入排在同步完成后
     /// （最多等 300 毫秒）再发，免得粘出对方剪贴板里的旧内容。文件走清单，不在这里等
@@ -1027,7 +1048,7 @@ internal sealed partial class RemoteTab : TabModel
     }
 
     /// <summary>输入法交出的文字按 Text 发；只有控制字符的（回车、退格等，按键已按 HID 发过）不发</summary>
-    private void SendImeText(string text)
+    public void SendImeText(string text)
     {
         var clean = new string(text.Where(c => c >= 0x20 && c != 0x7F).ToArray());
         if (clean.Length == 0) return;
@@ -1041,7 +1062,8 @@ internal sealed partial class RemoteTab : TabModel
         Send(e);
     }
 
-    // ---------- 剪贴板同步（protocol.md 8.4.1）：本机变化推给远端，鼠标进入画面时拉取远端。文字即时同步；
+    // ---------- 剪贴板同步（protocol.md 8.4.1）：本机变化推给远端；对方复制的在按下复制键后、
+    // 鼠标离开画面、切到别的应用、鼠标回到画面时拉过来。文字即时同步；
     // 文件复制时只交换清单，在哪边粘贴才传、进度显示在那边（老被控端没有 clipboard_offer 时本机复制的文件仍整批上传） ----------
 
     /// <summary>工具栏开关：远端输入法（见 RemoteIme）</summary>
@@ -1088,10 +1110,15 @@ internal sealed partial class RemoteTab : TabModel
         var seq = ClipFiles.Sequence();
         if (seq != 0 && seq == lastClipSeq) return;
         lastClipSeq = seq;
+        localClipGen++;
         var skip = skipExistingFiles;
         skipExistingFiles = false;
-        // 剪贴板里是我们放进来的对方文件：不当成本机复制，不传回去（也不去问它的格式，免得等正在进行的粘贴）
-        if (VirtualClipboard.OwnsClipboard) return;
+        // 剪贴板里是我们放进来的对方文件（到这里只会是别的标签放的）：不当成本机复制，不传回去（也不去问它的格式，免得等正在进行的粘贴）
+        if (VirtualClipboard.OwnsClipboard)
+        {
+            PullRemoteClipboard();
+            return;
+        }
         var files = ClipFiles.GetFiles();
         if (files != null)
         {
@@ -1108,6 +1135,12 @@ internal sealed partial class RemoteTab : TabModel
             return;
         }
         var t = SysClipboard.GetText();
+        if (t == null && seq != 0)
+        {
+            // 图片等不同步给对方的内容：马上看一眼对方剪贴板现在是什么，之后对方再复制的才认得出比本机这次新
+            PullRemoteClipboard();
+            return;
+        }
         // 有序号时每次复制都同步（对方剪贴板可能已被文件换掉）；拿不到序号时按内容去重
         if (t == null || seq == 0 && t == lastClipboard) return;
         lastClipboard = t;
@@ -1127,6 +1160,25 @@ internal sealed partial class RemoteTab : TabModel
         catch (Exception e) { Log.Info("同步剪贴板文字失败：" + e.Message); }
     }
 
+    /// <summary>鼠标离开画面、应用切到后台：接下来多半要在本机粘贴，先把对方刚复制的拿过来</summary>
+    public void LeaveRemote()
+    {
+        if (remoteTouched) PullRemoteClipboard();
+    }
+
+    /// <summary>刚向对方发了复制 / 剪切键：等对方的程序写好剪贴板再拉（写得慢的由离开画面时那次兜底）</summary>
+    private void PullAfterCopyKey()
+    {
+        var g = ++copyPullGen;
+        Ui.After(400, () =>
+        {
+            if (g != copyPullGen || closed) return;
+            PullRemoteClipboard();
+            // 离开画面时仍要再看一次
+            remoteTouched = true;
+        });
+    }
+
     /// <summary>
     /// 拉取对方剪贴板：文字直接放进本机剪贴板，文件做成虚拟文件放进去（粘贴时才传）。
     /// 只在「对方上次同步后又复制了新东西，且本机这段时间没再复制」时才放进本机：本机后来复制的东西
@@ -1136,46 +1188,73 @@ internal sealed partial class RemoteTab : TabModel
     public void PullRemoteClipboard()
     {
         // 正在重新连接时不同步（本机剪贴板的变化等连上后照常推过去）
-        if (!ClipboardSync || Peer == null || Phase == RemotePhase.Reconnecting) return;
+        if (closed || !ClipboardSync || Peer == null || Phase == RemotePhase.Reconnecting) return;
+        remoteTouched = false;
         var p = Peer;
+        // 一次只拉一个：先发的请求后回来会把旧内容盖上去
+        if (ReferenceEquals(pullingFrom, p))
+        {
+            pullAgain = true;
+            return;
+        }
+        pullingFrom = p;
+        pullAgain = false;
         Ui.Run(async () =>
         {
-            ClipboardData? data;
+            // 正在把本机剪贴板同步给对方：排在它后面，不然会拿对方的旧内容盖掉本机刚复制的
+            if (textSync is { IsCompleted: false } push) await Task.WhenAny(push, Task.Delay(3000));
+            var gen = localClipGen;
+            ClipboardData? data = null;
+            var ok = true;
             try { data = await p.Session.ClipboardGet(); }
-            catch { return; }
-            var seqNow = ClipFiles.Sequence();
-            // 拿不到序号（0）时无从判断本机变没变，按没变处理
-            var localChanged = !App.SelfTest && seqNow != 0 && seqNow != clipSeqAtSync;
-            switch (data)
-            {
-                case ClipboardData.Text t:
-                    LastRemoteFiles = null;
-                    if (App.SelfTest) return;
-                    var remoteChanged = t.TextValue != lastRemoteText;
-                    lastRemoteText = t.TextValue;
-                    clipSeqAtSync = seqNow;
-                    if (!remoteChanged || localChanged) return;
-                    // 本机剪贴板里是我们放的对方文件时不是文字，不用比较
-                    if (!VirtualClipboard.OwnsClipboard && t.TextValue == SysClipboard.GetText()) return;
-                    lastClipboard = t.TextValue;
-                    SysClipboard.SetText(t.TextValue);
-                    lastClipSeq = clipSeqAtSync = ClipFiles.Sequence();
-                    break;
-                case ClipboardData.Files f:
-                    if (localChanged)
-                    {
-                        // 本机更新：这批对方文件当作已看过，不放进来
-                        LastRemoteFiles = f.Paths;
-                        clipSeqAtSync = seqNow;
-                        break;
-                    }
-                    PlaceRemoteFiles(f.Paths);
-                    break;
-                case ClipboardData.Image:
-                    LastRemoteFiles = null;
-                    break;
-            }
+            catch { ok = false; }
+            if (!ReferenceEquals(pullingFrom, p)) return;
+            pullingFrom = null;
+            if (closed || !ClipboardSync || !ReferenceEquals(Peer, p)) return;
+            if (ok && gen == localClipGen) RemoteClipboardArrived(data);
+            else if (ok) pullAgain = true;
+            if (pullAgain) PullRemoteClipboard();
         });
+    }
+
+    private void RemoteClipboardArrived(ClipboardData? data)
+    {
+        var seqNow = ClipFiles.Sequence();
+        // 拿不到序号（0）时无从判断本机变没变，按没变处理
+        var localChanged = !App.SelfTest && seqNow != 0 && seqNow != clipSeqAtSync;
+        switch (data)
+        {
+            case ClipboardData.Text t:
+                LastRemoteFiles = null;
+                if (App.SelfTest) return;
+                var remoteChanged = t.TextValue != lastRemoteText;
+                lastRemoteText = t.TextValue;
+                clipSeqAtSync = seqNow;
+                if (!remoteChanged || localChanged) return;
+                // 本机剪贴板里是我们放的对方文件时不是文字，不用比较
+                if (!VirtualClipboard.OwnsClipboard && t.TextValue == SysClipboard.GetText()) return;
+                lastClipboard = t.TextValue;
+                SysClipboard.SetText(t.TextValue);
+                lastClipSeq = clipSeqAtSync = ClipFiles.Sequence();
+                break;
+            case ClipboardData.Files f:
+                lastRemoteText = null;
+                if (localChanged)
+                {
+                    // 本机更新：这批对方文件当作已看过，不放进来
+                    LastRemoteFiles = f.Paths;
+                    clipSeqAtSync = seqNow;
+                    break;
+                }
+                PlaceRemoteFiles(f.Paths);
+                break;
+            default:
+                // 图片等不同步的内容、空的：也算看过了，对方之后再复制的比本机现在的新
+                LastRemoteFiles = null;
+                lastRemoteText = null;
+                clipSeqAtSync = seqNow;
+                break;
+        }
     }
 
     /// <summary>本机复制了文件：被控端支持时只发清单（对方粘贴时才传，进度在对方那边，这边不显示进度条）；老被控端整批上传</summary>
@@ -1202,7 +1281,12 @@ internal sealed partial class RemoteTab : TabModel
         var gen = ++offerGen;
         Ui.Run(async () =>
         {
-            try { await p.Session.ClipboardOfferFiles(paths); }
+            try
+            {
+                var push = p.Session.ClipboardOfferFiles(paths);
+                textSync = push;
+                await push;
+            }
             catch (Exception e)
             {
                 if (gen != offerGen || closed || !ReferenceEquals(Peer, p)) return;
@@ -1417,6 +1501,7 @@ internal sealed partial class RemoteTab : TabModel
     {
         var h = VideoHost;
         h.MouseEnter += (_, _) => { if (!App.SelfTest) PullRemoteClipboard(); };
+        h.MouseLeave += (_, _) => { if (!App.SelfTest) LeaveRemote(); };
         h.MouseMove += (_, e) =>
         {
             SyncModifiers();
@@ -1485,6 +1570,7 @@ internal sealed partial class RemoteTab : TabModel
                 {
                     pressed.Add(hid);
                     Send(new InputEvent.Key(hid, true));
+                    if (!e.IsRepeat && IsCopyKey(e)) PullAfterCopyKey();
                 }
             }
             // 触摸键盘、按 Unicode 打字的工具送来的是 VK_PACKET（Key.None，没有对应的 HID 键）：不拦，字符从 TextInput 按 Text 发

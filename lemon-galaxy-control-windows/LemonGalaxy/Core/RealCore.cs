@@ -166,6 +166,7 @@ internal sealed class RealTerminal : ICoreTerminal
     public string Title() => t.Title();
     public void Write(byte[] data) => t.Write(data);
     public void Resize(ushort cols, ushort rows) => t.Resize(cols, rows);
+    public Task<string> CurrentDir(string screenTail) => t.CurrentDir(screenTail);
     public void Detach() => t.Detach();
     public void Kill() => t.Kill();
 }
@@ -175,6 +176,8 @@ internal sealed class RealFiles : ICoreFiles
     private readonly FileClient f;
     public RealFiles(FileClient client) { f = client; }
     public Task<string> Home() => f.Home();
+    public Task<string[]> Existing(string dir, string[] names) => f.Existing(dir, names);
+    public ICoreClipboardTransfer UploadInto(string[] localPaths, string dir, bool overwrite, TransferListener listener) => new RealClipboardTransfer(f.UploadInto(localPaths, dir, overwrite, listener));
     public Task<FileEntry[]> List(string path) => f.List(path);
     public Task<FileEntry> Stat(string path) => f.Stat(path);
     public Task<string> Realpath(string path) => f.Realpath(path);

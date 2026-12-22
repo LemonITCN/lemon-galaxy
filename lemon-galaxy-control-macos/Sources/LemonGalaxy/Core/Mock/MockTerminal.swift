@@ -124,6 +124,15 @@ final class MockTerminalChannel: TerminalChannel, @unchecked Sendable {
     override func sessionId() -> String { id }
     override func title() -> String { isWindows ? "powershell" : "bash" }
 
+    /// 前台在跑 top 之类不影响读目录；密码提示（sudo）时与真内核一样读不到
+    override func currentDir(screenTail: String) async throws -> String {
+        await client.delay(60)
+        let (cwd, nested) = queue.sync { (self.cwd, passwordMode) }
+        if nested { throw GalaxyError.Other(detail: zh ? "终端里正在运行 sudo，读不到它里面的目录" : "sudo is running in this terminal, so its folder cannot be read") }
+        let home = isWindows ? "/C:/Users/\(user)" : device.platform == .macos ? "/Users/\(user)" : user == "root" ? "/root" : "/home/\(user)"
+        return cwd.hasPrefix("~") ? home + cwd.dropFirst() : cwd
+    }
+
     override func write(data: Data) {
         queue.async { [weak self] in self?.handle(Array(data)) }
     }

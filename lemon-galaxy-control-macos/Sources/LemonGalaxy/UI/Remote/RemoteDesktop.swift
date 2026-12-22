@@ -406,6 +406,10 @@ final class RemoteDesktopModel: TabModel {
 
     func send(_ e: InputEvent) {
         // 粘贴键在等本机剪贴板同步过去：后面的输入排在它后面，顺序不乱
+        switch e {
+        case .key(_, true), .mouseButton(_, true, _, _), .text: remoteTouched = true
+        default: break
+        }
         if heldInput != nil { heldInput?.append(e); return }
         channel?.sendInput(event: e)
     }
@@ -673,7 +677,7 @@ final class RemoteDesktopModel: TabModel {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%02d:%02d", m, sec)
     }
 
-    // MARK: 剪贴板同步：本机变化推给远端；鼠标回到画面时拉取远端。文件走内核的复制粘贴文件（protocol.md 8.4.1）：
+    // MARK: 剪贴板同步：本机变化推给远端；对方复制的在按下复制键后、鼠标离开画面、切到别的应用或窗口、鼠标回到画面时拉过来。文件走内核的复制粘贴文件（protocol.md 8.4.1）：
     // 复制时只交换清单，粘贴时才传；本机粘贴的做法见 Platform/LazyFilePaste.swift
     private func setupClipboardSync() {
         clipboardTimer?.invalidate()
@@ -702,55 +706,119 @@ final class RemoteDesktopModel: TabModel {
         let pb = ClipboardFiles.pasteboard
         guard pb.changeCount != lastPasteboardChange else { return nil }
         lastPasteboardChange = pb.changeCount
-        // 本应用放进去的标记文件（对方复制的文件等着在本机粘贴，可能是别的标签放的）：不是本机复制的，不推回去
-        if LazyPaste.holdsMarker(pb) { return nil }
+        localClipGen += 1
+        // 本应用放进去的标记文件（对方复制的文件等着在本机粘贴，这里只会是别的标签放的）：不是本机复制的，不推回去
+        if LazyPaste.holdsMarker(pb) {
+            pullRemoteClipboard()
+            return nil
+        }
         // 本机又复制了东西：还在传的文件作废（推送被新内容取代，拉取完成后也不该再盖掉本机剪贴板）
         if fileClip != nil { cancelFileClip() }
         // 访达里复制文件时剪贴板同时带文件名文字，先按文件处理
         let urls = ClipboardFiles.fileURLs(on: pb)
         if !urls.isEmpty {
             pasteboardChangeAtSync = pb.changeCount
-            return pushFiles(urls.map(\.path))
+            localPush = pushFiles(urls.map(\.path))
+            return localPush
         }
-        guard let text = pb.string(forType: .string) else { return nil }
+        guard let text = pb.string(forType: .string) else {
+            // 图片等不同步给对方的内容：马上看一眼对方剪贴板现在是什么，之后对方再复制的才认得出比本机这次新
+            pullRemoteClipboard()
+            return nil
+        }
         lastRemoteFiles = nil
         lastRemoteText = text
         pasteboardChangeAtSync = pb.changeCount
         let session = peer.session
-        return Task { try? await session.clipboardSet(data: .text(text: text)) }
+        let push = Task<Void, Never> { try? await session.clipboardSet(data: .text(text: text)) }
+        localPush = push
+        return push
     }
 
-    /// 鼠标回到画面时拉取对方剪贴板。只在「对方上次同步后又复制了新东西，且本机这段时间没再复制」时才放进本机：
+    /// 上次拉取后向对方发过按键或点击（对方可能复制了东西）：离开画面时才值得再拉一次
+    private var remoteTouched = false
+    /// 本机剪贴板变过几次（拉取期间变了，拉回来的就是旧的，重拉）
+    private var localClipGen = 0
+    /// 正在把本机剪贴板同步给对方：拉取排在它后面，不然会拿对方的旧内容盖掉本机刚复制的
+    private var localPush: Task<Void, Never>?
+    private var pullingFrom: PeerConnection?
+    private var pullAgain = false
+    private var copyPull: Task<Void, Never>?
+
+    /// 鼠标离开画面、窗口或应用不再是前台：接下来多半要在本机粘贴，先把对方刚复制的拿过来
+    func leaveRemote() {
+        guard remoteTouched else { return }
+        pullRemoteClipboard()
+    }
+
+    /// 刚向对方发了复制 / 剪切键：等对方的程序写好剪贴板再拉（写得慢的由离开画面时那次兜底）
+    func pullAfterCopyKey() {
+        copyPull?.cancel()
+        copyPull = Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            pullRemoteClipboard()
+            // 离开画面时仍要再看一次
+            remoteTouched = true
+        }
+    }
+
+    /// 拉取对方剪贴板。只在「对方上次同步后又复制了新东西，且本机这段时间没再复制」时才放进本机：
     /// 本机后来复制的东西（截图工具放的图片等，图片不同步给对方）不能被对方的旧文字盖掉；两边都变了以本机为准
     /// （鼠标在画面外时复制的总比进画面前在对方那边复制的晚）
     func pullRemoteClipboard() {
-        guard clipboardSync, let peer else { return }
+        guard clipboardSync, !closed, let peer else { return }
+        remoteTouched = false
+        // 一次只拉一个：先发的请求后回来会把旧内容盖上去
+        if pullingFrom === peer {
+            pullAgain = true
+            return
+        }
+        pullingFrom = peer
+        pullAgain = false
         Task {
-            guard let data = try? await peer.session.clipboardGet() else { return }
-            let pb = ClipboardFiles.pasteboard
-            let localChanged = pb.changeCount != pasteboardChangeAtSync
-            switch data {
-            case .text(let text):
-                lastRemoteFiles = nil
-                let remoteChanged = text != lastRemoteText
-                lastRemoteText = text
-                if remoteChanged, !localChanged, pb.string(forType: .string) != text {
-                    pb.clearContents()
-                    pb.setString(text, forType: .string)
-                    lastPasteboardChange = pb.changeCount
-                }
-                pasteboardChangeAtSync = pb.changeCount
-            case .files(let paths):
-                if localChanged {
-                    // 本机更新：这批对方文件当作已看过，不放进来
-                    lastRemoteFiles = paths
-                    pasteboardChangeAtSync = pb.changeCount
-                    return
-                }
-                pullFiles(paths)
-            case .image:
-                lastRemoteFiles = nil
+            if let localPush { await Self.wait(localPush, upTo: 3) }
+            let gen = localClipGen
+            let result: Result<ClipboardData?, Error>
+            do { result = .success(try await peer.session.clipboardGet()) } catch { result = .failure(error) }
+            guard pullingFrom === peer else { return }
+            pullingFrom = nil
+            guard !closed, clipboardSync, self.peer === peer else { return }
+            if case .success(let data) = result {
+                if gen == localClipGen { remoteClipboardArrived(data) } else { pullAgain = true }
             }
+            if pullAgain { pullRemoteClipboard() }
+        }
+    }
+
+    private func remoteClipboardArrived(_ data: ClipboardData?) {
+        let pb = ClipboardFiles.pasteboard
+        let localChanged = pb.changeCount != pasteboardChangeAtSync
+        switch data {
+        case .text(let text):
+            lastRemoteFiles = nil
+            let remoteChanged = text != lastRemoteText
+            lastRemoteText = text
+            if remoteChanged, !localChanged, pb.string(forType: .string) != text {
+                pb.clearContents()
+                pb.setString(text, forType: .string)
+                lastPasteboardChange = pb.changeCount
+            }
+            pasteboardChangeAtSync = pb.changeCount
+        case .files(let paths):
+            lastRemoteText = nil
+            if localChanged {
+                // 本机更新：这批对方文件当作已看过，不放进来
+                lastRemoteFiles = paths
+                pasteboardChangeAtSync = pb.changeCount
+                return
+            }
+            pullFiles(paths)
+        case .image, nil:
+            // 不同步的内容：也算看过了，对方之后再复制的比本机现在的新
+            lastRemoteFiles = nil
+            lastRemoteText = nil
+            pasteboardChangeAtSync = pb.changeCount
         }
     }
 
@@ -1146,7 +1214,10 @@ final class RemoteVideoNSView: NSView, NSTextInputClient {
         if !Self.snapshotMode { NSCursor.arrow.set() }
     }
 
-    @objc private func appLostFocus() { restoreCursor() }
+    @objc private func appLostFocus() {
+        restoreCursor()
+        if window != nil { model?.leaveRemote() }
+    }
 
     /// selftest：把画面区域里的本机光标画在最后一次鼠标位置（热点对齐），离屏截图里看得到形状
     private func updateCursorPreview() {
@@ -1181,6 +1252,7 @@ final class RemoteVideoNSView: NSView, NSTextInputClient {
         lastMouse = nil
         restoreCursor()
         updateCursorPreview()
+        model?.leaveRemote()
     }
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
@@ -1251,6 +1323,7 @@ final class RemoteVideoNSView: NSView, NSTextInputClient {
             model?.send(.key(hidUsage: hid, down: down))
         }
         if tap { model?.send(.key(hidUsage: hid, down: false)) }
+        if down && isCopyChord(event) { model?.pullAfterCopyKey() }
     }
 
     /// 把我们发过「按下」还没抬起的键与修饰键全部抬起：失去焦点、窗口不再是前台时（之后的 keyUp / flagsChanged
@@ -1288,6 +1361,19 @@ final class RemoteVideoNSView: NSView, NSTextInputClient {
     @objc private func windowLostKey() {
         releaseAllKeys()
         restoreCursor()
+        model?.leaveRemote()
+    }
+
+    /// 远端会当成复制 / 剪切的组合键：Cmd / Ctrl + C、X（与粘贴同样的判断），控制 Windows / Linux 时的 Ctrl+Insert（Mac 键盘上是 Help）
+    private func isCopyChord(_ event: NSEvent) -> Bool {
+        guard let model else { return false }
+        let f = event.modifierFlags
+        let mac = model.platform == .macos
+        switch Int(event.keyCode) {
+        case kVK_ANSI_C, kVK_ANSI_X: return (f.contains(.command) && (mac || model.commandAsCtrl)) || (f.contains(.control) && !mac)
+        case kVK_Help: return f.contains(.control) && !mac
+        default: return false
+        }
     }
 
     /// 远端会当成粘贴的组合键：Cmd+V（控制 Mac，或控制 Windows / Linux 且 Command 当 Ctrl 用）、控制 Windows / Linux 时的 Ctrl+V

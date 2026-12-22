@@ -241,6 +241,39 @@ final class MockFileClient: FileClient, @unchecked Sendable {
         }
     }
 
+    override func existing(dir: String, names: [String]) async throws -> [String] {
+        await client.delay(80)
+        return try lock.locked {
+            guard let n = node(dir), n.kind == .dir else { throw notFound(dir) }
+            return names.filter { n.children[$0] != nil }
+        }
+    }
+
+    override func uploadInto(localPaths: [String], dir: String, overwrite: Bool, listener: TransferListener) -> ClipboardTransfer {
+        let sizes = localPaths.map { ((try? FileManager.default.attributesOfItem(atPath: $0))?[.size] as? NSNumber)?.uint64Value ?? 0 }
+        return MockClipboardTransfer.uploadInto(total: sizes.reduce(0, +), names: localPaths.map { ($0 as NSString).lastPathComponent },
+                                                client: client, listener: listener) { [weak self] in
+            guard let self else { return [] }
+            return try self.lock.locked {
+                guard let parent = self.node(dir) else { throw self.notFound(dir) }
+                return zip(localPaths, sizes).map { path, size in
+                    let base = (path as NSString).lastPathComponent
+                    var name = base
+                    var i = 2
+                    while !overwrite, parent.children[name] != nil {
+                        let ext = (base as NSString).pathExtension
+                        name = (base as NSString).deletingPathExtension + " \(i)" + (ext.isEmpty ? "" : "." + ext)
+                        i += 1
+                    }
+                    var isDir: ObjCBool = false
+                    FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
+                    parent.children[name] = Node(name, isDir.boolValue ? .dir : .file, size: size, mode: isDir.boolValue ? 0o755 : 0o644, mtime: MockData.now)
+                    return dir + "/" + name
+                }
+            }
+        }
+    }
+
     override func download(remote: String, local: String, listener: TransferListener) -> Transfer {
         lock.lock()
         let n = node(remote)

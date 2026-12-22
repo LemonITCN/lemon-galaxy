@@ -852,6 +852,12 @@ final class MockClipboardTransfer: ClipboardTransfer, @unchecked Sendable {
     /// selftest 核对用
     private(set) var cancelled = false
 
+    /// 拖进终端的文件（MockFileClient.uploadInto）
+    static func uploadInto(total: UInt64, names: [String], client: MockGalaxyClient, listener: TransferListener,
+                           work: @escaping () throws -> [String]) -> MockClipboardTransfer {
+        MockClipboardTransfer(total: total, names: names, zh: client.zh, speedScale: client.options.latencyScale, listener: listener, immediateError: nil, work: work)
+    }
+
     private init(total: UInt64, names: [String], zh: Bool, speedScale: Double, listener: TransferListener, immediateError: String?, work: @escaping () throws -> [String]) {
         self.total = max(total, 1)
         self.hold = names.contains { $0.lowercased().contains("hold") }

@@ -278,6 +278,18 @@ internal sealed class MockTerminalChannel : ICoreTerminal
 
     public void Resize(ushort cols, ushort rows) { }
 
+    /// <summary>密码提示（sudo）时与真内核一样读不到目录</summary>
+    public async Task<string> CurrentDir(string screenTail)
+    {
+        await client.Delay(60);
+        var got = new TaskCompletionSource<(string cwd, bool nested)>();
+        queue.Post(() => got.TrySetResult((cwd, passwordMode)));
+        var (dir, nested) = await got.Task;
+        if (nested) throw new InvalidOperationException(Zh ? "终端里正在运行 sudo，读不到它里面的目录" : "sudo is running in this terminal, so its folder cannot be read");
+        var home = IsWindows ? "/C:/Users/" + user : device.Platform == Platform.Macos ? "/Users/" + user : user == "root" ? "/root" : "/home/" + user;
+        return dir.StartsWith("~", StringComparison.Ordinal) ? home + dir.Substring(1) : dir;
+    }
+
     public void Detach()
     {
         closed = true;

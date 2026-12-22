@@ -379,6 +379,97 @@ enum SelfTest {
         r.pullRemoteClipboard()
         pump(0.2)
         if !holdsImage() { problems.append("剪贴板：两边都变了时本机图片被对方文字盖掉") }
+
+        // 7. 对方复制后鼠标直接离开画面（不再移回来）：文件已经放进本机剪贴板。本机此前复制过图片也不影响
+        r.pollClipboard()
+        pump(0.2)
+        r.send(.mouseButton(button: .left, down: true, x: 1, y: 1))
+        session.remoteClipboard = .files(paths: remote)
+        r.leaveRemote()
+        wait("离开画面时放进对方刚复制的文件") { LazyPaste.holdsMarker(pb) }
+        // 没再碰过对方：离开时不用再拉
+        session.remoteClipboard = .text(text: "没碰过")
+        r.leaveRemote()
+        pump(0.2)
+        if !LazyPaste.holdsMarker(pb) { problems.append("剪贴板：没操作过对方，离开画面时不该再拉") }
+        // 按了复制键：过一会儿自己拉，不用离开画面
+        session.remoteClipboard = .text(text: "按键复制")
+        r.pullAfterCopyKey()
+        wait("按下复制键后放进对方文字") { pb.string(forType: .string) == "按键复制" }
+        // 正在拉的时候对方又复制了：最后以新的为准
+        session.remoteClipboard = .text(text: "先复制")
+        r.pullRemoteClipboard()
+        session.remoteClipboard = .text(text: "后复制")
+        r.pullRemoteClipboard()
+        wait("连续两次复制以后一次为准") { pb.string(forType: .string) == "后复制" }
+        // 本机刚复制、还没同步过去就拉：不能被对方旧文字盖掉
+        pb.clearContents()
+        pb.setString("本机刚复制", forType: .string)
+        r.pollClipboard()
+        r.pullRemoteClipboard()
+        pump(0.3)
+        if pb.string(forType: .string) != "本机刚复制" { problems.append("剪贴板：本机刚复制的文字被对方旧内容盖掉") }
+    }
+
+    /// 把文件拖进终端：传到终端当前目录，同名时可选，能取消，读不到目录时说明原因
+    static func checkTerminalDrop(_ t: TerminalTabModel, files: FileClient, prefix: String, app: AppModel, window: NSWindow, host: NSHostingView<RootView>) {
+        guard let home = fakeHome else { problems.append("拖进终端：没有临时目录"); return }
+        let a = home.appendingPathComponent("drop-notes.txt"), b = home.appendingPathComponent("drop-photos", isDirectory: true)
+        let held = home.appendingPathComponent("drop-hold.bin")
+        try? Data(count: 40_000).write(to: a)
+        try? Data(count: 900_000).write(to: held)
+        try? FileManager.default.createDirectory(at: b, withIntermediateDirectories: true)
+        func names(_ dir: String) -> [String] {
+            var out: [String]?
+            Task { out = ((try? await files.list(path: dir)) ?? []).map(\.name) }
+            wait("列出远端目录") { out != nil }
+            return out ?? []
+        }
+        var dirNow: String?
+        Task { dirNow = try? await t.drop.currentDir() }
+        wait("读到终端目录") { dirNow != nil }
+        t.sendText("cd logs\r")
+        pump(0.2)
+        let d = t.drop
+        if !d.hover([a.path, b.path]) { problems.append("拖进终端：正常运行的终端应该接收") }
+        wait("拖着时显示目录") { d.drop?.dir != nil }
+        let dir = d.drop?.dir ?? ""
+        if dir != (dirNow ?? "") + "/logs" { problems.append("拖进终端：目录不对 \(dir)") }
+        shotDrop("\(prefix)-20a-terminal-drop-hover", t, app, window, host)
+        d.hoverEnded()
+        if d.drop != nil { problems.append("拖进终端：拖走后提示没收起") }
+        d.perform([a.path, b.path])
+        wait("拖进终端传完") { d.drop?.state == .done }
+        shotDrop("\(prefix)-20b-terminal-drop-done", t, app, window, host)
+        if !Set(names(dir)).isSuperset(of: ["drop-notes.txt", "drop-photos"]) { problems.append("拖进终端：文件没到当前目录") }
+        d.perform([a.path])
+        wait("同名时询问") { d.drop?.state == .asking(["drop-notes.txt"]) }
+        if d.perform([b.path]) { problems.append("拖进终端：还没选完又接了新的") }
+        shotDrop("\(prefix)-20c-terminal-drop-exists", t, app, window, host)
+        d.upload(overwrite: false)
+        wait("两份都留") { d.drop?.state == .done }
+        if !names(dir).contains("drop-notes 2.txt") { problems.append("拖进终端：两份都留时没有另起名字") }
+        d.perform([held.path])
+        wait("拖进终端传到 45%") { d.drop?.percent == 45 }
+        shotDrop("\(prefix)-20d-terminal-drop-running", t, app, window, host)
+        d.cancel()
+        pump(0.1)
+        if d.drop != nil || names(dir).contains("drop-hold.bin") { problems.append("拖进终端：取消后没停") }
+        t.sendText("sudo ls\r")
+        pump(0.2)
+        d.perform([a.path])
+        wait("读不到目录时说明原因") { if case .failed = d.drop?.state { return true }; return false }
+        shotDrop("\(prefix)-20e-terminal-drop-failed", t, app, window, host)
+        d.cancel()
+        t.sendText("\r")
+        t.sendText("cd ..\r")
+        pump(0.2)
+    }
+
+    private static func shotDrop(_ name: String, _ t: TerminalTabModel, _ app: AppModel, _ window: NSWindow, _ host: NSHostingView<RootView>) {
+        t.makeSnapshot()
+        shot(name, app, window: window, host: host, settle: 0.2)
+        t.snapshot = nil
     }
 
     private static func app(_ r: RemoteDesktopModel) -> AppModel { r.app! }
@@ -657,6 +748,7 @@ enum SelfTest {
             pump(0.2)
             t.sendText("colors\r")
             pump(0.3)
+            if let files = t.peer?.session.files() { checkTerminalDrop(t, files: files, prefix: prefix, app: app, window: window, host: host) }
         }
         (app.activeTab as? TerminalTabModel)?.makeSnapshot()
         shot("\(prefix)-20-terminal", app, window: window, host: host, settle: 0.3)

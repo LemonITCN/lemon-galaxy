@@ -27,11 +27,11 @@ fn base_name(p: &str) -> String {
 }
 
 /// 把多个文件的进度汇总成一个总进度。
-struct Sum {
-    outer: Arc<dyn TransferProgress>,
-    base: u64,
-    total: u64,
-    done: Arc<AtomicU64>,
+pub(crate) struct Sum {
+    pub outer: Arc<dyn TransferProgress>,
+    pub base: u64,
+    pub total: u64,
+    pub done: Arc<AtomicU64>,
 }
 
 impl TransferProgress for Sum {

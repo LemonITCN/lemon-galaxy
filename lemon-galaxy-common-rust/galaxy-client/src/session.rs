@@ -492,11 +492,16 @@ impl PeerSession {
 
     /// 上传本地文件；远端已有同名部分文件时从其大小处续传。
     pub async fn upload(&self, local: &std::path::Path, remote: &str, progress: Arc<dyn TransferProgress>, cancel: watch::Receiver<bool>) -> Result<()> {
+        self.upload_from(local, remote, true, progress, cancel).await
+    }
+
+    /// `resume` 为假时不看远端已有的内容，从头写（覆盖同名的另一个文件时不能续传）。
+    pub async fn upload_from(&self, local: &std::path::Path, remote: &str, resume: bool, progress: Arc<dyn TransferProgress>, cancel: watch::Receiver<bool>) -> Result<()> {
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
         let total = tokio::fs::metadata(local).await.map_err(|e| ClientError::Other(e.to_string()))?.len();
-        let offset = match self.fs_stat(remote).await {
-            Ok(e) if e.size <= total => e.size,
-            _ => 0,
+        let offset = match resume {
+            true => self.fs_stat(remote).await.ok().map(|e| e.size).filter(|n| *n <= total).unwrap_or(0),
+            false => 0,
         };
         let mut f = tokio::fs::File::open(local).await.map_err(|e| ClientError::Other(e.to_string()))?;
         f.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| ClientError::Other(e.to_string()))?;

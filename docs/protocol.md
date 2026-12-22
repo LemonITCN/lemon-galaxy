@@ -233,7 +233,7 @@ HelloAck {
 | StreamOpen | 后续消息 |
 |---|---|
 | `Terminal { attach: Option<String>, shell: Option<String>, cols, rows, env }` | 被控端回 `TerminalOpened { session_id, title }`；之后 主控→被控 `Input(bytes)` / `Resize{cols,rows}` / `Detach` / `Kill`，被控→主控 `Output(bytes)` / `Exited{code}` |
-| `Mgmt` | 请求/应答：`ListTerminals`、`KillTerminal{id}`、`ListDisplays`、`Screenshot{display, max_width, max_height, format}`、`UiTree{display, max_nodes}`、`ClipboardGet`、`ClipboardSet`、`WakeOnLan{mac}`、`HostStatus`、`Inject`、`SetPrivacy{on}`、`VirtualDisplayAdd{width, height, refresh}`（回 `Display(DisplayInfo)`）、`VirtualDisplayRemove{display_id}`（8.6） |
+| `Mgmt` | 请求/应答：`ListTerminals`、`KillTerminal{id}`、`TerminalCwd{id}`（回 `Text(目录)`，8.2.1）、`ListDisplays`、`Screenshot{display, max_width, max_height, format}`、`UiTree{display, max_nodes}`、`ClipboardGet`、`ClipboardSet`、`WakeOnLan{mac}`、`HostStatus`、`Inject`、`SetPrivacy{on}`、`VirtualDisplayAdd{width, height, refresh}`（回 `Display(DisplayInfo)`）、`VirtualDisplayRemove{display_id}`（8.6） |
 | `Files(op)` | 一次文件操作一条流：`List{path}`、`Stat{path}`、`Read{path, offset, len}`（被控端回多个 `Chunk` + `End`）、`Write{path, offset, truncate, mode, expect_sha256}`（主控端发多个 `Chunk` + `End`，被控端回结果）、`Mkdir{path, parents}`、`Remove{path, recursive}`、`Rename{from, to, overwrite}`、`Chmod{path, mode}`、`Home`、`Realpath{path}`、`Search{root, pattern, max}` |
 | `Exec { command, shell, cwd, env, timeout_ms, origin, max_output }` | 被控端流式回 `Stdout(bytes)` / `Stderr(bytes)`，最后 `Done { code, signal, timed_out, truncated, duration_ms }`；主控端可发 `Stdin(bytes)` / `Cancel` |
 | `PortForward { host, port }` | 被控端回 `Ok` 后双向透传字节 |
@@ -244,6 +244,17 @@ HelloAck {
 `origin`：`User` 或 `Ai { conversation, step }`。被控端对 AI 发起的操作单独套用 AI 上限与绝对禁止清单（ai-agent.md），并单独记日志。
 
 任何 `StreamOpen` 在权限不足时，被控端回 `Error { code: "permission_denied", message }` 并关闭流。
+
+### 8.2.1 把文件拖进终端（传到终端当前目录）
+
+主控端先问出终端现在所在的目录，再用普通的文件操作传过去；全程不往终端里输入任何东西。做法在内核 `galaxy-client` 的 `termdrop.rs`。
+
+- 设备（Linux / macOS，能力 `terminal_cwd`）：`MgmtReq::TerminalCwd { id }`，要终端与文件两种权限。被控端看这个终端前台进程的工作目录；
+  前台是 tmux 时取当前窗格的目录。没有这个能力的老被控端：提示先升级。
+- SSH 主机：在同一条连接上另开一个 exec 通道跑一段只读的 sh 脚本，按 sshd 子进程的启动次序认出是哪个终端，再读它的工作目录（Linux 的 `/proc`、macOS 的 `lsof`）。
+- Windows：没有可靠办法读别的进程的目录，主控端把屏幕上到光标所在行为止的最后几行交给内核，从 `PS C:\x>`、`C:\x>` 提示符里认，再 `Stat` 确认存在。
+- 读不到时（终端里又开了 ssh、docker、sudo 等，目录已删、没有写权限）报出原因，不猜别的目录。
+- 同名：先查出已有的，由用户选覆盖（文件夹合并）或两份都留（「名字 2」）。不续传；失败或取消时删掉这次新建的半个文件。
 
 ### 8.3 画面数据报
 
@@ -348,7 +359,9 @@ InputEvent =
 
 ### 8.4.1 复制粘贴文件（复制时只交换清单，粘贴时才传）
 
-文字照旧即时同步：主控端发现本机复制了文字就 `ClipboardSet(Text)`，鼠标进入画面时 `ClipboardGet`。
+文字照旧即时同步：主控端发现本机复制了文字就 `ClipboardSet(Text)`；远端复制的由主控端 `ClipboardGet` 拉过来，时机是：
+向远端发出复制 / 剪切键后约 0.4 秒、操作过远端后鼠标离开画面或窗口、应用不再是前台、鼠标进入画面。一次只拉一个，拉取期间本机又复制了就重拉；
+两边都变了以本机为准，本机复制了不同步的内容（如图片）时先拉一次作基准，之后远端再复制的才算新的。
 文件像 UU 远程：**复制时只交换清单，有人粘贴时才传内容，进度显示在粘贴的那一边**。
 
 清单 `ClipOffer { id, entries: [ClipOfferEntry { path, is_dir, size, mtime }] }`：`id` 是复制方生成的随机数；`path` 是用 `/` 分隔的相对路径，
@@ -363,7 +376,7 @@ InputEvent =
    主控端只认本会话最近 4 份清单里的文件项，别的一律拒绝。
 3. 没有 `clipboard_offer` 能力的老被控端：主控端照旧把文件整批上传到 `~/.lemon-galaxy/clipboard/<毫秒时间戳>-<随机数>/` 再 `ClipboardSet(Files)`。
 
-**远端复制 → 本机粘贴**（不需要新消息，老被控端也行）：鼠标进入画面时 `ClipboardGet` 得到 `Files[远端路径]`，
+**远端复制 → 本机粘贴**（不需要新消息，老被控端也行）：按上面的时机 `ClipboardGet` 得到 `Files[远端路径]`，
 主控端用 `fs_stat` / `fs_list` 展开成清单（不下载），放进本机剪贴板；粘贴时按项用 `FileOp::Read { offset }` 读。
 
 **各平台的粘贴方做法**（粘贴方是被控端或主控端都一样）：

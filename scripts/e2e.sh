@@ -109,6 +109,9 @@ echo "$OUT2" | grep -q "对方没有应答" && { echo "$OUT2" | tail -20; fail "
 step "终端断线继承"
 check "接续后环境变量还在（断线继承）：true" timeout 60 "$BIN/galaxy-dev" --data "$WORK/ctl" term-test ""
 
+step "把文件和文件夹拖进终端（传到终端当前目录）"
+check "拖进终端的文件到了当前目录：true" timeout 60 "$BIN/galaxy-dev" --data "$WORK/ctl" term-test ""
+
 step "远端声音（被控端以测试音代替系统声音，440 Hz）"
 AUD="$(timeout 60 "$BIN/galaxy-dev" --data "$WORK/ctl" audio-test "" 3 2>&1 | grep -v -E 'INFO|DEBUG' || true)"
 echo "$AUD" | tail -2

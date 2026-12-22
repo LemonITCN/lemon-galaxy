@@ -98,6 +98,8 @@ async wake_on_lan(mac)
   `TerminalSink`：`on_output(bytes)`、`on_exit(code?)`。终端仿真由界面层控件完成（SwiftTerm / Termux terminal-view）。
 - `FileClient`：`home`、`list`、`stat`、`realpath`、`mkdir`、`rename`、`remove(path, recursive)`、`chmod`、`search(root, pattern, content)`、`read_text`、`write_text`、
   `download(remote, local, TransferListener) -> Transfer`、`upload(local, remote, TransferListener) -> Transfer`（都支持断点续传；只接受本机文件路径）。
+  `existing(dir, names) -> [String]`（哪些已经有了）、`upload_into(local_paths, dir, overwrite, TransferListener) -> ClipboardTransfer`（一批文件 / 文件夹传进目录，进度是整批的）。
+- `TerminalChannel.current_dir(screen_tail) -> String`：终端现在的目录，配合 `upload_into` 做「把文件拖进终端」（protocol.md 8.2.1）；读不到时的错误文字可以直接给用户看。
   `Transfer`：`cancel()`、`pause()`、`resume()`。
 - `DisplayChannel`：`send_input(InputEvent)`、`request_keyframe()`、`set_bitrate(kbps)`、`stop()`、
   `set_client_cursor(on)`（能力列表有 "client_cursor" 才调用：画面里不再画光标，界面自己画，被控端光标移动经 `on_cursor` 告知）；

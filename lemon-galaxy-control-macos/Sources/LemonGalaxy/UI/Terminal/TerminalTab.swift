@@ -17,6 +17,9 @@ final class TerminalTabModel: TabModel, TerminalViewDelegate {
     /// 只给 selftest 用：离屏截图时把终端单独渲染成图片（共享上下文里 SwiftTerm 的文字矩阵、背景混合模式会出错）
     @Published var snapshot: NSImage?
     private var channel: TerminalChannel?
+    /// 拖进终端的文件传到终端当前目录（UI/Terminal/TerminalDrop.swift）
+    let drop = TerminalDropModel()
+    private var files: FileClient?
     /// 只给 selftest 用：核对远端 PTY 尺寸
     var channelForTest: TerminalChannel? { channel }
     private var sink: TerminalSinkAdapter?
@@ -34,6 +37,13 @@ final class TerminalTabModel: TabModel, TerminalViewDelegate {
         if case .device(let d) = target { deviceId = d }
         if case .ssh(let h) = target, let e = app.entry(h), case .sshHost(_, _, _, _, _, _, _, _, _, _, let theme) = e.data { themeOverride = theme }
         terminalView.terminalDelegate = self
+        drop.autoDismiss = !app.selfTest
+        drop.isRunning = { [weak self] in self?.phase == .running }
+        drop.files = { [weak self] in self?.files }
+        drop.currentDir = { [weak self] in
+            guard let self, let channel = self.channel else { throw GalaxyError.Network(detail: L("terminal.exited")) }
+            return try await channel.currentDir(screenTail: self.screenTail())
+        }
         terminalView.optionAsMetaKey = settings.terminalOptionAsMeta
         applyAppearance()
         // 设置变化即时生效
@@ -71,11 +81,13 @@ final class TerminalTabModel: TabModel, TerminalViewDelegate {
                     peer = p
                     let ch = try await p.session.openTerminal(options: TerminalOptions(attachSession: attach?.id, shell: nil, cols: cols, rows: rows, env: env), sink: adapter)
                     channel = ch
+                    files = p.session.files()
                     sessionTitle = attach?.title ?? ch.title()
                 case .ssh(let id):
                     // SSH 没有断线继承：每次都是新终端
                     let s = try await app.ssh(id)
                     channel = try await s.session.openTerminal(options: TerminalOptions(attachSession: nil, shell: nil, cols: cols, rows: rows, env: env), sink: adapter)
+                    files = s.session.files()
                 }
                 // 打开要等连接：标签刚建时视图还是占位尺寸（800x500 约 97x31），等待期间布局成真实尺寸，
                 // sizeChanged 那时还拿不到通道、被丢掉，远端 PTY 就一直停在占位尺寸（apt 按它设滚动区域后，下面的行再也不滚）。
@@ -109,6 +121,15 @@ final class TerminalTabModel: TabModel, TerminalViewDelegate {
         channel = nil
     }
 
+    /// 屏幕上到光标所在行为止的最后几行（对方是 Windows 时从提示符里认目录）
+    private func screenTail() -> String {
+        // 往回翻看历史时按可见行取不到光标那行：先回到底部
+        terminalView.scroll(toPosition: 1)
+        let t = terminalView.getTerminal()
+        let y = t.getCursorLocation().y
+        return (max(0, y - 3)...max(0, y)).map { t.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }.joined(separator: "\n")
+    }
+
     func makeSnapshot() {
         let v = terminalView
         guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
@@ -123,6 +144,7 @@ final class TerminalTabModel: TabModel, TerminalViewDelegate {
     }
 
     override func close() {
+        drop.cancel()
         // 关闭标签只断开：设备的被控端保留会话，下次可以接续；SSH 终端随之结束
         channel?.detach()
         channel = nil
@@ -220,7 +242,7 @@ struct TerminalTabView: View {
             TerminalHeader(tab: tab)
             ZStack {
                 Rectangle().fill(tab.theme.bgColor)
-                TerminalHost(view: tab.terminalView)
+                TerminalHost(view: tab.terminalView, drop: tab.drop)
                     .padding(.leading, 10).padding(.top, 6).padding(.bottom, 4)
                     .opacity(tab.snapshot == nil ? 1 : 0)
                 if let img = tab.snapshot {
@@ -230,6 +252,7 @@ struct TerminalTabView: View {
                 if case .connecting = tab.phase {
                     ProgressView().controlSize(.small)
                 }
+                TerminalDropOverlay(model: tab.drop)
             }
             if case .ended(let reason) = tab.phase {
                 endedBar(reason)
@@ -374,12 +397,15 @@ struct SshPathBadge: View {
 /// 把模型里常驻的 SwiftTerm 视图放进 SwiftUI；切换标签时视图不重建，内容不丢。
 struct TerminalHost: NSViewRepresentable {
     let view: TerminalView
+    let drop: TerminalDropModel
     func makeNSView(context: Context) -> NSView {
-        let container = NSView()
+        let container = TerminalDropView()
+        container.drop = drop
         attach(container)
         return container
     }
     func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? TerminalDropView)?.drop = drop
         if view.superview !== nsView { attach(nsView) }
     }
     private func attach(_ container: NSView) {

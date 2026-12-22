@@ -100,7 +100,7 @@ impl PeerSession {
                 origin: pp::Origin::User,
             };
             let ch = s.open_terminal(open, Arc::new(Sink(sink))).await?;
-            Ok(TerminalChannel::new(ch))
+            Ok(TerminalChannel::new(ch, s))
         })
         .await
     }
@@ -360,10 +360,17 @@ pub struct TerminalChannel {
     id: String,
     title: String,
     tx: mpsc::UnboundedSender<TermCmd>,
+    owner: TermOwner,
+}
+
+/// 终端在哪条会话上（查当前目录用）。不拦着会话释放
+enum TermOwner {
+    Peer(std::sync::Weak<cs::PeerSession>),
+    Ssh(std::sync::Weak<galaxy_client::ssh::SshSession>, u64),
 }
 
 impl TerminalChannel {
-    fn new(ch: Arc<cs::TerminalChannel>) -> Arc<Self> {
+    fn new(ch: Arc<cs::TerminalChannel>, session: Arc<cs::PeerSession>) -> Arc<Self> {
         let (tx, mut rx) = mpsc::unbounded_channel::<TermCmd>();
         let c = ch.clone();
         // 单一写任务，保证按键顺序
@@ -387,11 +394,12 @@ impl TerminalChannel {
                 }
             }
         });
-        Arc::new(Self { id: ch.session_id.clone(), title: ch.title.clone(), tx })
+        Arc::new(Self { id: ch.session_id.clone(), title: ch.title.clone(), tx, owner: TermOwner::Peer(Arc::downgrade(&session)) })
     }
 
     /// SSH 终端（没有断线继承：断开即结束）。
-    pub(crate) fn from_ssh(t: galaxy_client::ssh::SshTerminal) -> Arc<Self> {
+    pub(crate) fn from_ssh(t: galaxy_client::ssh::SshTerminal, session: &Arc<galaxy_client::ssh::SshSession>) -> Arc<Self> {
+        let owner = TermOwner::Ssh(Arc::downgrade(session), t.id);
         let (tx, mut rx) = mpsc::unbounded_channel::<TermCmd>();
         let title = t.title.clone();
         rt().spawn(async move {
@@ -406,7 +414,7 @@ impl TerminalChannel {
                 }
             }
         });
-        Arc::new(Self { id: format!("ssh-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]), title, tx })
+        Arc::new(Self { id: format!("ssh-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]), title, tx, owner })
     }
 }
 
@@ -424,6 +432,21 @@ impl TerminalChannel {
     pub fn resize(&self, cols: u16, rows: u16) {
         let _ = self.tx.send(TermCmd::Resize(cols, rows));
     }
+    /// 终端现在的目录（把文件拖进终端时传到这里）；不会往终端里输入任何东西。`screen_tail` 是屏幕上到光标所在行为止的最后几行
+    /// （换行分隔），对方是 Windows 时从提示符里认目录。读不到时报错，文字可以直接给用户看。
+    pub async fn current_dir(&self, screen_tail: String) -> Result<String> {
+        let gone = || GalaxyError::Network { detail: "连接已断开".into() };
+        match &self.owner {
+            TermOwner::Peer(s) => {
+                let (s, id) = (s.upgrade().ok_or_else(gone)?, self.id.clone());
+                run(async move { galaxy_client::termdrop::peer_cwd(&s, &id, &screen_tail).await.map_err(Into::into) }).await
+            }
+            TermOwner::Ssh(s, id) => {
+                let (s, id) = (s.upgrade().ok_or_else(gone)?, *id);
+                run(async move { galaxy_client::termdrop::ssh_cwd(&s, id, &screen_tail).await.map_err(Into::into) }).await
+            }
+        }
+    }
     /// 断开但被控端保留会话
     pub fn detach(&self) {
         let _ = self.tx.send(TermCmd::Detach);
@@ -440,6 +463,15 @@ impl TerminalChannel {
 pub(crate) enum FsBackend {
     Peer(Arc<cs::PeerSession>),
     Ssh(Arc<galaxy_client::ssh::SshSession>),
+}
+
+impl FsBackend {
+    fn target(&self) -> galaxy_client::termdrop::Target {
+        match self {
+            FsBackend::Peer(s) => galaxy_client::termdrop::Target::Peer(s.clone()),
+            FsBackend::Ssh(s) => galaxy_client::termdrop::Target::Ssh(s.clone()),
+        }
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -576,6 +608,22 @@ impl FileClient {
             }
         })
         .await
+    }
+
+    /// `names` 里哪些在远端目录 `dir` 里已经有了。
+    pub async fn existing(&self, dir: String, names: Vec<String>) -> Result<Vec<String>> {
+        let t = self.b.target();
+        run(async move { galaxy_client::termdrop::existing(&t, &dir, &names).await.map_err(Into::into) }).await
+    }
+
+    /// 把一批本机文件 / 文件夹传进远端目录 `dir`，进度是整批的。同名的：`overwrite` 时覆盖（文件夹合并），否则改名为「名字 2」。
+    /// 完成后 ClipboardTransfer.paths() 是远端上的顶层路径。
+    pub fn upload_into(&self, local_paths: Vec<String>, dir: String, overwrite: bool, listener: Arc<dyn TransferListener>) -> Arc<ClipboardTransfer> {
+        let t = self.b.target();
+        ClipboardTransfer::start(listener, move |p, cancel| async move {
+            let locals: Vec<std::path::PathBuf> = local_paths.into_iter().map(std::path::PathBuf::from).collect();
+            galaxy_client::termdrop::upload(&t, &locals, &dir, overwrite, p, cancel).await
+        })
     }
 
     /// 下载到本地文件（本地已有部分则续传）。

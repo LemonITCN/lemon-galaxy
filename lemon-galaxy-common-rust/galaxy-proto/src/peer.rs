@@ -185,6 +185,9 @@ pub enum MgmtReq {
     /// 远程升级进行到哪了（主控端发了 `ApplyUpdate` 后每隔几秒问一次，直到连接因重启断开）。应答 `MgmtResp::UpdateStatus`。
     /// 需要控制权限，能力列表有 "update_status"。放在最后，老版本的变体编号不变
     UpdateStatus,
+    /// 终端会话现在的目录（把文件拖进终端时用，docs/protocol.md 8.2.1）。应答 `MgmtResp::Text(目录)`。
+    /// 需要终端与文件权限，能力列表有 "terminal_cwd"。放在最后，老版本的变体编号不变
+    TerminalCwd { id: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -241,6 +244,9 @@ pub const CAP_REMOTE_UPDATE: &str = "remote_update";
 /// 被控端能报远程升级的进度（`MgmtReq::UpdateStatus`）：主控端据此显示下载进度、失败时立即给出原因。
 /// 没有这个能力的被控端只能等它以新版本重新上线（最多 10 分钟）。
 pub const CAP_UPDATE_STATUS: &str = "update_status";
+
+/// 被控端能查终端会话现在的目录（`MgmtReq::TerminalCwd`）。Windows 被控端没有：PowerShell 换目录不改进程的工作目录，主控端看提示符。
+pub const CAP_TERMINAL_CWD: &str = "terminal_cwd";
 
 /// 被控端空闲时也每秒至少发一帧画面（保活）。主控端据此判断画面卡死：几秒没数据先要关键帧，再没有就结束画面重连。
 /// 不报这个能力的被控端（如 macOS 被控端画面不变时不发帧）主控端不做这个判断。

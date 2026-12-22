@@ -484,6 +484,20 @@ async fn mgmt(host: &Arc<HostService>, sess: &Arc<ActiveSession>, req: MgmtReq) 
                 MgmtResp::Error(PeerError::new("not_found", "终端会话不存在"))
             }
         }
+        MgmtReq::TerminalCwd { id } => {
+            if !p.terminal || !p.files {
+                return MgmtResp::Error(denied("没有终端或文件权限"));
+            }
+            let Some(t) = host.terms.get(&id, acct) else {
+                return MgmtResp::Error(PeerError::new("not_found", "终端会话不存在"));
+            };
+            let user = sess.user.clone();
+            match tokio::task::spawn_blocking(move || t.current_dir(&user)).await {
+                Ok(Ok(d)) => MgmtResp::Text(files::native_to_wire(&d)),
+                Ok(Err(e)) => MgmtResp::Error(PeerError::new("cwd", e)),
+                Err(e) => MgmtResp::Error(PeerError::new("internal", e.to_string())),
+            }
+        }
         MgmtReq::ListDisplays => {
             if !p.view {
                 return MgmtResp::Error(denied("没有查看画面的权限"));

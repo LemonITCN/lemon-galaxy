@@ -17,6 +17,9 @@ internal sealed class TerminalTab : TabModel
     public string SessionTitle = "";
     public readonly TerminalControl Term;
     private ICoreTerminal? channel;
+    private ICoreFiles? files;
+    /// <summary>拖进终端的文件传到终端当前目录</summary>
+    public readonly TerminalDrop Drop;
     private TerminalSessionInfo? attach;
     private readonly string? themeOverride;
     private SinkAdapter? sink;
@@ -31,6 +34,11 @@ internal sealed class TerminalTab : TabModel
         Term.Input += data => channel?.Write(data);
         Term.Resized += (cols, rows) => channel?.Resize(cols, rows);
         Term.TitleChanged += t => { SessionTitle = t; Notify(); };
+        Drop = new TerminalDrop(async () =>
+        {
+            var c = channel ?? throw new InvalidOperationException(L.T("terminal.exited"));
+            return await c.CurrentDir(ScreenTail());
+        }, () => files, () => Phase == TerminalPhase.Running, autoDismiss: !app.SelfTest);
         ApplyAppearance();
         app.Settings.Watch(Term, ApplyAppearance);
     }
@@ -77,6 +85,7 @@ internal sealed class TerminalTab : TabModel
                     Peer = p;
                     channel = await p.Session.OpenTerminal(opts, adapter);
                     SessionTitle = attach?.Title ?? channel.Title();
+                    files = p.Session.Files();
                 }
                 else if (SshHostId != null)
                 {
@@ -84,6 +93,7 @@ internal sealed class TerminalTab : TabModel
                     Ssh = s;
                     // SSH 没有断线继承
                     channel = await s.Session.OpenTerminal(opts with { AttachSession = null }, adapter);
+                    files = s.Session.Files();
                 }
                 // 打开期间窗口尺寸可能变了
                 channel?.Resize(Term.Cols, Term.Rows);
@@ -121,10 +131,19 @@ internal sealed class TerminalTab : TabModel
         Notify();
     }
 
+    /// <summary>屏幕上到光标所在行为止的最后几行（对方是 Windows 时从提示符里认目录）</summary>
+    private string ScreenTail()
+    {
+        var st = Term.Screen.State(0);
+        var end = Math.Min(st.CursorRow + 1, st.Lines.Length);
+        return string.Join("\n", st.Lines.Take(end).Skip(Math.Max(0, end - 4)).Select(l => string.Concat(l.Spans.Select(s => s.Text)).TrimEnd()));
+    }
+
     public void SendText(string s) => channel?.Write(System.Text.Encoding.UTF8.GetBytes(s));
 
     public override void Close()
     {
+        Drop.Cancel();
         // 关闭标签只断开，被控端保留会话，下次可以接续（SSH 没有继承，直接结束）
         try { channel?.Detach(); } catch { }
         channel = null;
@@ -184,6 +203,7 @@ internal static class TerminalView
         Region.Detach(tab.Term);
         area.Children.Add(tab.Term);
         area.Children.Add(new Region(() => tab.Phase == TerminalPhase.Connecting ? K.Center(K.Spinner(20)) : null).On(tab));
+        TerminalDropView.Attach(area, tab.Drop);
         dock.Children.Add(area);
         return dock;
     }

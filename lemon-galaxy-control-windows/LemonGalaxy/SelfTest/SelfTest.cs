@@ -513,6 +513,84 @@ internal static class SelfTest
         Capture($"{prefix}-47-remote-files-failed", root);
         r.DismissFileClip();
         if (r.FileClip != null) Problems.Add("复制粘贴文件：失败提示收不起来");
+
+        // 6. 对方复制后鼠标直接离开画面（不再移回来）：不等移回画面就放进来；没碰过对方时离开不拉
+        session.RemoteClipboard = null;
+        r.PullRemoteClipboard();
+        Ui.Pump(150);
+        session.RemoteClipboard = new ClipboardData.Files(remote);
+        r.LeaveRemote();
+        Ui.Pump(150);
+        if (!ReferenceEquals(r.PasteData, placed)) Problems.Add("复制粘贴文件：没操作过对方，离开画面时不该再拉");
+        r.SendImeText("x");
+        r.LeaveRemote();
+        Wait("离开画面时放进对方刚复制的文件", () => r.PasteData != null && !ReferenceEquals(r.PasteData, placed) || Failed());
+        // 正在拉的时候对方又复制了：最后以新的为准
+        var newer = new[] { remote[0] };
+        session.RemoteClipboard = new ClipboardData.Files(remote);
+        r.PullRemoteClipboard();
+        session.RemoteClipboard = new ClipboardData.Files(newer);
+        r.PullRemoteClipboard();
+        Wait("连续两次复制以后一次为准", () => r.LastRemoteFiles != null && r.LastRemoteFiles.SequenceEqual(newer) || Failed());
+        r.DismissFileClip();
+    }
+
+    /// <summary>把文件拖进终端：传到终端当前目录，同名时可选，能取消，读不到目录时说明原因</summary>
+    private static void CheckTerminalDrop(TerminalTab t, string prefix, FrameworkElement root)
+    {
+        var home = IOPath.Combine(IOPath.GetTempPath(), "lg-drop-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        Directory.CreateDirectory(IOPath.Combine(home, "drop-photos"));
+        try
+        {
+            string note = IOPath.Combine(home, "drop-notes.txt"), photos = IOPath.Combine(home, "drop-photos"), held = IOPath.Combine(home, "drop-hold.bin");
+            File.WriteAllBytes(note, new byte[40_000]);
+            File.WriteAllBytes(held, new byte[900_000]);
+            var files = t.Peer!.Session.Files();
+            string[] Names(string dir)
+            {
+                var task = files.List(dir);
+                Wait("列出远端目录", () => task.IsCompleted);
+                return task.Status == TaskStatus.RanToCompletion ? task.Result.Select(e => e.Name).ToArray() : Array.Empty<string>();
+            }
+            t.SendText("cd logs\r");
+            Ui.Pump(100);
+            var d = t.Drop;
+            if (!d.Hover(new[] { note, photos })) Problems.Add("拖进终端：正常运行的终端应该接收");
+            Wait("拖着时显示目录", () => d.Dir != null);
+            var dir = d.Dir ?? "";
+            if (!dir.EndsWith("/logs", StringComparison.Ordinal)) Problems.Add("拖进终端：目录不对 " + dir);
+            Capture($"{prefix}-20a-terminal-drop-hover", root);
+            d.HoverEnded();
+            if (d.State != null) Problems.Add("拖进终端：拖走后提示没收起");
+            d.Perform(new[] { note, photos });
+            Wait("拖进终端传完", () => d.State == TerminalDropState.Done);
+            Capture($"{prefix}-20b-terminal-drop-done", root);
+            var got = Names(dir);
+            if (!got.Contains("drop-notes.txt") || !got.Contains("drop-photos")) Problems.Add("拖进终端：文件没到当前目录");
+            d.Perform(new[] { note });
+            Wait("同名时询问", () => d.State == TerminalDropState.Asking && d.Same.SequenceEqual(new[] { "drop-notes.txt" }));
+            if (d.Perform(new[] { photos })) Problems.Add("拖进终端：还没选完又接了新的");
+            Capture($"{prefix}-20c-terminal-drop-exists", root);
+            d.Upload(false);
+            Wait("两份都留", () => d.State == TerminalDropState.Done);
+            if (!Names(dir).Contains("drop-notes 2.txt")) Problems.Add("拖进终端：两份都留时没有另起名字");
+            d.Perform(new[] { held });
+            Wait("拖进终端传到 45%", () => d.Percent == 45);
+            Capture($"{prefix}-20d-terminal-drop-running", root);
+            d.Cancel();
+            Ui.Pump(50);
+            if (d.State != null || Names(dir).Contains("drop-hold.bin")) Problems.Add("拖进终端：取消后没停");
+            t.SendText("sudo ls\r");
+            Ui.Pump(100);
+            d.Perform(new[] { note });
+            Wait("读不到目录时说明原因", () => d.State == TerminalDropState.Failed);
+            Capture($"{prefix}-20e-terminal-drop-failed", root);
+            d.Cancel();
+            t.SendText("\r");
+            t.SendText("cd ..\r");
+            Ui.Pump(100);
+        }
+        finally { try { Directory.Delete(home, true); } catch { } }
     }
 
     /// <summary>虚拟文件数据对象：复制时没读内容；描述表（FILEGROUPDESCRIPTORW）路径、属性、大小、标志；按项读出的内容、Seek、Stat；其余格式</summary>
@@ -1272,6 +1350,7 @@ internal static class SelfTest
                 term.SendText(cmd);
                 Ui.Pump(80);
             }
+            CheckTerminalDrop(term, prefix, root);
         }
         Capture($"{prefix}-20-terminal", root);
         app.OpenSshTerminal("s-web1");

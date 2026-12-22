@@ -2329,6 +2329,11 @@ public protocol FileClientProtocol: AnyObject, Sendable {
      */
     func download(remote: String, local: String, listener: TransferListener)  -> Transfer
     
+    /**
+     * `names` 里哪些在远端目录 `dir` 里已经有了。
+     */
+    func existing(dir: String, names: [String]) async throws  -> [String]
+    
     func home() async throws  -> String
     
     func list(path: String) async throws  -> [FileEntry]
@@ -2351,6 +2356,12 @@ public protocol FileClientProtocol: AnyObject, Sendable {
      * 上传本地文件（远端已有部分则续传）。
      */
     func upload(local: String, remote: String, listener: TransferListener)  -> Transfer
+    
+    /**
+     * 把一批本机文件 / 文件夹传进远端目录 `dir`，进度是整批的。同名的：`overwrite` 时覆盖（文件夹合并），否则改名为「名字 2」。
+     * 完成后 ClipboardTransfer.paths() 是远端上的顶层路径。
+     */
+    func uploadInto(localPaths: [String], dir: String, overwrite: Bool, listener: TransferListener)  -> ClipboardTransfer
     
     func writeText(path: String, text: String) async throws 
     
@@ -2953,6 +2964,12 @@ public protocol SshSessionProtocol: AnyObject, Sendable {
 public protocol TerminalChannelProtocol: AnyObject, Sendable {
     
     /**
+     * 终端现在的目录（把文件拖进终端时传到这里）；不会往终端里输入任何东西。`screen_tail` 是屏幕上到光标所在行为止的最后几行
+     * （换行分隔），对方是 Windows 时从提示符里认目录。读不到时报错，文字可以直接给用户看。
+     */
+    func currentDir(screenTail: String) async throws  -> String
+    
+    /**
      * 断开但被控端保留会话
      */
     func detach() 
@@ -3213,6 +3230,7 @@ open class FileClient: FileClientProtocol, @unchecked Sendable {
     required public init(unsafeFromHandle handle: UInt64) {}
     open func chmod(path: String, mode: UInt32) async throws { bridgeUnimplemented() }
     open func download(remote: String, local: String, listener: TransferListener)  -> Transfer { bridgeUnimplemented() }
+    open func existing(dir: String, names: [String]) async throws  -> [String] { bridgeUnimplemented() }
     open func home() async throws  -> String { bridgeUnimplemented() }
     open func list(path: String) async throws  -> [FileEntry] { bridgeUnimplemented() }
     open func mkdir(path: String) async throws { bridgeUnimplemented() }
@@ -3223,6 +3241,7 @@ open class FileClient: FileClientProtocol, @unchecked Sendable {
     open func search(root: String, pattern: String, content: Bool) async throws  -> [FileEntry] { bridgeUnimplemented() }
     open func stat(path: String) async throws  -> FileEntry { bridgeUnimplemented() }
     open func upload(local: String, remote: String, listener: TransferListener)  -> Transfer { bridgeUnimplemented() }
+    open func uploadInto(localPaths: [String], dir: String, overwrite: Bool, listener: TransferListener)  -> ClipboardTransfer { bridgeUnimplemented() }
     open func writeText(path: String, text: String) async throws { bridgeUnimplemented() }
 }
 
@@ -3377,6 +3396,7 @@ open class TerminalChannel: TerminalChannelProtocol, @unchecked Sendable {
     public struct NoHandle { public init() {} }
     public init(noHandle: NoHandle) {}
     required public init(unsafeFromHandle handle: UInt64) {}
+    open func currentDir(screenTail: String) async throws  -> String { bridgeUnimplemented() }
     open func detach() { bridgeUnimplemented() }
     open func kill() { bridgeUnimplemented() }
     open func resize(cols: UInt16, rows: UInt16) { bridgeUnimplemented() }

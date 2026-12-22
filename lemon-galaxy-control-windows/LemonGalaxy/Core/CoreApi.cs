@@ -210,6 +210,8 @@ internal interface ICoreTerminal
     string Title();
     void Write(byte[] data);
     void Resize(ushort cols, ushort rows);
+    /// <summary>终端现在的目录（协议格式）；screenTail 是屏幕上到光标行为止的最后几行。读不到时抛出能直接给用户看的原因</summary>
+    Task<string> CurrentDir(string screenTail);
     void Detach();
     void Kill();
 }
@@ -229,6 +231,10 @@ internal interface ICoreFiles
     Task WriteText(string path, string text);
     ICoreTransfer Download(string remote, string local, TransferListener listener);
     ICoreTransfer Upload(string local, string remote, TransferListener listener);
+    /// <summary>names 里哪些在远端目录 dir 里已经有了</summary>
+    Task<string[]> Existing(string dir, string[] names);
+    /// <summary>一批本机文件 / 文件夹传进远端目录。同名的：overwrite 时覆盖（文件夹合并），否则改名为「名字 2」</summary>
+    ICoreClipboardTransfer UploadInto(string[] localPaths, string dir, bool overwrite, TransferListener listener);
 }
 
 internal interface ICoreTransfer

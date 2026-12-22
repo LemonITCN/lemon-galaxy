@@ -103,6 +103,10 @@ pub struct SshSession {
     pub username: String,
     sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
     home: Mutex<Option<String>>,
+    /// 还开着的终端，按打开先后排（查终端当前目录时靠次序对上远端的 shell 进程，见 termdrop.rs）
+    terminals: Arc<Mutex<Vec<u64>>>,
+    /// 一次只开一个终端，保证上面的次序与远端一致
+    opening: tokio::sync::Mutex<()>,
     /// 跳转用的上一级连接，保持存活
     _via: Option<SshViaHold>,
 }
@@ -174,7 +178,7 @@ impl SshSession {
         authenticate(&mut handle, &t.username, &t.auth, &prompt).await?;
         let new_host_key = seen.lock().clone().filter(|k| t.known.as_ref() != Some(k));
         Ok(SshConnected {
-            session: Arc::new(SshSession { handle, host: t.host, port: t.port, username: t.username, sftp: tokio::sync::Mutex::new(None), home: Mutex::new(None), _via: hold }),
+            session: Arc::new(SshSession { handle, host: t.host, port: t.port, username: t.username, sftp: tokio::sync::Mutex::new(None), home: Mutex::new(None), terminals: Default::default(), opening: Default::default(), _via: hold }),
             new_host_key,
         })
     }
@@ -189,7 +193,14 @@ impl SshSession {
 
     // ---------------- 终端 ----------------
 
+    /// 这个终端是还开着的第几个、一共几个
+    pub(crate) fn terminal_position(&self, id: u64) -> Option<(usize, usize)> {
+        let v = self.terminals.lock();
+        v.iter().position(|x| *x == id).map(|i| (i, v.len()))
+    }
+
     pub async fn open_terminal(self: &Arc<Self>, cols: u16, rows: u16, env: &[(String, String)], sink: Arc<dyn TerminalSink>) -> Result<SshTerminal> {
+        let opening = self.opening.lock().await;
         let ch = self.handle.channel_open_session().await.map_err(net)?;
         for (k, v) in env {
             // 服务器一般只接受 LANG / LC_* 等白名单变量，失败不影响
@@ -198,6 +209,10 @@ impl SshSession {
         let term = env.iter().find(|(k, _)| k == "TERM").map(|(_, v)| v.as_str()).unwrap_or("xterm-256color");
         ch.request_pty(true, term, cols.max(10) as u32, rows.max(2) as u32, 0, 0, &[]).await.map_err(net)?;
         ch.request_shell(true).await.map_err(net)?;
+        let id = rand::random::<u64>();
+        self.terminals.lock().push(id);
+        drop(opening);
+        let (terminals, closing) = (self.terminals.clone(), self.terminals.clone());
         let (mut read, write) = ch.split();
         let (tx, mut rx) = mpsc::unbounded_channel::<TermOp>();
         tokio::spawn(async move {
@@ -211,6 +226,7 @@ impl SshSession {
                     _ => {}
                 }
             }
+            terminals.lock().retain(|x| *x != id);
             sink.on_exit(code);
         });
         tokio::spawn(async move {
@@ -221,6 +237,8 @@ impl SshSession {
                     TermOp::Close => {
                         let _ = write.eof().await;
                         let _ = write.close().await;
+                        // 自己关的，上面的读循环等不到对方的 Close
+                        closing.lock().retain(|x| *x != id);
                         break;
                     }
                 };
@@ -229,7 +247,7 @@ impl SshSession {
                 }
             }
         });
-        Ok(SshTerminal { tx, title: format!("{}@{}", self.username, self.host) })
+        Ok(SshTerminal { id, tx, title: format!("{}@{}", self.username, self.host) })
     }
 
     // ---------------- 命令 ----------------
@@ -526,11 +544,16 @@ impl SshSession {
     }
 
     /// 上传（远端已有部分则续传）。
-    pub async fn upload(&self, local: &std::path::Path, remote: &str, progress: Arc<dyn TransferProgress>, mut cancel: watch::Receiver<bool>) -> Result<()> {
+    pub async fn upload(&self, local: &std::path::Path, remote: &str, progress: Arc<dyn TransferProgress>, cancel: watch::Receiver<bool>) -> Result<()> {
+        self.upload_from(local, remote, true, progress, cancel).await
+    }
+
+    /// `resume` 为假时不看远端已有的内容，从头写（覆盖同名的另一个文件时不能续传）。
+    pub async fn upload_from(&self, local: &std::path::Path, remote: &str, resume: bool, progress: Arc<dyn TransferProgress>, mut cancel: watch::Receiver<bool>) -> Result<()> {
         let p = self.resolve(remote).await?;
         let s = self.sftp().await?;
         let total = std::fs::metadata(local).map_err(|e| ClientError::Other(e.to_string()))?.len();
-        let have = s.metadata(p.clone()).await.ok().and_then(|m| m.size).unwrap_or(0);
+        let have = if resume { s.metadata(p.clone()).await.ok().and_then(|m| m.size).unwrap_or(0) } else { 0 };
         let start = if have > 0 && have <= total { have } else { 0 };
         let flags = if start == 0 { OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE } else { OpenFlags::WRITE };
         let mut rf = s.open_with_flags(p, flags).await.map_err(sftp_err)?;
@@ -679,6 +702,7 @@ enum TermOp {
 
 /// SSH 终端（关掉即结束，SSH 没有断线继承）。
 pub struct SshTerminal {
+    pub id: u64,
     tx: mpsc::UnboundedSender<TermOp>,
     pub title: String,
 }

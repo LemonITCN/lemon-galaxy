@@ -834,6 +834,10 @@ internal sealed class MockClipboardTransfer : ICoreClipboardTransfer
     /// <summary>selftest 核对用</summary>
     public bool Cancelled { get; private set; }
 
+    /// <summary>拖进终端的文件（MockFileClient.UploadInto）</summary>
+    public static MockClipboardTransfer UploadInto(ulong total, string[] names, MockClient client, TransferListener listener, Func<string[]> work)
+        => new(total, names, client.Zh, client.Options.LatencyScale, listener, null, work);
+
     private MockClipboardTransfer(ulong total, string[] names, bool zh, double speedScale, TransferListener listener, string? immediateError, Func<string[]> work)
     {
         this.total = Math.Max(total, 1);
@@ -1215,6 +1219,15 @@ internal sealed class DeniedFiles : ICoreFiles
     public Task WriteText(string path, string text) => Task.FromException(E);
     public ICoreTransfer Download(string remote, string local, TransferListener listener) { listener.OnFinished(message); return new NoTransfer(); }
     public ICoreTransfer Upload(string local, string remote, TransferListener listener) { listener.OnFinished(message); return new NoTransfer(); }
+
+    public Task<string[]> Existing(string dir, string[] names) => Task.FromException<string[]>(E);
+    public ICoreClipboardTransfer UploadInto(string[] localPaths, string dir, bool overwrite, TransferListener listener) { listener.OnFinished(message); return new NoBatch(); }
+
+    private sealed class NoBatch : ICoreClipboardTransfer
+    {
+        public void Cancel() { }
+        public string[] Paths() => Array.Empty<string>();
+    }
 
     private sealed class NoTransfer : ICoreTransfer
     {

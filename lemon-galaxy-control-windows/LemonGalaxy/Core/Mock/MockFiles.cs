@@ -261,6 +261,40 @@ internal sealed class MockFileClient : ICoreFiles
         }
     }
 
+    public async Task<string[]> Existing(string dir, string[] names)
+    {
+        await client.Delay(80);
+        lock (lk)
+        {
+            var n = Find(dir);
+            return n == null ? Array.Empty<string>() : names.Where(n.Children.ContainsKey).ToArray();
+        }
+    }
+
+    public ICoreClipboardTransfer UploadInto(string[] localPaths, string dir, bool overwrite, TransferListener listener)
+    {
+        var names = localPaths.Select(p => IOPath.GetFileName(p.TrimEnd('\\', '/'))).ToArray();
+        ulong Size(string p) => File.Exists(p) ? (ulong)new FileInfo(p).Length : 0;
+        ulong total = 0;
+        foreach (var p in localPaths) total += Size(p);
+        return MockClipboardTransfer.UploadInto(total, names, client, listener, () =>
+        {
+            lock (lk)
+            {
+                var parent = Find(dir) ?? throw new IOException(dir);
+                return localPaths.Select((p, i) =>
+                {
+                    var name = names[i];
+                    for (var k = 2; !overwrite && parent.Children.ContainsKey(name); k++)
+                        name = IOPath.GetFileNameWithoutExtension(names[i]) + " " + k + IOPath.GetExtension(names[i]);
+                    var isDir = Directory.Exists(p);
+                    parent.Children[name] = new Node(name, isDir ? FileKind.Dir : FileKind.File, Size(p), isDir ? 0x1EDu : 0x1A4u, MockData.Now);
+                    return dir + "/" + name;
+                }).ToArray();
+            }
+        });
+    }
+
     public ICoreTransfer Download(string remote, string local, TransferListener listener)
     {
         Node? n;
