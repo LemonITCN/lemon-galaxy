@@ -110,14 +110,17 @@ jobs:
           rustup update stable --no-self-update && rustup default stable
           rustup target add ${{ matrix.arch }}-unknown-linux-musl ${{ matrix.arch }}-unknown-linux-gnu
           pip install --quiet --break-system-packages ziglang cargo-zigbuild
+          # 编译缓存里的 CMake 配置写着 cargo-zigbuild 按版本号分的包装脚本路径，它升级后旧缓存就编不过：版本号放进缓存键
+          V="$(pip show cargo-zigbuild | awk '/^Version:/{print $2}')"; [ -n "$V" ]
+          echo "ZIGBUILD_VERSION=$V" >> "$GITHUB_ENV"
       - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-linux-${{ matrix.arch }}-
+          key: rust-linux-${{ matrix.arch }}-zigbuild${{ env.ZIGBUILD_VERSION }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-linux-${{ matrix.arch }}-zigbuild${{ env.ZIGBUILD_VERSION }}-
       - name: 编译
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc
