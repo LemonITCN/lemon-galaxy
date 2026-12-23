@@ -1470,6 +1470,15 @@ pub(crate) fn activity_text(items: &[galaxy_proto::api::ActivityItem]) -> String
     out
 }
 
+/// 目标是设备时给出设备 id。加密库条目的 id 和设备 id 一样是 32 位十六进制，只看格式会把 SSH 主机
+/// 当成设备去连（报「设备不在线」），所以先查加密库。
+fn device_target(vault: &[VaultEntry], id: &str) -> Option<DeviceId> {
+    if vault.iter().any(|e| e.id == id && matches!(e.data, VaultData::SshHost { .. })) {
+        return None;
+    }
+    DeviceId::from_hex(id)
+}
+
 /// MCP 用的账号资源：设备、SSH 主机、片段、端口映射、连接记录；用到设备时再连接。
 pub(crate) struct ChatWorkspace {
     inner: std::sync::Weak<Inner>,
@@ -1489,10 +1498,10 @@ impl ChatWorkspace {
 
     pub(crate) fn name_of(&self, id: &str) -> String {
         let Some(inner) = self.inner.upgrade() else { return id.to_string() };
-        if let Some(d) = DeviceId::from_hex(id) {
+        let v = inner.vault_snapshot.lock().clone();
+        if let Some(d) = device_target(&v, id) {
             return inner.device_name(&d);
         }
-        let v = inner.vault_snapshot.lock().clone();
         v.iter().find(|e| e.id == id).map(|e| match &e.data {
             VaultData::SshHost { label, host, username, .. } => if label.is_empty() { format!("{username}@{host}") } else { label.clone() },
             VaultData::Snippet { label, .. } | VaultData::PortForward { label, .. } => label.clone(),
@@ -1647,7 +1656,8 @@ impl ag_core::Workspace for ChatWorkspace {
                 self.exec.add_local(target, l, inner.local_name());
                 return Ok(());
             }
-            if let Some(d) = DeviceId::from_hex(&target) {
+            let device = device_target(&inner.vault_snapshot.lock(), &target);
+            if let Some(d) = device {
                 let s = inner.session_for(d).await.map_err(|e| anyhow::anyhow!("{e}"))?;
                 self.exec.add(target.clone(), s, inner.device_name(&d));
                 return Ok(());
@@ -1667,11 +1677,12 @@ impl ag_core::Workspace for ChatWorkspace {
         let target = target.to_string();
         Box::pin(async move {
             let inner = self.inner()?;
-            let d = match DeviceId::from_hex(&target) {
+            let device = device_target(&inner.vault_snapshot.lock(), &target);
+            let d = match device {
                 Some(d) => d,
                 None => {
                     let id = self.catalog_now()?.into_iter().find(|c| c.name == target || c.name.eq_ignore_ascii_case(&target)).map(|c| c.id).unwrap_or_default();
-                    DeviceId::from_hex(&id).ok_or_else(|| anyhow::anyhow!("找不到设备「{target}」：只能唤醒账号里的设备，先用 list_devices 查 id"))?
+                    device_target(&inner.vault_snapshot.lock(), &id).ok_or_else(|| anyhow::anyhow!("找不到设备「{target}」：只能唤醒账号里的设备，先用 list_devices 查 id"))?
                 }
             };
             let c = inner.online.lock().as_ref().map(|o| o.connector.clone()).ok_or_else(|| anyhow::anyhow!("尚未连上服务器"))?;
@@ -1895,5 +1906,38 @@ mod upgrade_text_tests {
         std::thread::sleep(std::time::Duration::from_millis(250));
         let v = s.sample(100_000).expect("两次之后有速度");
         assert!(v > 100_000.0 && v < 450_000.0, "{v}");
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+
+    #[test]
+    fn ssh_host_id_is_not_a_device() {
+        let host = "0123456789abcdef0123456789abcdef";
+        let device = "fedcba9876543210fedcba9876543210";
+        let vault = vec![VaultEntry {
+            id: host.into(),
+            folder_id: None,
+            sort: 0,
+            data: VaultData::SshHost {
+                label: "web".into(),
+                host: "192.0.2.1".into(),
+                port: 22,
+                username: "root".into(),
+                auth: crate::types::SshAuth::Interactive,
+                jump_device_id: None,
+                jump_host_id: None,
+                tags: vec![],
+                note: String::new(),
+                favorite: false,
+                terminal_theme: None,
+            },
+            updated_at: 0,
+        }];
+        assert_eq!(device_target(&vault, host), None);
+        assert_eq!(device_target(&vault, device), DeviceId::from_hex(device));
+        assert_eq!(device_target(&vault, "web"), None);
     }
 }
